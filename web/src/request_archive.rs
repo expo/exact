@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::{fs, io::Write};
 
-const VERSION: &str = concat!("exact-request-3/", env!("CARGO_PKG_VERSION"));
+const VERSION: &str = concat!("exact-request-4/", env!("CARGO_PKG_VERSION"));
 
 /// Publish a release with a private request server beside the output directory.
 /// Pass the returned `result.request_server.sha256` to [`load_public`] through trusted
@@ -19,11 +19,6 @@ pub fn build_public(
 ) -> exact_op::Envelope {
     if options.development || options.fragment.is_some() {
         return crate::usage("Use --request-server with a standalone web release");
-    }
-    if options.app.to_str().is_none() || options.out.to_str().is_none() {
-        return crate::usage(
-            "Use UTF-8 paths for the app and output directories with --request-server",
-        );
     }
     let mut census = Census::default();
     census.prepare_requests = Some(Preparation::for_export(sources));
@@ -55,6 +50,8 @@ pub(super) struct Pages {
     pub viewport: String,
     pub openers: native_route::Openers,
     pub keys: BTreeMap<String, crate::tab_keys::Selection>,
+    /// The documents whose scripts find each element by its component and row path.
+    pub row_paths: BTreeSet<String>,
 }
 
 impl Pages {
@@ -62,6 +59,7 @@ impl Pages {
         shared: &route_documents::Shared,
         openers: native_route::Openers,
         keys: BTreeMap<String, crate::tab_keys::Selection>,
+        row_paths: BTreeSet<String>,
     ) -> Result<Self, Box<Diagnostic>> {
         Ok(Self {
             routes: shared.routes.to_vec(),
@@ -76,6 +74,7 @@ impl Pages {
             viewport: shared.viewport_meta.clone()?,
             openers,
             keys,
+            row_paths,
         })
     }
 }
@@ -109,6 +108,8 @@ pub(crate) struct Archive {
     fonts: bool,
     icons: BTreeSet<String>,
     atom_texts: BTreeSet<usize>,
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    handle_sites: BTreeSet<usize>,
     field_press: bool,
     frame_sizing: crate::preview::FrameSizing,
     asset_urls: BTreeMap<String, String>,
@@ -180,7 +181,7 @@ impl Server {
             development, test_hooks, embedded_faces,
             // Recomputed from the plan and the view, or used only to emit browser code.
             anchor_rows, fixed_ancestors, early_input, early_presses, command_key,
-            app_mutations, web_tools, id_declarations, svg_definitions, grouped_parts,
+            app_mutations, web_tools, id_declarations, id_lookups, svg_definitions, grouped_parts,
             argument_proofs, dialog_copies, part_rules, custom_properties, split_custom_writer,
             slider_css, dims_alike, materials, dialog_row_ids, dialog_row_handlers,
             scoped_dialog, unscoped_dialog, action_clock, focus_paths, wall_fields,
@@ -189,7 +190,7 @@ impl Server {
             list_maximum, scalar_decoder, array_decoder, flat_view, open_row_edits, index_reads,
             parent_keys, kept_site, outer_item_reads, route_inputs, view_each, multiple_lists,
             inline_arms, each_prefix, indexed_lists, viewport_lists, compared_rows,
-            display_rows, filtered_rows, range_selection, fixed_text_range, fixed_buttons,
+            display_rows, filtered_rows, range_selection, mapped_range, fixed_buttons,
             range_prior, filtered_text, covered_regions, route_blur, leaving, cache_journal,
             binding_only, member_collection, local_rows, member_version, visit_resource_inputs,
             binding_instances, own_instances, leaf_slots, leaf_row_slots, binding_graph,
@@ -227,7 +228,7 @@ impl Server {
             deferred_route_hrefs,
             // Inactive for a standalone release or refused by admission.
             agent_manifest, test_hooks, development, session_selection, web_auth, embed,
-            fragment,
+            fragment, uniform,
             // Compiler state, per-view outputs and flags set by the request renderer.
             compile_session, offline, test_plan, drawings, surfaces, press_rules,
             layout_defaults, editable_button_layout, input, shared_buttons, view_functions,
@@ -259,8 +260,7 @@ impl Server {
         }
         let unsupported = [
             (replies.has_streams(), "event streams"),
-            (replies.atoms, "text fields with atoms"),
-            (replies.reads(), "live Markdown"),
+            (!replies.sites.is_empty(), "live Markdown"),
             (*sdui_document, "server-driven surfaces"),
             (worlds.enabled(), "game surfaces"),
             (drawings.enabled(), "drawing surfaces"),
@@ -277,10 +277,10 @@ impl Server {
             ));
         }
         let inputs!(Replies {
-            fonts, icons, field_press, atom_texts
+            fonts, icons, field_press, atom_texts, handle_sites
         } omit {
-            // The feature checks above exclude live readers, atom fields and streams.
-            live, editor, styled, handle_sites, atoms, markdown_editor, sites, reader_inputs,
+            // Route policies exclude editors. The archive excludes live readers and streams.
+            live, editor, styled, atoms, markdown_editor, sites, reader_inputs,
             sends, streams, files
         } tests {}) = replies;
         let contract::TooltipSettings {
@@ -318,6 +318,7 @@ impl Server {
             fonts,
             icons,
             atom_texts,
+            handle_sites,
             field_press,
             frame_sizing: frame_sizing.clone(),
             asset_urls: Arc::unwrap_or_clone(self.asset_urls),
@@ -513,6 +514,7 @@ fn load(
     plan.facts.replies.fonts = archive.fonts;
     plan.facts.replies.icons = archive.icons;
     plan.facts.replies.atom_texts = archive.atom_texts;
+    plan.facts.replies.handle_sites = archive.handle_sites;
     plan.facts.replies.field_press = archive.field_press;
     plan.facts.motion = census.motion.clone();
     plan.facts.media = census.media.clone();

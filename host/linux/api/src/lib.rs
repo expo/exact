@@ -38,6 +38,7 @@ mod remote;
 #[cfg(feature = "wall-clock")]
 pub mod services;
 pub mod sounds;
+pub mod spelling;
 mod streams;
 pub mod surfaces;
 pub use metadata::{check_dataset, check_dataset_for};
@@ -54,7 +55,7 @@ pub mod videos;
 mod vocabulary;
 pub mod workspace;
 mod world;
-pub use world::{Descriptor, World};
+pub use world::{provided, Descriptor, World};
 pub mod origin;
 pub use artwork::illustration;
 use exact_core_plan::AdmissionSite;
@@ -75,9 +76,9 @@ pub use images::{
 };
 pub use local::{Binding, Row};
 pub use remote::{
-    asks_by_post, invalid_socket_url, loopback_client, names_client, read_url, reads_with_headers,
-    request_headers, socket_url, transport, web_link, Transport, HEADERS_REPAIR,
-    LOOPBACK_CLIENT_HEADER,
+    asks_by_post, invalid_socket_url, leaves_for, loopback_client, names_client, read_url,
+    reads_with_headers, request_headers, request_origin, request_url, socket_url, transport,
+    web_link, Transport, HEADERS_REPAIR, LOOPBACK_CLIENT_HEADER,
 };
 use remote::{network, window_sources};
 use serde::{Deserialize, Serialize};
@@ -363,7 +364,7 @@ fn describe_build(
     }
     let uniform = json["renderer"] == "uniform";
     let mut app = App {
-        world: world::binding(&json)?,
+        world: provided(&json)?,
         surfaces: surfaces::Surfaces::declared(&json, plan),
         #[cfg(feature = "app-code")]
         app_code,
@@ -1106,10 +1107,10 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Resul
                     return Ok(());
                 }
                 if !vocabulary::style(style) {
-                    let name = style.name().replace('_', "-");
+                    let name = spelling::style(style);
                     let why = app.uniform.then(|| drawn::refusal(style, &name)).flatten();
                     return Err(why.unwrap_or_else(|| {
-                        format!("Linux does not support the style `{name}`. Remove it from the Linux entry.")
+                        format!("Linux does not support the style {name}. Remove it from the Linux entry.")
                     }));
                 }
             }
@@ -1151,7 +1152,10 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Resul
                     if exact_core_plan::binding_literal_value(p, &b)
                         != Some(exact_plan::Value::Bool(false))
                     {
-                        return Err(format!("Linux supports only literal false for {prop:?}"));
+                        return Err(format!(
+                            "Linux supports only literal false for `{}`",
+                            spelling::property(prop)
+                        ));
                     }
                     return Ok(());
                 }
@@ -1188,7 +1192,7 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Resul
                     if let Some(why) = exact_core_plan::swipes::delete_refusal(p, &b, "Linux") {
                         return Err(why);
                     }
-                    let name = prop.name();
+                    let name = spelling::property(prop);
                     return Err(format!(
                         "Linux does not support the property `{name}`. Remove it from the Linux entry."
                     ));
@@ -1199,7 +1203,10 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Resul
                         if prop == Href {
                             return Ok(());
                         }
-                        return Err(format!("Linux needs a literal {prop:?}"));
+                        return Err(format!(
+                            "Linux needs a literal `{}`",
+                            spelling::property(prop)
+                        ));
                     };
                     let value = p.str(exact_plan::StrId(id));
                     match prop {

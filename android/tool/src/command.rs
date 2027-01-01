@@ -7,7 +7,7 @@ use std::ffi::OsString;
 use std::path::Path;
 use std::process::ExitCode;
 
-const USAGE: &str = "use exact-android-tool preflight, exact-android-tool hybrid-manifest <app-dir> <apk|play>, exact-android-tool stage-icon <app-dir> <res-dir> [play], exact-android-tool record-icons <app-dir> <apk|play>, exact-android-tool package-hybrid <stage> <app-dir> (Windows), exact-android-tool build <hello|reference> <build-directory>, exact-android-tool game <build-directory>, exact-android-tool gen-world-table <app-dir> <plan-file> <out-dir>, exact-android-tool app-code-info <app-dir> <plan-file> <has-collection> <has-pack>, exact-android-tool build-app-code <app-dir> <work-dir> <target> <api-level> <dev|release> <out-so>, exact-android-tool merge-kotlin-aars <kotlin-work> <nv-src> <stage> <base-manifest> <package> <api-level> <abis> <lib-secrets> <lib-bg> <kotlin-stdlib> [<app-dir>], exact-android-tool ibex-links <bytecode>, exact-android-tool ibex-features <bytecode> [app-dir], exact-android-tool bake-surfaces <app-dir> <plan-file> <table-dir> <target-dir>, exact-android-tool event-streams <plan-file> <app-dir>, exact-android-tool gen-launch-exls <plan-file> <out-file> [<event-streams>], exact-android-tool bake-vectors <plan-file> <out-file>, exact-android-tool stage-native-views <plan-file> <app-dir> <out-dir> [<bytecode>] [--offline] [--allow-cleartext], exact-android-tool build-queries <app-dir> <stage> <target-dir> <profile> [--features name]..., exact-android-tool stage-assets <app-dir> <assets-dir>, exact-android-tool stage-widgets <app-dir> <plan-file> <out-dir> <reason to leave them out, or \"\">, exact-android-tool stage-delivery <app-dir> <stage> <facts-file> <module-sources-dir>, exact-android-tool check-hybrid-entries <apk> | --play-input <stage>, or exact-android-tool verify-hybrid <apk> [--host-dev] [--app-dir <dir>] [--package <pkg>] [--expect-world <name> | --no-world] [--expect-native-views | --no-native-views] [--unstripped-android <so>] [--unstripped-surface <so>] [--allow-cleartext] [--expect-dynamic-colours] [--expect-delivery] [--expect-app-code-dev]";
+const USAGE: &str = "use exact-android-tool preflight, exact-android-tool hybrid-manifest <app-dir> <apk|play>, exact-android-tool stage-icon <app-dir> <res-dir> [play], exact-android-tool record-icons <app-dir> <apk|play>, exact-android-tool package-hybrid <stage> <app-dir> (Windows), exact-android-tool build <hello|reference> <build-directory>, exact-android-tool game <build-directory>, exact-android-tool gen-world-table <app-dir> <plan-file> <out-dir>, exact-android-tool app-code-info <app-dir> <plan-file> <has-collection> <has-pack>, exact-android-tool build-app-code <app-dir> <work-dir> <target> <api-level> <dev|release> <out-so>, exact-android-tool merge-kotlin-aars <kotlin-work> <nv-src> <stage> <base-manifest> <package> <api-level> <abis> <lib-secrets> <lib-bg> <kotlin-stdlib> [<app-dir>], exact-android-tool ibex-links <bytecode>, exact-android-tool ibex-features <bytecode> [<app-dir> <profile>], exact-android-tool bake-surfaces <app-dir> <plan-file> <table-dir> <target-dir>, exact-android-tool event-streams <plan-file> <app-dir>, exact-android-tool gen-launch-exls <plan-file> <out-file> [<event-streams>], exact-android-tool bake-vectors <plan-file> <out-file>, exact-android-tool stage-native-views <plan-file> <app-dir> <out-dir> [<bytecode>] [--offline] [--allow-cleartext], exact-android-tool build-queries <app-dir> <stage> <target-dir> <profile> [--features name]..., exact-android-tool stage-assets <app-dir> <assets-dir>, exact-android-tool stage-widgets <app-dir> <plan-file> <out-dir> <reason to leave them out, or \"\">, exact-android-tool stage-delivery <app-dir> <stage> <facts-file> <module-sources-dir>, exact-android-tool check-hybrid-entries <apk> | --play-input <stage>, or exact-android-tool verify-hybrid <apk> [--host-dev] [--app-dir <dir>] [--package <pkg>] [--expect-world <name> | --no-world] [--expect-native-views | --no-native-views] [--unstripped-android <so>] [--unstripped-surface <so>] [--allow-cleartext] [--expect-dynamic-colours] [--expect-delivery] [--expect-app-code-dev]";
 
 pub(crate) fn shares_streams(plan: &exact_plan::Plan) -> bool {
     use exact_module_schema::local::{device, provider_interface};
@@ -19,18 +19,21 @@ pub(crate) fn shares_streams(plan: &exact_plan::Plan) -> bool {
     })
 }
 
-/// Only a native binding retained in the TypeScript bundle exports the reply pump.
-/// A call from Contract alone can also generate Kotlin providers.
+/// The bundler tells the calls of the actor from those of other sources, except in a build with a
+/// source map. There the reply pump, which the bundle exports if any source calls, stands for both.
+/// Kotlin providers alone say nothing, because Contract can call them too.
 fn actor_calls_modules(plan: &Path) -> Result<bool> {
     #[derive(serde::Deserialize)]
     struct Bundle {
+        actor_modules: Option<bool>,
         exports: Vec<String>,
     }
     let path = plan.with_file_name("app.bundle.json");
     let bytes = std::fs::read(&path).map_err(|e| format!("read {}: {e}", path.display()))?;
     let bundle: Bundle =
         serde_json::from_slice(&bytes).map_err(|e| format!("read {}: {e}", path.display()))?;
-    Ok(bundle.exports.iter().any(|name| name == "__exactLocalPump"))
+    let pump = || bundle.exports.iter().any(|name| name == "__exactLocalPump");
+    Ok(bundle.actor_modules.unwrap_or_else(pump))
 }
 
 fn command(args: Vec<OsString>) -> Result<()> {
@@ -201,7 +204,7 @@ fn command(args: Vec<OsString>) -> Result<()> {
                 .map_err(|e| format!("read {}: {e}", Path::new(file).display()))?;
             print!("{}", exact_js_ibex::links::for_module(&ibc));
         }
-        [command, file, app @ ..] if command == "ibex-features" && app.len() <= 1 => {
+        [command, file, app @ ..] if command == "ibex-features" && matches!(app.len(), 0 | 2) => {
             let ibc = std::fs::read(file)
                 .map_err(|e| format!("read {}: {e}", Path::new(file).display()))?;
             let requests = exact_js_ibex::fetch_grants(&ibc).map_err(|e| e.to_string())?;
@@ -232,6 +235,13 @@ fn command(args: Vec<OsString>) -> Result<()> {
             println!("app_direct={}", u8::from(has_direct));
             let streams = exact_js_ibex::IbexAppCarrier::reads_local_streams(&ibc);
             println!("module_streams={}", u8::from(streams));
+            let sockets = match app {
+                [app, profile] => {
+                    host::data_actor::admit(Path::new(app), &ibc, profile == "host-dev")?
+                }
+                _ => false,
+            };
+            println!("actor_sockets={}", u8::from(sockets));
         }
         [command, plan_file, app] if command == "event-streams" => {
             let plan = read_plan(Path::new(plan_file))?;

@@ -113,7 +113,7 @@ Each step replaces that page’s whole list. Separate regions with commas. Give 
 | `expect name "increment" == "Add one"` | Checks a control's full accessible name by test ID. Both strings must be nonblank. |
 | `expect focused "search"` | Checks that the node with this test ID has keyboard focus. |
 | `expect tree has "id"`, `expect tree missing "id"` | Checks that the node is or is not on screen. |
-| `expect state count == 2` | Checks a state, derive or resource. Use `!=` for inequality, as in `expect state rooms != []` or `expect state count != state previous`. Numbers also take `>=` and `<=`. |
+| `expect state count == 2` | Checks a state, derive or resource of the root. Write `desk.draft` for a member of its [store](contract.md#keep-one-feature-in-a-store). Use `!=` for inequality, as in `expect state rooms != []` or `expect state count != state previous`. Numbers also take `>=` and `<=`. |
 | `clock until state rooms == ["Tea"] within 1000` | Waits up to 1,000 real milliseconds for that value. The app clock stays still. List order matters. Write a present optional as its value and an absent one as `null`. |
 | `call tool "joinRoom" with {"name":"Tea"} returns 1` | Runs a [declared tool](agents.md#declare-tools-in-your-app) without a host. Add `expect failure` before `returns` to check a failure. Omit `returns` to check just the outcome. |
 | `expect disabled "id"`, `expect enabled "id"` | Checks a control's `disabled`. |
@@ -1031,7 +1031,7 @@ test "Two callers share a refresh":
 - The actor answers other calls while its requests are out. A function outside `dataActor` that waits in `fetch` keeps the actor waiting too.
 - `clock +5000` runs the actor’s timers as their time comes. `clock settle` runs only those that are due now. `Date` [follows the clock](#test-a-date-in-typescript).
 - [`answer socket`](#answer-a-websocket-from-typescript) plays the server of a `WebSocket`.
-- `exact test` cannot answer a request from [`exact:fetch`](typescript.md#read-a-reply-as-it-arrives). The call fails even with a matching `answer fetch`, so try that source in a Linux app, in a standalone Android APK built from source, or in a standalone macOS app or iOS development app, including an [account app](sign-in.md#keep-records-per-account).
+- `exact test` cannot answer a request from [`exact:fetch`](typescript.md#read-a-reply-as-it-arrives). The call fails even with a matching `answer fetch`, so try that source in a Linux app, in a standalone Android APK built from source, or in a standalone macOS or iOS app, including an [account app](sign-in.md#keep-records-per-account).
 - The actor can [keep a secret](typescript.md#keep-a-secret). A `reload` starts a new module and keeps the store, so a test can check that a sign-in outlives the app. `stored secret` seeds a token before launch.
 - `expect no failures` allows every caller of a request to fail with it.
 - Run `exact test` without a target to use `dataActor` alongside a device collection or an [account collection](sign-in.md#keep-records-per-account). To check a particular host’s limits, add `--target linux` for a device collection or `--target ios` or `--target macos` for an account collection.
@@ -1851,6 +1851,16 @@ cargo run --locked -p contract -- verify path/to/app.contract
 It runs your tests and 20 random walks of up to 40 events, and prints each property as held or false with the number of steps it checked. It also prints properties it observed, which you can copy into the file if the app means them.
 
 In `app.test.contract`, `exact verify` checks `only writes`, `writes none` and `expect <expr>` lines. It can prove write limits from the source alone. A property with `never refuses`, `expect state` or `command` is `not proven` unless another line is false or `unknown`. Run `contract verify` to check those forms. `exact verify` also checks [properties written inside a component](../../@main/contract/reference/docs/contract-grammar.md#properties). `exact test` does not check properties.
+
+You can check a write limit and a result in one property. For a counter that starts at 1 and subtracts 1 on each press of Less, put this rule in `app.test.contract`.
+
+```contract-test
+after "dec" "nonzero":
+  only writes n
+  expect n * n >= 1
+```
+
+Run `exact verify` in the app directory. It proves the write limit from the source and checks the expression on the walk. The first press leaves `n = 0`, so the receipt reports `false` and shows the input that reproduced it. If the walk finds no failure and the write limit remains unproved, the property is `unknown`.
 
 Some walks start from other stored values of each `persist` state, so a property must hold for any value the store could give back. For the counter above, `always "the count is at least one"` is false: one walk starts with a stored count of -1. Without `persist` on `count`, it holds.
 

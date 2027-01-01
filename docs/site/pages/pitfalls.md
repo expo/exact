@@ -220,7 +220,7 @@ With four buttons in the `header`, an iPhone draws all four and leaves out the t
 
 ### Back ignores the Cancel button
 
-`navigationBack` takes the `id` of a control, not the name of an action or a `testId`. The control must also be enabled and in the active route or outside every route. Otherwise Back falls back to the root's `navigate` handler, or to the router's Back, and skips your action. Give the button the ID, as in `button id="close" press=cancel`, and write `navigationBack="close"` on the root. The compiler warns when no element has that ID (`lower-navigation-back-id`).
+`navigationBack` takes the `id` of a control, not the name of an action or a `testId`. The control must also be in the active route or outside every route. Otherwise Back falls back to the root's `navigate` handler, or to the router's Back, and skips your action. While the control is disabled, Back does nothing and the page stays open. Give the button the ID, as in `button id="close" press=cancel`, and write `navigationBack="close"` on the root. The compiler warns when no element has that ID (`lower-navigation-back-id`).
 
 ### A box with `role="dialog"` doesn't open as a sheet
 
@@ -624,10 +624,25 @@ The phases come in this order. `inputs` and `select` run inside `admit`, and `ap
 | `warnings` | Looks for warnings in the full view. `kept` is how many nodes of the last `select` stay in memory for the compile after `prune`. It is 0 when there are more than 16,384. |
 | `apart` | Copies the calls that share a warning about an argument, so that each place gets its own. |
 | `prune` | Leaves out branches that a constant rules out, and compiles again. |
-| `finish` | Checks the plan against `app.json` and the host. |
+| `finish` | Checks the plan against `app.json` and the host and builds the source map. |
+| `svg_images` | Finds bundled SVG files that images can display. The source map records each path once. |
 | `typescript` | Checks and bundles `app.ts`. |
 | `encode` | Writes the files. |
 | `selected` | Compiles the app for one platform when that waits for the whole app. It contains the phases from `check` to `finish`. |
+
+If `select` runs more than once, compare `retained` and `reused`. A pass with `"reused":1` keeps the previous root and checks the shared bodies again. For example, a card may now contain its status label inline while the page still calls the same card. A change to which calls the page keeps requires a fresh root.
+
+A file extension in a text filter can bring up `svg_images` inside `finish`. This app reports `"trace":0` because it has no image to trace.
+
+```contract
+fn suffix() -> string = ".svg"
+
+component App:
+  view:
+    text suffix()
+```
+
+With `"trace":1`, look for `expanded` inside `svg_images` to see how many sites the search holds. It follows image arguments and assignments, so a path can come from a button that changes a picture. The ending line gives the number of distinct `paths` found. A trace can find zero paths, for example when the image URL comes from a server.
 
 To include the web publisher, run this in the app directory.
 
@@ -642,7 +657,7 @@ If a constant removes a branch, the publisher first checks the full plan for err
 grep -E '"phase":"web_prepare"|"ended":"web_views"' progress.txt
 ```
 
-In most apps the check keeps no pages, so `bytes` on its `web_views` line is small however many pages there are. Compare `peak_rss_mib` on the two `web_views` lines: the second is higher only if publishing needs more than the check did. The check keeps its pages if the app uses `client_shell`, live replies or server-driven screens. In a release it also keeps them if the build splits a page into regions or modules, or if a page can start its script at the first input. The `web_publish` line follows that check, after the build releases the full plan and its source locations. Here `nodes` counts the final plan and `kept` counts the view nodes in parsed files saved for the next edit, at most 16,384.
+In most apps the check keeps no pages, so `bytes` on its `web_views` line is small however many pages there are. Compare `peak_rss_mib` on the two `web_views` lines: the second is higher only if publishing needs more than the check did. The check keeps its pages if the app uses server-driven screens. In a release it also keeps them if the build splits a page or a client shell into regions or modules, or if a page can start its script at the first input. The `web_publish` line follows that check, after the build releases the full plan and its source locations. Here `nodes` counts the final plan and `kept` counts the view nodes in parsed files saved for the next edit, at most 16,384.
 
 Compare `live_bytes` with `footprint_bytes` on that line. The first counts memory the allocator still has in use across the process. The second is the physical footprint on macOS, or the process's share of resident and swapped pages on Linux. A large gap can include freed space on pages that still hold live data. These fields appear only where the host supplies both measurements. If memory grows after this line, look at `web_prepare`, `web_views`, `web_regions`, `web_documents` and `web_assets` to see which step is running.
 
@@ -677,6 +692,67 @@ component Frame(wide: bool):
       children
 ```
 
-For example, if a call passes `Choice(on=true)` and its view branches on `if on:`, the compiler checks both arms. At `prune` it releases the full view and action bodies before expanding the chosen arm. A second `lower` after `prune` builds the smaller candidate. An error in the other arm still stops the build.
+When each call chooses a layout, you can keep a separate class for each look. Here the first pass expands the Help link once, under `Small`. The compiler still checks the other classes at the lines where you wrote them. On the progress line, `sites` counts the link in every arm and `held` counts it once.
+
+```contract
+style Small:
+  padding=4
+style Wide:
+  padding=12
+style Standard:
+  padding=8
+
+component App:
+  view:
+    column:
+      Tabs(variant="scrollable", compact=true):
+        link href="/help":
+          text "Help"
+
+component Tabs(variant: string, compact: bool):
+  slot
+  view:
+    if variant == "scrollable" && compact:
+      view class=Small:
+        children
+    elif variant == "scrollable":
+      view class=Wide:
+        children
+    else:
+      view class=Standard:
+        children
+```
+
+When the two controls do different jobs, let each call say which one it needs. Here the first call draws a button and the second draws a link. Even in an app with `routes`, the first pass can expand each label once and still check the link’s destination.
+
+```contract
+component App:
+  state count = 0
+  action tap:
+    count = count + 1
+  view:
+    column:
+      text count.toString()
+      Control(href=none, onPress=tap):
+        text "Add one"
+      Control(href=some("/help"), onPress=tap):
+        text "Help"
+
+component Control(href: string?, onPress: action()):
+  slot
+  view:
+    if href != none:
+      link href=(href ?? "/"):
+        children
+    else:
+      button press=onPress:
+        children
+```
+
+The compiler can share a label made of elements across these checks. A value from state can still require both arms. So can a component inside the label, a local ID, a second component beside `children` or a parent that restricts its children.
+
+When each arm of an `if` draws the unnamed slot once with `children`, look for `branches` on the line with `fills`. It lists the branches that still make the most copies. Each entry names the wrapper, points to its `if` and counts its `callers`. A call inside a repeated fill counts once at each place the fill appears, even when those places share nodes. The `settled` count tells you how many calls supply values that decide the condition. The `kept` count tells you how many still expanded both arms in this pass. A call can count in both groups. A branch with zero `kept` drops out of the list. If callers already know which control they need, two components with one `children` each can save those copies. Keep the branch when the control needs to change at runtime.
+
+For other constant branches, the compiler checks both arms first. At `prune` it releases the full view and action bodies before expanding the chosen arm. A second `lower` after `prune` builds the smaller candidate. An error in the other arm still stops the build.
 
 A build for one platform compiles the app twice if the app has conditions on `exactPage().platform`: the whole app, and the app for that platform. The two run at the same time while the view is small, and the lines of the second then have `"program":"selected"`. When the view has more than 16,384 nodes, with `children` counted in every branch that draws them, the second waits until the first has given its memory back. It also waits under `--max-sites`, `--max-memory` or their `app.json` settings. The `nodes` after `check` can be far fewer, because they count such `children` once. Its lines then stand between the `phase` and the `ended` of `selected`.

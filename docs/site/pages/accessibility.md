@@ -245,6 +245,8 @@ On Android, TalkBack says the place of an item, such as "3 of 60". TalkBack 16 s
 
 On Linux, an `option` or a `treeitem` without a position also has the number of its row in a virtualized list. In a GTK window, the screen reader gets `aria-multiselectable` and `aria-readonly`. GTK 4.20 and earlier do not pass on the position, the size and the role description. [A window that the app draws itself](platforms/linux.md#run-and-build-the-app) on Wayland passes on all three, and the size only when all the items in one element have the same one.
 
+On Windows, a screen reader gets the level of each `treeitem` and its place among the items of its branch. A `role="group"` starts a level.
+
 Windows refuses the nine attributes. `exact check` warns about each one that a host never passes on: all nine on iOS, the unsupported states and numbers in the table above on macOS, `aria-readonly` on Android, and the row and column numbers on Linux. Put what people need to know there in the `aria-label` of the item, such as "Apple, 3 of 200".
 
 ## Announce a result
@@ -360,7 +362,7 @@ The hosts move the screen reader themselves when a screen changes:
 - **Linux:** opening a dialog moves focus to its visible `autofocus` control, else to its first control, else to the dialog itself. Closing it returns focus to the control that opened it. If that control is gone, hidden, disabled or `inert`, Tab goes on from where it was. If it was in a toolbar or grid, or was a radio button in a `radiogroup`, an `option` in a `listbox` or a `treeitem` in a `tree`, an available neighbour gets the focus instead when Exact supplies the group's keys.
 - **Web:** the browser handles dialogs and popovers.
 
-`tabindex` works on the web and macOS. On iOS and Android, together with a `keydown` or `keyup` handler, it lets the canvases and boxes listed above take the focus. On iOS it can also make a separator adjustable. A [spinbutton](#build-a-stepper) needs it on iOS, macOS and Android. On other elements, Android accepts `tabindex` without effect.
+`tabindex` works on the web and macOS. On iOS and Android, together with a `keydown` or `keyup` handler, it lets the canvases and boxes listed above take the focus. On iOS it can also make a separator adjustable. A [spinbutton](#build-a-stepper) needs it on iOS, macOS and Android. Linux and Windows require it on a spinbutton with `aria-valuenow`, `aria-valuemin`, `aria-valuemax` or `aria-valuetext`. On other elements, Android accepts `tabindex` without effect.
 
 On Linux, write a literal `tabindex=0` on a box, as in `column tabindex=0 role="group" aria-label="Board" keydown=move`. Tab then stops at the box, and a click on it gives it the focus. A click on a button or field inside the box focuses that control instead. [Keyboard](interactions.md#keyboard) describes the keys that the box hears.
 
@@ -837,7 +839,7 @@ This app passes `exact check` on the web, iOS, macOS, Android, Linux and Windows
 
 - VoiceOver and TalkBack read "Boxes, 2 boxes". Swiping up or down on iOS and Android, and increasing or decreasing the value on macOS, sends `ArrowUp` or `ArrowDown` to the `keydown` action. A keyboard sends the same keys once the count has focus. On Android, a tap on the count gives it the focus.
 - On Linux and Windows a screen reader gets the value, its limits and its text, and is told when `aria-valuenow` changes. When assistive technology sets another value, the host sends `ArrowUp` or `ArrowDown` until `aria-valuenow` reaches or passes it. It stops early when a key does not bring the value closer, when the action disables, hides or covers the element, or after 100 keys. Change `aria-valuenow` in the `keydown` action itself, not after a request.
-- Every host but the web needs `tabindex` and `keydown` on the element, and no `press`. iOS and macOS refuse any other spinbutton. Linux and Windows refuse `aria-valuenow`, `aria-valuemin`, `aria-valuemax` and `aria-valuetext` on any other element. Without `aria-valuetext`, they read `aria-valuenow`.
+- Give the element `tabindex` and `keydown`, and no `press`. iOS and macOS refuse any other spinbutton, and TalkBack cannot adjust one. Linux and Windows refuse `aria-valuenow`, `aria-valuemin`, `aria-valuemax` and `aria-valuetext` on any other element. Without `aria-valuetext`, they read `aria-valuenow`.
 - With both `aria-valuemin` and `aria-valuemax`, TalkBack sends no key past either end. Leave one of them out if your value starts again at the other end.
 - VoiceOver and TalkBack do not enter a spinbutton. Put its buttons beside it, not inside.
 - For a slider, use `input type="range"`. iOS and macOS refuse `role="slider"` on an element of your own.

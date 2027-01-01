@@ -473,13 +473,20 @@ once and returns focus to the key window. Minimized windows stay minimized.
 Full-screen mode and the opening URL of a named window are omitted, except
 that Settings keeps its opening URL so a request for the same window leaves
 the restored pane in place. The installed-app checks
-`relaunch_after_cancel` and `relaunch_windows` use a signed release from
-a loopback origin. The latter closes the primary window before restart,
-reuses Settings and waits for the new release to become healthy.
+`relaunch_after_cancel`, `relaunch_windows` and `relaunch_collection` use a
+signed release from a loopback origin. `relaunch_windows` closes the primary
+window before restart, reuses Settings and waits for the new release to
+become healthy. `relaunch_collection` brings back two windows that share a
+local collection.
 
 ### D2. `scene/` ABI Fix, Explicit `exact_scene_colours` Control, and Host Admission (`P11`, `P13`, `P15`)
 
 Use the `macos` package target for both checking and building ordinary apps and local collections. For ordinary apps, `exact check macos` uses the AppKit admission rules for the plan, including scroll padding and scroll margins. The package declaration decides whether a keyboard overlay operation is available. A native text field needs no overlay package.
+
+A local collection that sends HTTP requests, as for a picture or a
+kept mutation, selects the `requests` feature of `exact-apple-origin`. It adds
+the carrier entries that an ordinary session exports. A collection without
+requests links none of them.
 
 A local collection drains committed clipboard writes from the engine of
 its window. Text and picture commands share their order. A picture
@@ -602,7 +609,7 @@ release window and a virtualized list on the worker.
    - The navigation exercises change ranks on the same controls and restore natural order. A click on a focused Back control with `tabindex=-1` removes it while the mounted inbox retains the same list, row and native offset. The field exercises skip a negative rank with Tab and Shift-Tab and focus the same editor explicitly.
    - Tab, Shift-Tab and arrow navigation within a group show the box’s own `:focus-visible` background, opacity and scale. A box keeps the generation that took keyboard focus until it loses focus, becomes disabled, hidden or inert, or is reused. A window that resigns key status hides the look until it becomes key again. On revisions and appearance changes, refresh the first responder of the document and each sheet and popover. A popover can report the document’s responder, so only its own window paints it. A press of any mouse button clears the indication in the window that receives it. When a group replaces a removed control, its neighbour inherits the keyboard indication only if the old control had it. Each focus property overrides its hover value. A click clears focus paint before the pressed style appears. A focus look alone needs neither pointer tracking nor focus events. The `mail::dialog::press_look` window checks both directions on plain tiles, a click that retains focus beside a popover, an inert tile, a disabled or hidden card and a change of appearance behind a sheet.
    - Fill the native focus mask of a styled button with the shape the button shows: its border's corners, even with a transparent fill, or the corners of its glass. AppKit keeps a mask until the view moves or resizes, so request a new one when a focused button's row changes and its ring is enabled. Use the outer edge of a border. A material follows the same corners even when the button lets children extend outside them. Keep the platform focus ring unless the control declares `outline="none"` or `outline-style="none"`. Apply `suppressFocusRing` to the wrapper and its native focus target, including the document view of a text area. Restore the normal ring when a recycled view loses the flag. Tab traversal and focus events are independent of this visual choice.
-   - A toolbar, grid, listbox or tree is one Tab stop. The arrow keys move inside it by the rules of LLP 1172.011 E6. `GroupKeys.swift` reads the groups when the loop is rebuilt and leaves every member but one out of it. Only a plan that can name one of these roles links this file and its engine entry point, `exact_apple_recovery_order`. A `tabindex` of zero or more on a member makes the group a stop without Keyboard Navigation, and other ranks inside a group have no effect. Members are buttons, links, checkboxes and pressable elements. Plain text has no key view. In toolbars and grids, Left and Right follow the row on screen. AppKit compares the window positions of its first and last controls because a scroller’s layout flag describes where its content starts. Home and End keep the authored order. Up and Down take the cell that stands under or over the middle of the current one. The window sees the keys before the focused control, and a scene control offers them in a popover or a dialog, whose windows are plain. A key moves the focus first and then goes to the app’s listeners. When a revision removes or disables the focused member, the nearest one that is left takes the focus, unless the app moved it. The engine ranks the previous controls as on Linux (LLP 1231.000 D3). AppKit supplies the cell bounds and tries the ranked controls by node and generation until a view accepts focus. Bit 6 of `KeyboardHints` marks a toolbar with `aria-orientation="vertical"`. Check it in `group_keys_on_appkit`. A listbox or tree uses its writing direction for Left and Right and the applied scene for type-ahead and branches (LLP 1172.015). The window consumes arrows at the ends and letters without a match. A vertical listbox leaves Left and Right to the focused control. A horizontal one leaves Up and Down to it. Escape and editing keys leave the prefix alone. Check it in `choice_keys_on_appkit`.
+   - A toolbar, grid, listbox or tree is one Tab stop. The arrow keys move inside it by the rules of LLP 1172.011 E6. `GroupKeys.swift` reads the groups when the loop is rebuilt and leaves every member but one out of it. Only a plan that can name one of these roles links this file and its engine entry point, `exact_apple_recovery_order`. A `tabindex` of zero or more on a member makes the group a stop without Keyboard Navigation, and other ranks inside a group have no effect. Members are buttons, links, checkboxes and pressable elements. Plain text has no key view. In toolbars and grids, Left and Right follow the row on screen. AppKit compares the window positions of its first and last controls because a scroller’s layout flag describes where its content starts. Home and End keep the authored order. Up and Down take the cell that stands under or over the middle of the current one. The window sees the keys before the focused control, and a scene control offers them in a popover or a dialog, whose windows are plain. A key moves the focus first and then goes to the app’s listeners. When a revision removes or disables the focused member, the nearest one that is left takes the focus, unless the app moved it. The engine ranks the previous controls as on Linux (LLP 1231.000 D3). AppKit supplies the cell bounds and tries the ranked controls by node and generation until a view accepts focus. Bit 6 of `KeyboardHints` marks a toolbar with `aria-orientation="vertical"`. Check it in `group_keys_on_appkit`. A listbox or tree uses its writing direction for Left and Right and the applied scene for branches. For a virtualized list, the engine seeks the row that Home, End, a page key or a prefix names (LLP 1172.015 E11). Hold the listener and later keys in order until the worker delivers the destination and the window focuses it. The window consumes arrows at the ends and letters without a match. A vertical listbox leaves Left and Right to the focused control. A horizontal one leaves Up and Down to it. Escape and editing keys leave the prefix alone. Check it in `choice_keys_on_appkit`.
    - A module can name a Tab stop with `ExactNativeInstance.keyView` (LLP 1172.008.003). Recheck the native slots on traversal, including any that had no key view. If the module installed or replaced a page without a scene revision, rebuild the loop before following either direction. The presenter window checks both changes and counts rebuilds while the target stays the same.
    - A control inside a module with a negative rank can take the focus from a click. Tab then visits the module's own further controls and leaves for the next stop in reading order. An AppKit field without a next key view keeps the focus before its window has a say, so a Tab rebuilds the loop, and links such a module to its neighbour, before AppKit handles the key. That also serves a dialog, a glass panel and a popover, which have plain windows.
    - Rebuild the closed `nextKeyView` cycle only for sequential focus traversal. Prepare it when an editor receives `insertTab:` or `insertBacktab:` because AppKit checks the next valid view before calling the window. The window also prepares the cycle for `selectKeyView(following:)`, `selectKeyView(preceding:)`, `selectNextKeyView(_:)` and `selectPreviousKeyView(_:)`, covering Full Keyboard Access and VoiceOver traversal. Fieldbook checks the first Tab from title to tags. The mail composer checks both directions between To and Cc.
@@ -1017,10 +1024,15 @@ The scene accepts the field through its own header cover. Keep that exception lo
 A header's first `role="tablist"` becomes one `NSSegmentedControl` in the middle of the
 toolbar (LLP 1172.007 E7). The engine publishes each tab as an item of the bar that
 names its list, so a segment has the tab's label, tooltip, disabled state and input
-target. A tab without text shows its symbol. The accessible name of a segment is the
-tab's own. Another button in the list becomes a segment too, because the page no longer
-shows it. The host sets the selection from the published `aria-selected` alone. A press
-that the app declines leaves it in place.
+target. Show the tab's visible text beside its first visible symbol, including when a
+box holds both. Use that symbol's point size (LLP 1069.011.001 D1) in either selection
+state. Without a size, leave the system image unconfigured. The equal width and height
+form beside text applies to a fixed symbol directly in a native `button role="tab"`
+in that first list. `mail::bar::header_tab_symbol_sizes` compares the segment images
+with AppKit's at 16 points, 24 points and the system size in both engine modes.
+The accessible name of a segment is the tab's own. Another button in the list becomes
+a segment too, because the page no longer shows it. The host sets the selection from
+the published `aria-selected` alone. A press that the app declines leaves it in place.
 
 Keep the control in the toolbar while other items change, so that it keeps the keyboard
 focus. The arrow keys pass over disabled tabs. The overflow menu lists the same tabs. The
@@ -2559,16 +2571,51 @@ Request a read-only mapping for bundled bytecode and image assets when
 Foundation can safely map the file.
 LLP 1258.002 covers signed updates.
 
-A local collection can use stateless TypeScript and app-owned Swift calls
+A local collection can use TypeScript and app-owned Swift calls
 in the same window. Pin the bytecode once at launch. Give the worker
 the plan already decoded for that window from the collection envelope.
 Route Swift calls to its module instances and ordinary calls to its
-worker. Settle replies through the collection engine so an action that
-writes a row observes the same ordering as a press. A window without
-TypeScript needs no script carrier. In an account window the account
+worker. Settle each reply and its row writes through the collection engine
+before delivering the next reply. A cancelled turn discards only its own
+writes. A window without TypeScript needs no script carrier.
+
+Link the Swift stream adapter and Rust iterator support only when the
+window runs TypeScript that imports a module stream. Send each pull and
+cancellation through the issuing window’s module inbox (LLP 1172.008.003 D3).
+Closing a window leaves the other windows’ readers live. On reset, each
+window requests its resources again when it hears the reset (LLP 1212.000 D4).
+
+The installed `local/files` provider uses the same app data and cache paths
+as `exact:http`. Read a pick through its session and mutate only the app's
+own files through directory descriptors that refuse links. Limit each byte
+array to 1 MiB and stream copies so a large file stays outside the actor.
+The `collection_files` window test checks a 250 MB upload in 10 MiB parts,
+including progress within a part and a retry of one failed part.
+
+When the manifest names actor sources, give each local collection window
+its own session actor. A row commit preserves the actor and its sockets.
+Retire its requests and subscriptions on navigation reset or window close.
+Check the issuing epoch before delivering a reply. The app manages its
+own credentials with `exact:secrets` and sends requests with `exact:http`.
+
+In an account window the account
 door owns the actor. It dispatches compiled sources separately and
 does not install their libraries in the actor. Refuse direct imports
 from `exact:app` and `exact:table` there before linking.
+
+A local collection sends compiled calls to its window's worker once
+the initial read finishes. The first sample can then write a row.
+Settle each sample through the collection engine.
+An ordinary wake drains ordered samples. The display callback flushes
+the latest value through the same collection view (LLP 1279.000).
+
+An account collection shares its compiled libraries across windows.
+Number calls at the origin because window engines can issue the same
+ticket. Keep the original door capability for delivery under its login.
+An account view has no worker to receive a display callback. When
+a compiled source opens a stream, cancel it and answer the call once
+with a failure that names the source. A library can also export
+single-value sources, so decide on the open event for each call.
 
 The build reads the pinned tools in `EXACT_TS_TOOLS_DIR` or the shared
 `exact/ts-tools/esbuild-0.28.2-tsc-7.0.2` cache. On Apple Silicon macOS,

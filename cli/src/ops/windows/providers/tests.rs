@@ -749,6 +749,7 @@ fn portable_program_includes_only_its_own_package_and_libraries() {
     assert!(!main(false, false).contains("include_bytes!"));
     let code = main(true, true);
     syn::parse_file(&code).unwrap();
+    assert_eq!(code.matches("include_bytes!").count(), 3);
     for file in ["app.exact", "surface.dll", super::api::APP_CODE_FILE] {
         assert!(
             code.contains(&format!("include_bytes!({file:?})")),

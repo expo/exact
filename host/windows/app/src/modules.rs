@@ -10,11 +10,11 @@ pub use exact_windows::clipboard::write_rgba;
 pub use exact_windows::launched_at_login;
 pub use exact_windows::modules::{Context, Fields, Json, Package, Sender, Service};
 use exact_windows::modules::{Services, SessionGrants, Target};
-#[cfg(feature = "reminders")]
-pub use exact_windows::reminders;
 /// The app's own window, and the shape that its page keeps.
 #[cfg(windows)]
 pub use exact_windows::{app_window, copy_screenshot, hold_shape, shaped};
+#[cfg(feature = "reminders")]
+pub use exact_windows::{modules::Together, reminders};
 pub use exact_windows_api::Runner;
 use std::path::PathBuf;
 
@@ -307,10 +307,9 @@ pub(crate) fn embedded_library(
 pub fn main(
     runner: Runner,
     identity: &'static str,
-    #[cfg(not(feature = "toast-activation"))] packages: fn() -> Result<Vec<Package>, String>,
-    #[cfg(feature = "toast-activation")] packages: fn(
-        reminders::Activation,
-    ) -> Result<Vec<Package>, String>,
+    #[cfg(not(feature = "toast-activation"))] packages: impl Fn() -> Result<Vec<Package>, String> + Sync,
+    #[cfg(feature = "toast-activation")] packages: impl Fn(reminders::Activation) -> Result<Vec<Package>, String>
+        + Sync,
     #[cfg(feature = "portable")] embedded: &[u8],
     #[cfg(all(feature = "portable", feature = "app-code"))] app_code: &[u8],
     #[cfg(feature = "surfaces")] digest: [u8; 32],
@@ -328,52 +327,12 @@ pub fn main(
 ) {
     #[cfg(feature = "toast-activation")]
     let activation = reminders::Activation::default();
-    #[cfg(feature = "toast-activation")]
-    let packages = {
-        let active = activation.clone();
-        move || packages(active)
-    };
+    #[cfg(feature = "reminders")]
+    let reminding = Together::default();
     #[cfg(windows)]
     let folder = |app: &App| crate::folder(app).ok();
     #[cfg(not(windows))]
     let folder = |_: &App| None;
-    #[cfg(all(
-        any(
-            feature = "clipboard-image",
-            feature = "clipboard-read-image",
-            feature = "clipboard-read-text",
-            feature = "clipboard-rich",
-            feature = "clipboard-kinds"
-        ),
-        windows
-    ))]
-    let load = link_page(
-        identity,
-        move |_page| {
-            let mut linked = packages()?;
-            #[cfg(any(feature = "clipboard-image", feature = "clipboard-read-image"))]
-            let art = _page.artwork.clone().ok_or("missing clipboard pictures")?;
-            linked.push(Package::linked(_clipboard, move || {
-                Box::new(exact_windows::clipboard::ClipboardService::new(
-                    #[cfg(any(feature = "clipboard-image", feature = "clipboard-read-image"))]
-                    art,
-                ))
-            })?);
-            Ok(linked)
-        },
-        folder,
-    );
-    #[cfg(not(all(
-        any(
-            feature = "clipboard-image",
-            feature = "clipboard-read-image",
-            feature = "clipboard-read-text",
-            feature = "clipboard-rich",
-            feature = "clipboard-kinds"
-        ),
-        windows
-    )))]
-    let load = link(identity, packages, folder);
     #[cfg(feature = "portable")]
     let embedded = Some(embedded);
     #[cfg(not(feature = "portable"))]
@@ -402,10 +361,61 @@ pub fn main(
                 };
                 page.surface = Some(library.into());
             }
+            // Each window has packages of its own.
+            #[cfg(feature = "toast-activation")]
+            let packages = || packages(activation.clone());
+            #[cfg(feature = "reminders")]
+            let packages = || -> Result<Vec<Package>, String> {
+                let linked = packages()?;
+                if !exact_windows::app_windows::uses(plan) {
+                    return Ok(linked);
+                }
+                Ok(linked.into_iter().map(|p| p.together(&reminding)).collect())
+            };
+            #[cfg(all(
+                any(
+                    feature = "clipboard-image",
+                    feature = "clipboard-read-image",
+                    feature = "clipboard-read-text",
+                    feature = "clipboard-rich",
+                    feature = "clipboard-kinds"
+                ),
+                windows
+            ))]
+            let load = link_page(
+                identity,
+                |_page| {
+                    let mut linked = packages()?;
+                    #[cfg(any(feature = "clipboard-image", feature = "clipboard-read-image"))]
+                    let art = _page.artwork.clone().ok_or("missing clipboard pictures")?;
+                    linked.push(Package::linked(_clipboard, move || {
+                        Box::new(exact_windows::clipboard::ClipboardService::new(
+                            #[cfg(any(
+                                feature = "clipboard-image",
+                                feature = "clipboard-read-image"
+                            ))]
+                            art,
+                        ))
+                    })?);
+                    Ok(linked)
+                },
+                folder,
+            );
+            #[cfg(not(all(
+                any(
+                    feature = "clipboard-image",
+                    feature = "clipboard-read-image",
+                    feature = "clipboard-read-text",
+                    feature = "clipboard-rich",
+                    feature = "clipboard-kinds"
+                ),
+                windows
+            )))]
+            let load = link(identity, &packages, folder);
             load(app, plan, page)?;
             #[cfg(feature = "toast-activation")]
             {
-                page.activation = Some(activation);
+                page.activation = Some(activation.clone());
             }
             #[cfg(feature = "queries")]
             {

@@ -54,6 +54,17 @@ fn command_capability(name: &str) -> Option<&'static str> {
     }
 }
 
+/// The entry that permits every `https` server. A source whose server is an argument needs it.
+const ANY_HTTPS: &str = "https:";
+
+/// The origin that `url` names, or [`ANY_HTTPS`] if `any` says that it names them all.
+fn reached(url: &str, any: bool) -> Result<String, String> {
+    if any {
+        return Ok(ANY_HTTPS.into());
+    }
+    contract_types::normalize_http_origin(url)
+}
+
 /// Verify that when `file` declares an explicit `app Root uses [...]` header,
 /// every HTTP `source` origin, `routes` table, timer `task`/`sequence`, `persist`/
 /// `keep`/`collection` storage use, and capability-bearing host command or module
@@ -78,7 +89,7 @@ pub(crate) fn check_capabilities(
     for cap in &app.capabilities {
         match cap {
             AppCapability::Http(origin, span) => {
-                match contract_types::normalize_http_origin(origin) {
+                match reached(origin, origin == ANY_HTTPS) {
                     Ok(norm) => {
                         http_origins.insert(norm);
                     }
@@ -130,9 +141,10 @@ pub(crate) fn check_capabilities(
             let Some(SourceWord::Quoted(url) | SourceWord::Bare(url)) = line.words.first() else {
                 continue;
             };
-            match contract_types::normalize_http_origin(url) {
+            match reached(url, source.server_parameter(url).is_some()) {
                 Ok(norm) => {
-                    if !http_origins.contains(&norm) {
+                    let any = norm.starts_with(ANY_HTTPS) && http_origins.contains(ANY_HTTPS);
+                    if !any && !http_origins.contains(&norm) {
                         errors.push(AnalyzeError {
                             id: "analyze-undeclared-capability",
                             message: format!(
@@ -188,7 +200,8 @@ pub(crate) fn check_capabilities(
         }
     };
 
-    for comp in file.components.iter().chain(std::iter::once(expanded_root)) {
+    let stores = file.stores();
+    for comp in (file.components.iter().chain(stores)).chain(std::iter::once(expanded_root)) {
         for task in &comp.tasks {
             if matches!(
                 task.kind,

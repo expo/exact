@@ -259,10 +259,12 @@ Roll button available in all three cases.
 macOS and Linux always answer `"unavailable"`, so the call needs no test of the
 platform. Their hosts refuse the `Shake` binding itself:
 [add it only for the targets that take it](../GUIDE.md#4-input). On Linux, a
-game fills the window, so put the buttons inside its canvas. Windows does not
+game that the toolchain provides fills the window, so put the buttons inside its
+canvas. An app that [brings its own game](../GUIDE.md#in-an-app-on-linux) cannot
+send this request on Linux. Windows does not
 show games. In an app for Windows as well, put the canvas and its buttons under
-one `if page.platform != "windows":`, where `page` is `exactPage()`. A Linux
-game cannot use that guard.
+one `if page.platform != "windows":`, where `page` is `exactPage()`. A game that the
+Linux toolchain provides cannot use that guard.
 
 Except on Linux, the mutation fails if the game is not ready or its canvas
 leaves before the answer. On Linux the answer does not wait for the game.
@@ -440,6 +442,8 @@ file. It is empty for a model with no animations and after `unloadModel`. A load
 that is refused leaves the old model in place, and its list too.
 [iOS, macOS and Android](SPATIAL.md#load-an-upload-into-a-running-renderer)
 return the same list for a converted bundle at a direct HTTPS URL.
+Only the web runs `sendGameMessage`, so in an app for other hosts put that call
+under `if page.platform == "web":`.
 
 The game plays the one that the app names. The [animated
 preview](../fixtures/model-preview/animated/src/lib.rs) is a whole game for this

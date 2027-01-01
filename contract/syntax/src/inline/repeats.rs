@@ -21,6 +21,7 @@ pub(super) type Draws = RefCell<BTreeMap<Option<String>, Rc<Drawn>>>;
 /// What an expansion reads of the place where it draws a fill.
 #[derive(PartialEq)]
 pub(super) struct Place {
+    wrapper_parent: super::vnext::WrapperParent,
     flags: [bool; 11],
     /// The outlet arm around it, and whether the fill is directly in it.
     visit: Option<(String, u32, usize, bool)>,
@@ -51,6 +52,7 @@ pub(super) struct Drawn {
     pub(super) use_parents: Vec<u32>,
     /// [`Drawing::states`].
     pub(super) states: bool,
+    branches: Option<Box<super::counts::Branches>>,
     pub(super) copies: BTreeMap<Span, usize>,
     /// [`Drawing::scopes`].
     pub(super) scopes: BTreeSet<(u32, Span)>,
@@ -76,6 +78,7 @@ pub(super) struct Drawing {
     call: usize,
     /// How many copies of each fill another such draw would add.
     copies: BTreeMap<Span, usize>,
+    pub(super) branches: Option<Box<super::counts::Branches>>,
     /// The instances before this draw in whose scope it draws a fill, with that fill.
     scopes: BTreeSet<(u32, Span)>,
     /// Each span in this draw that stands for another, with that one.
@@ -129,6 +132,7 @@ impl Ctx<'_> {
     pub(super) fn place(&self) -> Place {
         let owner = self.owner();
         Place {
+            wrapper_parent: self.wrapper_parent,
             flags: [
                 self.in_element,
                 self.popover_child,
@@ -172,8 +176,13 @@ impl Ctx<'_> {
     }
 
     fn work(&self) -> Work {
+        let writes = if self.mode.places() == Places::Sources {
+            self.extra_states.len() + self.extra_actions.len()
+        } else {
+            0
+        };
         Work([
-            self.lifted_work(),
+            self.lifted_work() + writes,
             self.requests.len(),
             self.framed_tasks.len(),
             self.framed_task_calls.len(),
@@ -236,6 +245,11 @@ impl Ctx<'_> {
         if ahead && self.look_ahead() {
             return Some(false);
         }
+        if let Some(branches) = &drawn.branches {
+            for (&key, branch) in branches.iter() {
+                self.add_branch(key, branch);
+            }
+        }
         self.copies.add(copies);
         for draw in &mut self.drawing {
             for (&span, copies) in copies {
@@ -275,6 +289,7 @@ impl Ctx<'_> {
             older: BTreeMap::new(),
             call: self.use_parents.len(),
             copies: BTreeMap::new(),
+            branches: None,
             scopes: BTreeSet::new(),
             stands: BTreeSet::new(),
         };
@@ -304,6 +319,7 @@ impl Ctx<'_> {
             use_parents: self.use_parents[draw.call..].to_vec(),
             states: draw.states,
             copies: draw.copies,
+            branches: draw.branches,
             scopes: draw.scopes,
             stands: draw.stands,
         }))
@@ -318,6 +334,9 @@ const CHECKED_THUNKS: usize = 4_096;
 impl Ctx<'_> {
     /// Whether to record another thunk ([`Expanded::thunks_left_out`]).
     pub(super) fn records_thunks(&mut self) -> bool {
+        if self.mode.places() == Places::Sources {
+            return false;
+        }
         if self.mode.places() == Places::Checked && self.thunks.len() >= CHECKED_THUNKS {
             self.thunks = Vec::new();
             self.thunks_left_out = true;
@@ -330,6 +349,21 @@ impl Expanded {
     /// Whether lowering has to expand the page again: places share nodes, or thunks are missing.
     pub fn for_checks(&self) -> bool {
         self.repeats || self.thunks_left_out
+    }
+
+    /// Give each outlet of a settled layout its own nodes after the checks, as a full expansion
+    /// does. Lowering can then read this one. A page that [`Self::repeats`] is expanded again.
+    pub fn own_layouts(&mut self) {
+        fn own(nodes: &mut [Node]) {
+            for node in nodes {
+                for list in node.child_lists_mut() {
+                    own(list);
+                }
+            }
+        }
+        if std::mem::take(&mut self.settled_layouts) && !self.repeats {
+            own(&mut self.root.view);
+        }
     }
 
     /// At how many places instance `at` stands.

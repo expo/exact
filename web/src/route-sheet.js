@@ -73,7 +73,7 @@ routeCompactMedia.addEventListener('change',routeCompactChanged);
 /*}compact-split*/function routeCompactChanged(){
   if(nav.stack.some(visit=>routeSheets['$'+visit[1]]?.[3]))turn(()=>{});
 }
-/*}else{*//*}compact*//*changes{*/function routeSheetWas(node,row){
+/*}else{*//*}compact*/function routeSheetWas(node,row){
   return node&&node.localName!==row.tag&&(row.sheet||node.dataset.routeSheet)?node:null;
 }
 function routeSheetMove(was,node,cursor){
@@ -95,10 +95,10 @@ function routeSheetMove(was,node,cursor){
   if(cursor===was)cursor=page;
   for(const child of contents)move(node,child,null);
   if(!contents.includes(was))was.remove();
-  page._held=true;
-  return [page,cursor];
+  /*compact{*/page._held=true;
+  /*}else{*//*}compact*/return [page,cursor];
 }
-/*}else{*//*}changes*/function routeSheet(visit,row/*limit{*/,limit/*}else{*//*}limit*/){
+function routeSheet(visit,row/*limit{*/,limit/*}else{*//*}limit*/){
   /*stacked{*//*compact{*/if(visit)sheetAsked.set(visit,row.attrs.navigationpresentation==='modal');
   /*}else{*//*}compact*//*}else{*//*}stacked*/const spec=routeSheetSpec(visit/*compact{*/,row.attrs.navigationpresentation==='modal'/*}else{*//*}compact*/);
   if(!spec)return row;
@@ -179,7 +179,7 @@ function routeSheetMount(node,{sheet:stops,attrs/*limit{*/,left/*}else{*//*}limi
   const back=()=>{
     if(node.inert||!node.isConnected)return;
     /*back{*/if(routeBackPress(node))return;
-    /*}else{*//*}back*//*page-fade{*/routeSlide(()=>/*}else{*//*}page-fade*/turn(()=>{nav=routeMove('back',nav);})/*page-fade{*/)/*}else{*//*}page-fade*/;
+    /*}else{*//*}back*/routeBack(()=>/*page-fade{*/routeSlide(()=>/*}else{*//*}page-fade*/turn(()=>{nav=routeMove('back',nav);})/*page-fade{*/)/*}else{*//*}page-fade*/);
   };
   node.addEventListener('cancel',e=>{
     if(e.defaultPrevented)return;

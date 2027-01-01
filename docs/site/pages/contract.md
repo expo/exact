@@ -10,7 +10,7 @@ This guide teaches the current syntax, Contract Slate v1, one topic at a time. E
 - [Expressions and functions](#expressions-and-functions): operators, `match`, `fn` and list methods.
 - [State, derives and actions](#state-derives-and-actions): what an action reads and writes, and the limits on one evaluation.
 - [Views and repeated content](#views-and-repeated-content): elements, conditions, loops, styles and events.
-- [Components, providers and slots](#components-providers-and-slots): props, `provide` and `inject`, and `slot`.
+- [Components, providers and slots](#components-providers-and-slots): props, `provide` and `inject`, `store`, and `slot`.
 - [Routes and overlays](#routes-and-overlays): screens, Back, redirects, sheets, alerts and menus.
 - [Resources and mutations](#resources-and-mutations): HTTP sources, replies, build-time data and collections.
 - [Time and localization](#time-and-localization): timers, the date and translated text.
@@ -728,7 +728,11 @@ component App:
 
 ### Long lists
 
-`list virtualized=true` creates rows in and around the visible area. Limit its height with `height`, `max-height` or `flex` (`lower-collection-unbounded`). `height="auto"` and `height="max-content"` follow the content and don't count as a limit, so give the list one such as `height=400`. In a [`scroll document`](navigation.md#going-back) the window is the limit: write `display="block" max-height="none"`, and the list keeps the rows near the window. It holds exactly one `for` and nothing beside it (`lower-collection-template`), so a header or a loading row is an item of the list. Before a row is drawn, the list takes its height from the numeric `height`, `min-height` and `max-height` of the element under the `for`. When the content decides the height, write a typical one as `estimated-item-height`, which the list uses instead. A list that reads a declared collection always needs it written.
+`list virtualized=true` creates rows in and around the visible area. Limit its height with `height`, `max-height` or `flex` (`lower-collection-unbounded`). `height="auto"` and `height="max-content"` follow the content and don't count as a limit, so give the list one such as `height=400`. In a [`scroll document`](navigation.md#going-back) the window is the limit: write `display="block" max-height="none"`, and the list keeps the rows near the window. Give it one direct `for` (`lower-collection-template`). Include a header or a loading row in the collection. Before a row is drawn, the list takes its height from the numeric `height`, `min-height` and `max-height` of the element under the `for`. When the content decides the height, write a typical one as `estimated-item-height`, which the list uses instead. A list that reads a declared collection always needs it written.
+
+On the web a vertical list with `height` and `listStyle="none"` can also hold one empty `view` before the loop, one after it, or both. For example, `view height=1 intersect=edgeSeen` calls `edgeSeen` when the mark enters or leaves the viewport. Give the view a positive numeric height. It also accepts `testId` and `background-color`. Keep it outside any `if`. Leave `class`, `display`, `role`, snapping, selection, refresh and reordering off the list.
+
+These views scroll with the rows and count toward the content height. Only rows get item numbers and keys. A jump to the first row passes the leading view. The ends for `reachstart`, `reachend`, `scroll-start="end"` and `scrollFollowEnd` include both views. On other hosts that support lists, leave the views out and use `reachstart` or `reachend` on the list to load rows.
 
 `max-height="none"` makes a list scroll with the window, which only the web does. A build for another host refuses it, so write a height for the list there.
 
@@ -1005,6 +1009,103 @@ Write `dense: bool = false` under `inject:` to give `Label` 12 points of padding
 
 Defaults can read only file-level names, just like prop defaults. The compiler checks the default even if every use has a provider. Without a default, every use needs a provider. Injected actions take no default.
 
+### Keep one feature in a store
+
+A `store` declares the state, derived values, resources, mutations and actions of one feature in one place. A component that owns one writes `store basket = Basket("Ada")`. Provide and inject it whole, by its name, and read its members with a dot. The type of each comes from the store.
+
+Only the store's own actions change it. Write an action for each change, such as `write` here, and call it from a component. A field takes `value=basket.note` and `input=basket.write`, because `bind=basket.note` is refused, as is an assignment or a `send` outside the store.
+
+A store in the root lasts as long as the app. Every screen uses the same one:
+
+```contract
+store Basket(owner: string):
+  state dishes: string[20] = []
+  state note = ""
+  derive title = `${owner}: ${dishes.length}`
+  action add(dish: string):
+    dishes = dishes.append(dish)
+  action write(value: string):
+    note = value
+
+routes nav:
+  menu "/" Menu
+  order "/order" Order
+
+component App:
+  store basket = Basket("Ada")
+  provide:
+    basket
+  view:
+    main:
+      text basket.title
+      outlet
+
+component Menu:
+  inject:
+    basket: Basket
+  view:
+    column:
+      button "Add soup" press=basket.add("Soup")
+      link "Order" href=path("order")
+
+component Order:
+  inject:
+    basket: Basket
+  view:
+    input value=basket.note input=basket.write aria-label="Note for the kitchen"
+```
+
+A store on a route's screen lasts as long as the visit. Each visit has its own, and Back shows it as it was. Its arguments can read the route's parameters:
+
+```contract
+source getNote(id: string) -> string:
+  url "https://notes.example/{id}"
+source putNote(id: string, text: string) -> string:
+  method "POST"
+  url "https://notes.example/{id}"
+  body json
+
+store NoteDesk(id: string):
+  state draft = ""
+  resource note = getNote(id) as shape string
+  mutation saved as shape string refreshes note
+  action edit(value: string):
+    draft = value
+  action save:
+    send saved = putNote(id, draft)
+
+routes nav:
+  home "/" Home
+  note "/notes/:id" NoteScreen
+
+component App:
+  view:
+    main:
+      outlet
+
+component Home:
+  view:
+    link "First note" href=path("note", "1")
+
+component NoteScreen(id: string):
+  store desk = NoteDesk(id)
+  provide:
+    desk
+  view:
+    Editor()
+
+component Editor:
+  inject:
+    desk: NoteDesk
+  view:
+    column:
+      text (pending(desk.note) ? "Loading" : desk.note)
+      input value=desk.draft input=desk.edit aria-label="Note"
+      button "Save" press=desk.save disabled=pending(desk.saved)
+```
+
+Only the root and the screen of a route can own a store. A store can stand in a file of its own, which `use NoteDesk from "./note.contract"` names. Its `source` declarations stay in the app's root file. The [reference](contract-grammar.md#store) lists what a store cannot hold. In a [test](testing.md), `expect state basket.note == "no salt"` reads a member of a store in the root.
+
 ### Slots
 
 A component that says `slot` takes the elements indented under its use, and shows them where its view says `children`. A layout is written once, and each screen fills it.
@@ -1108,7 +1209,7 @@ component Feed(title: string):
         children
 ```
 
-Each virtualized list needs `listStyle="none"` and an `estimated-item-height`. Put only `children` inside the list. A list with a `class`, `display`, `scroll-snap-type`, `keep-mounted`, `bind`, `refresh` or a reorder handler is copied for each use, even with `display="block"`. Each use supplies one `for`, whose rows are a box, a text, an image, a link or a button. A use gets a copy of its own in these cases:
+Each virtualized list needs `listStyle="none"` and an `estimated-item-height`. Put `children` inside the list. On the web the same [fixed views](#long-lists) can go beside `children` as beside a loop, in one arm or both. A list with a `class`, `display`, `scroll-snap-type`, `keep-mounted`, `bind`, `refresh` or a reorder handler is copied for each use, even with `display="block"`. Each use supplies one `for`, whose rows are a box, a text, an image, a link or a button. A use gets a copy of its own in these cases:
 
 - The row has a `position`, an offset, a `transform`, a `max-height`, or a `height` in percent.
 - The row has a computed `height`, and also a margin or a `min-height`, or the list has a border.
@@ -1455,6 +1556,53 @@ To switch servers without editing Contract, add `"env": ["API_BASE_URL"]` to `ap
 
 `exact check` and every build look first in the process environment, then in the [variant](../../@main/contract/reference/APP-JSON.md#install-a-development-build-beside-the-app) being built, then in `.env.local` and `.env` beside `app.json`. Supply the whole HTTP(S) base, including any path prefix, in the setting. Keep arguments in the endpoint path. The value ships with the app and stays fixed until you rebuild. Keep secrets out of it and leave `launch` off.
 
+#### Let a person choose the server
+
+If the address is known only while the app runs, as in a client that signs in to any server of a network, start the URL with a string parameter. Each source of an `api` with such a URL takes that parameter.
+
+```contract
+type Item = { id: string }
+type Page = { items: Item[] }
+
+api account:
+  url "{server}/v1"
+  source items(server: string) -> Page:
+    get "/items"
+  source add(server: string, id: string) -> Item:
+    post "/items"
+    body json
+
+component App:
+  state server = "https://one.example"
+  resource list = account.items(server) as shape Page else empty(items=[])
+  mutation added as shape Item refreshes list
+  action choose(value: string):
+    server = value
+  action save:
+    send added = account.add(server, "new")
+  view:
+    column:
+      input value=server change=choose aria-label="Server"
+      button "Add" press=save
+      for item in list.items key=item.id:
+        text item.id
+      match failure(list):
+        some(f):
+          text f.message role="alert"
+        none:
+          text `Reading from ${server}`
+```
+
+- The argument is an `https` address with an optional port and path, such as `https://two.example:8443/base`. Use an ASCII host without empty labels, or an IP address. Enclose an IPv6 address in brackets. Use a port from 1 to 65535. In the path, follow each `%` with two hexadecimal digits. Exact removes one trailing `/`. A user name, a query or a path segment of `.` or `..` (even with `%2e` for a dot) makes the source fail with `error` before it sends anything.
+- For an international name, pass its ASCII spelling (Punycode). For example, enter `https://xn--mller-kva.example` for `https://müller.example`. Exact refuses the unencoded name. Each `xn--` label can be at most 63 characters long, including the prefix.
+- An invalid server leaves a write's last successful answer in place. Check `failure` before showing that answer. With `queue`, the failure waits for earlier writes. Even with `keep`, Exact saves no request for the invalid server.
+- `body json` leaves the parameter out, as it does one that only a `header` names.
+- The app's grant is `net.fetch https:`, which allows every `https` server. If you declare `app App uses [...]`, include `http("https:")`. Leave `connect-src` out of `host.web.csp`, which takes only the addresses of servers you know.
+- On a page with `render=request`, the browser makes the request, and each request whose argument depends on its answer. A visitor could otherwise choose an address that only your server can reach.
+- On Linux, a picture or video whose address comes from data needs a source with a fixed server. On Windows, a source with a server argument gives no permission to play videos. To allow videos from any HTTPS server, grant `net.fetch https:` in `app.json`.
+- In a Linux app with an [account partition](sign-in.md), write the server in the URL of each source. `exact check linux` refuses any other.
+- Send a token only to the server that issued it. Keep the two together in state, pass both as arguments, and clear the token when the server changes. The compiler refuses a `{secret:…}` header here, because the argument could send that secret to any server.
+
 #### Keep a list when one item is wrong
 
 An answer that does not match its type fails as a whole, so one unexpected item leaves the page without its list. Write `skip invalid` after a list type to leave out the items that do not match and keep the others. It goes after the type of a record field, before any default, or after the answer type of a source.
@@ -1724,11 +1872,43 @@ component About:
     text "Open every day"
 ```
 
-- Exact sends both requests at the same time, also when [`keep`](#show-rows-without-a-connection) has an answer to show. With a `when`, both wait for it.
+- Outside a keyed row, Exact sends both requests at the same time, even when [`keep`](#show-rows-without-a-connection) has an answer to show. With a `when`, both wait for it.
 - `pending`, `failed`, `failure`, `match` and `refresh` mean the first source. To show that the second one failed too, declare it as a resource of its own.
 - After the first answer, the second source’s answer never shows again while the resource stays open. A `null` from the first source counts as no answer.
 - Declare the first source with `source`. In `app.ts`, call the second function where the first one fails. The second source can be either. `exact check linux` refuses an `app.ts` function in a window that also reads a declared `source`, so declare both there.
-- The arguments of the second source are constants. A resource in a `for` row and a stream in `event_streams` can use only `else empty()`.
+- Both calls can take arguments from the component. A stream in `event_streams` can use only `else empty()`.
+
+In a [keyed row](contract-grammar.md#a-read-per-keyed-row), Exact asks the second source only when the first request fails for that key. If the read for `b` fails, the app asks `second("b")` and leaves `a` and `c` alone.
+
+```contract
+source first(id: string) -> string:
+  url "https://notes.example/first/{id}"
+source second(id: string) -> string:
+  url "https://notes.example/second/{id}"
+
+type Note = {
+  id: string,
+}
+
+component App:
+  state notes = [Note(id="a"), Note(id="b"), Note(id="c")]
+  view:
+    scroll width="100%" height="100%":
+      for row in notes key=row.id:
+        Card(row=row)
+
+component Card(row: Note):
+  resource note = first(row.id) as shape string else second(row.id)
+  action again:
+    refresh note
+  view:
+    column:
+      text note testId=row.id
+      if failed(note):
+        button "Try again" press=again testId=`again-${row.id}`
+```
+
+The retry button stays visible while the second answer shows. Pressing it asks `first` again and keeps that answer on screen while `pending(note)` is true. Moving a row keeps its requests and answers. Removing the key or closing the row’s `when` cancels outstanding requests and clears both answers.
 
 ### Keep what loaded when a request fails
 
@@ -2753,7 +2933,7 @@ Call `setLocale("de")` in an action to choose German. A native app keeps the cho
 
 If no table matches or the chosen table lacks a key, Exact uses the base text. The base is `en` unless `app.json` names another with `"strings": { "base": "de" }`. The compiler checks each `t` call against the base table. It rejects translations that add an unknown key (`strings-unknown-key`) or placeholder (`strings-placeholder`).
 
-A web page carries the base table and shows its text first. If the selected table differs from the base, the page fetches `exact-texts/<locale>.json`, which has the texts and the formats of that language. It keeps the file, so switching back asks for nothing. The labels, dates, numbers, `exactTime().resolvedLocale` and the document’s `lang` change together when the page accepts the table. If any table reads right to left, `dir` follows the selected table. Use `t` in the view. A root state initializer cannot read the browser locale at startup.
+A standalone web app with one script and several languages loads the selected language from `exact-texts/<locale>.json` before drawing if its base keys and messages total at least 4,096 bytes. Smaller base tables stay in the script. In `exact dev web` and on [pages rendered with answers](../../@main/web/REFERENCE.md#request-rendering), even a small base table has its own file. The selected file includes the base text for any missing key. The page keeps the file, so switching back asks for nothing. The labels, dates, numbers, `exactTime().resolvedLocale` and the document’s `lang` change together when the page accepts the table. If any table reads right to left, `dir` follows the selected table. Use `t` in the view. A root state initializer cannot read the browser locale at startup.
 
 In a release build, an app with two or more languages can load the texts of each page with that page. This needs [views that load separately](../../@main/web/REFERENCE.md#loading-client-routes) and messages that together have at least 4 KB of keys and base texts. Messages that the app does not use do not count. For example, once it has enough other messages, this app loads `greeting` only when a person opens the second page:
 

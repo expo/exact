@@ -520,8 +520,6 @@ fn specialize_app_code(
         &source_owners,
         &ts_sources,
         ts_uses_direct,
-        has_direct,
-        &grants,
         resolve,
     )?;
     for (_, used, _, _) in &mut lang_sources {

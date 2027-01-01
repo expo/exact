@@ -1196,7 +1196,7 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
             }
             if let Action::KeyUp(stroke) = action {
                 if let Some(release) = downs.release(stroke) {
-                    host.input(release)?;
+                    host.input(Action::Release(release))?;
                 }
                 continue;
             }
@@ -1205,7 +1205,7 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
                     // This release can itself stage a frame that will never paint.
                     flushing = true;
                     queued.push_front(action);
-                    host.input(release)?;
+                    host.input(Action::Release(release))?;
                 }
                 continue;
             }
@@ -1294,7 +1294,7 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
                     }
                     continue;
                 }
-                Action::Scroll(t, _) | Action::Hover(t, ..) if live(*t) => {}
+                Action::Scroll(t, _) | Action::Hover(t, ..) | Action::Reach(t, ..) if live(*t) => {}
                 Action::Hover(t, None, _) if ends(*t) => {}
                 #[cfg(feature = "context-menus")]
                 Action::Context(t, ..) if live(*t) => {}
@@ -1349,7 +1349,7 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
                     if let Some(release) = downs.press(*focus, dialog, key) {
                         // The release can change the page. Check the repeat again after it.
                         queued.push_front(action);
-                        host.input(release)?;
+                        host.input(Action::Release(release))?;
                         continue;
                     }
                 }
@@ -1369,6 +1369,7 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
                         continue;
                     }
                 }
+                Action::Choice(t, ..) if live(*t) => changed = true,
                 Action::Spin(t, to) if live(*t) => {
                     input::spin(host, *t, *to)?;
                     continue;

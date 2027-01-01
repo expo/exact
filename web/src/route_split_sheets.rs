@@ -4,7 +4,52 @@ use super::{
     owns_modal_presentation, pane, selected, top_only,
 };
 use crate::{control_emission::pick, plan::Plan, projection::props};
+use exact_core_engine::{DevStyleSnapshot, SsrNode, SsrViewId};
 use exact_kernel_style::PropId;
+
+pub(super) fn modal_pane(plan: &Plan, site: usize, node: &SsrNode<'_>) -> bool {
+    node.props
+        .str(PropId::NavigationPresentation)
+        .is_some_and(super::modal_value)
+        && owns_modal_presentation(plan, site)
+}
+
+/// A link needs the presenting visit even when no action writes the router.
+pub(crate) fn modal_session(plan: &Plan) -> bool {
+    super::asks_modal(plan) || declared_sheets(plan) && crate::routes::has_href(plan)
+}
+
+/// A new document cannot present a sheet over the page that opened it. A pane
+/// can choose its presentation at run time, so keep its incoming links too.
+pub(crate) fn modal_input(plan: &Plan, page: &DevStyleSnapshot, visible: &[SsrViewId]) -> bool {
+    let panes = super::asks_modal(plan);
+    if !panes && !declared_sheets(plan) {
+        return false;
+    }
+    visible.iter().any(|&id| {
+        let Some(node) = page.view_node(id) else {
+            return false;
+        };
+        if panes
+            && page
+                .view_site(id)
+                .is_some_and(|site| modal_pane(plan, site.0 as usize, &node))
+        {
+            return true;
+        }
+        let Some(url) = crate::native_route::local_link(plan, &node) else {
+            return false;
+        };
+        let Some(route) = plan.route_pattern(url) else {
+            return true;
+        };
+        let name = plan.str(plan.routes[route].name);
+        plan.facts.route_options.sheets.contains(name)
+            || super::presentations(plan).any(|(site, code)| {
+                crate::regions::may_present(plan, site, code, name, super::modal_value)
+            })
+    })
+}
 
 /// A cold region handles modal panes itself. Declared sheets wait for the route session.
 /// The compiler gives a root without a Back control an empty name.
@@ -16,35 +61,92 @@ pub(crate) fn names_back(plan: &Plan) -> bool {
         })
 }
 
-/// The shared Back lookup and the Escape listener for panes outside a native dialog.
-/// A cold region cannot go back, and its listener stays after the route session loads. It takes
-/// only an Escape that presses the control, and leaves every other one to the session.
-pub(crate) fn back_script(plan: &Plan) -> String {
+/// How a session gets the view that Back opens.
+#[derive(Clone, Copy)]
+pub(crate) enum BackLoads {
+    /// The script has every view.
+    Nothing,
+    /// A view, and the router too if `router` says that it comes with the first navigation.
+    Region { router: bool },
+}
+
+const ROUTE_BACK: &str = "function routeBack(go){go();}";
+
+/// The choices come innermost first.
+fn region_back(choices: &[(&str, bool)]) -> String {
+    let mut source = include_str!("region-back.js").to_owned();
+    for &(choice, on) in choices {
+        source = crate::routes::select_template(&source, choice, on);
+    }
+    crate::events::compact_script(&source)
+}
+
+const BACK_PRESS: &str = include_str!("route-back.js");
+
+/// The route session handles Escape once it replaces the cold region.
+pub(crate) fn back_script(plan: &Plan, loads: BackLoads) -> String {
+    if plan.facts.cold_region.is_some() {
+        return String::new();
+    }
     let named = names_back(plan);
     let press = if named {
-        crate::events::compact_script(include_str!("route-back.js"))
+        crate::events::compact_script(BACK_PRESS)
     } else {
         String::new()
     };
-    let cold = plan.facts.cold_region.is_some();
-    if !has_route_modal(plan) || cold && !named {
+    let modal = pick(crate::events::modal_keys(plan), "||e._keyModal");
+    let pane = "const page=r.querySelector('[data-route-modal]:not([inert])')";
+    let layer = "r.querySelector('dialog:modal,:popover-open')";
+    let listens = has_route_modal(plan);
+    if !listens && !declared_sheets(plan) {
         return press;
     }
-    let modal = pick(crate::events::modal_keys(plan), "e._keyModal||");
+    let go = match loads {
+        BackLoads::Nothing => ROUTE_BACK.into(),
+        BackLoads::Region { router } => {
+            region_back(&[("router", router), ("literal", false), ("tx", true)])
+        }
+    };
+    if !listens {
+        return press + &go;
+    }
     let back = "turn(()=>{nav=routeMove('back',nav);})";
     let back = match plan.facts.route_options.slide {
         true => format!("routeSlide(()=>{back})"),
         false => back.into(),
     };
-    let pane = "r.querySelector('[data-route-modal]:not([inert])')";
-    let take = match (cold, named) {
-        (true, _) => format!("const page={pane};if(page&&routeBackPress(page))e.preventDefault();"),
-        (_, true) => format!(
-            "const page={pane};if(page){{e.preventDefault();if(!routeBackPress(page)){back};}}"
-        ),
-        _ => format!("if({pane}){{e.preventDefault();{back};}}"),
-    };
-    format!("{press}addEventListener('keydown',e=>{{if(e.key!=='Escape'||e.defaultPrevented||{modal}r.querySelector('dialog:modal,:popover-open'))return;{take}}});")
+    let unless = pick(named, "if(!routeBackPress(page))");
+    // A page that held the key while it loaded calls `routeEscape` without an event.
+    format!("{press}{go}function routeEscape(e){{if(e&&(e.key!=='Escape'||e.defaultPrevented{modal})||{layer})return;{pane};if(page){{e?.preventDefault();{unless}routeBack(()=>{back});}}}}addEventListener('keydown',routeEscape);")
+}
+
+/// The `routeBack` of a continuation, in place of the one in `script`.
+pub(crate) fn continued_back(
+    plan: &Plan,
+    literal: bool,
+    script: &str,
+) -> Option<(usize, &'static str, String)> {
+    let at = script.find(ROUTE_BACK)?;
+    let mut source = region_back(&[("router", false), ("literal", literal), ("tx", false)]);
+    // The first script of the page holds an Escape for this session.
+    source.push_str(pick(
+        has_route_modal(plan),
+        "regionState.escape=routeEscape;",
+    ));
+    Some((at, ROUTE_BACK, source))
+}
+
+/// Both scalar and dynamic regions can press a local control before the router loads.
+pub(crate) fn cold_escape(plan: &Plan) -> String {
+    let shown = super::presentations(plan).any(|(site, _)| {
+        crate::regions::emitted_node(plan, &plan.node(exact_plan::NodesId(site as u32)))
+    });
+    if !shown {
+        return String::new();
+    }
+    let named = names_back(plan);
+    let source = crate::routes::select_template(include_str!("region-escape.js"), "back", named);
+    crate::events::compact_script(pick(named, BACK_PRESS)) + &crate::events::compact_script(&source)
 }
 
 /// Whether the runtime of declared sheets can present this page. A page that computes its
@@ -175,7 +277,6 @@ fn sheet_template(plan: &Plan, source: &str) -> String {
     );
     let split = !plan.route_splits.is_empty();
     let source = crate::routes::select_template(&source, "compact-split", split);
-    let source = crate::routes::select_template(&source, "changes", super::changes_pages(plan));
     let source = crate::routes::select_template(&source, "compact", compact_sheets(plan));
     let source = limit_template(plan, &source);
     let source =
@@ -250,7 +351,7 @@ const MODAL: &str = "[navigationpresentation=modal]";
 
 pub(crate) fn sheet_selector(plan: &Plan) -> Option<&'static str> {
     plan.router?;
-    if (0..plan.nodes.len()).any(|site| owns_stops(plan, site))
+    if (0..plan.nodes.len()).any(|site| pane(plan, site) && owns_stops(plan, site))
         || declared_sheets(plan) && !has_route_modal(plan)
     {
         Some(MODAL)

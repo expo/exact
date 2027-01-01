@@ -800,7 +800,7 @@ impl Labels {
         }
         #[cfg(feature = "forms")]
         let rules = match &nested {
-            Some(runs) if !hidden => lines::rules(&layout, label, runs)?,
+            Some(runs) if !hidden => lines::rules(&self.measure, &layout, label, runs)?,
             _ => Vec::new(),
         };
         // The brush of a run holds its own opacity.
@@ -1310,6 +1310,16 @@ impl Native for Labels {
     #[cfg(feature = "scales")]
     fn set_grid(&mut self, grid: Grid) {
         self.grid = grid;
+    }
+
+    #[cfg(feature = "scales")]
+    fn trims_layers(&self) -> bool {
+        // Selection covers use positions in the original layer.
+        #[cfg(all(feature = "pointers", feature = "copy-text"))]
+        if self.selection.is_some() {
+            return false;
+        }
+        !self.composes()
     }
 
     #[cfg(all(windows, feature = "uniform"))]

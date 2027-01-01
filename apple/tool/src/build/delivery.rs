@@ -3,6 +3,10 @@ use exact_apple_stamp::drag_files::needs_drag_reads;
 use exact_core_link::StyleReader;
 use sha2::{Digest, Sha256};
 
+#[path = "delivery_mac.rs"]
+mod mac;
+pub use mac::*;
+
 pub const EXPRESSION_RECORD: &str = "linked-expressions.json";
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
@@ -367,9 +371,23 @@ pub fn prepare(
     Ok(Some(bytes))
 }
 
+fn has_delivery_file(path: &Path) -> Result<bool> {
+    match fs::symlink_metadata(path) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(false),
+        Ok(_) if path.is_file() => Ok(true),
+        _ => Err(format!(
+            "Supply a readable file at {} or remove it to disable signed updates.",
+            path.display()
+        )
+        .into()),
+    }
+}
+
 fn read(app_dir: &Path) -> Result<Option<exact_delivery::DeliveryBootstrap>> {
     let path = contract::delivery_file(app_dir);
-    return_if!(!path.is_file() => Ok(None));
+    if !has_delivery_file(&path)? {
+        return Ok(None);
+    }
     let file = path.display();
     let raw = fs::read(&path)
         .map_err(|e| format!("read {file}: {e}; supply a readable delivery.json"))?;
@@ -390,6 +408,10 @@ fn read(app_dir: &Path) -> Result<Option<exact_delivery::DeliveryBootstrap>> {
 /// installed font table and route settings. A plan names drawings, font stacks and routes by
 /// number, so another table can show the wrong shape, font or sheet (LLP 1172.014 E7).
 pub fn ios_needs(plan: &exact_plan::Plan) -> std::collections::BTreeSet<String> {
+    ios_plan_needs(plan, images::page_pictures(plan).needed())
+}
+
+fn ios_plan_needs(plan: &exact_plan::Plan, pictures: bool) -> std::collections::BTreeSet<String> {
     let vectors = exact_apple_stamp::vectors::needed(plan);
     let vectors = vectors.then(|| exact_delivery::IOS_VECTORS.to_owned());
     let fonts = exact_apple_stamp::plist::serialize_custom_font_stacks(plan);
@@ -414,6 +436,7 @@ pub fn ios_needs(plan: &exact_plan::Plan) -> std::collections::BTreeSet<String> 
         .chain(routes)
         .chain(exact_core_plan::confirms_leave(plan).then(|| CONFIRM_LEAVE.into()))
         .chain(selection::glass_availability(plan).then(|| GLASS_AVAILABILITY.to_owned()))
+        .chain(pictures.then(|| PICTURES.into()))
         .chain(selection::button_symbols(plan).then(|| BUTTON_SYMBOLS.into()))
         .chain(selection::menu_pictures(plan).then(|| MENU_PICTURES.into()))
         .chain(screen)
@@ -476,6 +499,7 @@ pub fn font_table(table: &[u8]) -> String {
     format!("file:font-stacks.json#{:x}", Sha256::digest(table))
 }
 
+const PICTURES: &str = "host.ios.v1.pictures";
 const BUTTON_SYMBOLS: &str = "host.ios.v1.button_symbols";
 const MENU_PICTURES: &str = "host.ios.v1.menu_pictures";
 const SHARE_TEMPLATE: &str = "host.ios.v1.share_template";
@@ -654,20 +678,26 @@ pub fn check_ios_bytecode(
 /// Refuses an iOS update that brings another plan's drawings, or that leaves out what its plan
 /// needs. It may leave a name out, for an app from before these names, if its drawings, fonts and
 /// route settings have the numbers of `prior`, the release inside that app.
-pub fn check_ios_update(
+pub fn check_prepared_ios_update(
     prior: Option<&exact_plan::Plan>,
     plan: &exact_plan::Plan,
     manifest: &exact_delivery::BundleManifest,
+    prefix: &exact_delivery::prepare::AssetPrefix<'_>,
 ) -> std::result::Result<(), String> {
     use exact_apple_stamp::vectors::bake;
     use exact_delivery::{IOS_ROUTES, IOS_VECTORS, IOS_WORLDS, VECTORS};
     const COPY: &str = "Copy linked_capabilities from delivery.json and the assets from delivery-assets.json, both in the app that the candidate was built as.";
-    let needs = ios_needs(plan);
+    let needs = ios_plan_needs(plan, false);
     let listed = &manifest.linked_capabilities;
     if !plan.declared_defaults().is_empty()
         && prior.is_some_and(|plan| plan.declared_defaults().is_empty())
     {
         return Err("The first field default needs a new iOS build with the field-default reader. Ship that build before this update.".into());
+    }
+    if !listed.contains(PICTURES) {
+        if let Some(name) = images::page_pictures(plan).supplied(manifest, prefix)? {
+            return Err(format!("The update brings {name} without listing {PICTURES}. Ship an iOS build with the release picture reader. {COPY}"));
+        }
     }
     if needs.contains(WORLD_MODELS) && !listed.contains(WORLD_MODELS) {
         return Err(format!("The update uses loadModel or unloadModel. Ship a binary with game model support. {COPY}"));
@@ -786,65 +816,12 @@ pub fn check_ios_update(
     }
 }
 
-/// Records the Mac host features a build linked in its bundled `delivery.json`, bound to the
-/// `plan.bin` and `vectors.bin` it ships. The installed app and the signer refuse an update
-/// whose list names a feature the installed executable lacks (LLP 1172.014 E2).
-pub fn record_mac_host<'a>(
-    bootstrap: &[u8],
-    linked: impl IntoIterator<Item = &'a str>,
-    bundle: &Path,
-    (source, plan): (&exact_plan::Plan, &[u8]),
-    vectors: &[u8],
-) -> Result<Vec<u8>> {
-    use exact_delivery::{DeliveryBootstrap, FEATURE_HOSTS, MAC_HOST, VECTORS};
-    let mut cfg: DeliveryBootstrap = serde_json::from_slice(bootstrap)?;
-    let caps = &mut cfg.linked_capabilities;
-    if caps.iter().any(|cap| cap.starts_with("host.macos.")) {
-        return Err("delivery.json cannot declare host.macos capabilities; the Mac build records the features it links".into());
-    }
-    caps.insert(MAC_HOST.into());
-    file_grants(caps, MAC_HOST, bundle, source)?;
-    caps.extend(linked.into_iter().map(|name| format!("{MAC_HOST}.{name}")));
-    let [host, _] = &FEATURE_HOSTS;
-    let files = [(host.asset, plan), (VECTORS, vectors)];
-    caps.extend(
-        host.plan_files(
-            &files
-                .map(|(name, bytes)| (name.to_owned(), blob(bytes)))
-                .into(),
-        ),
-    );
-    let bytes = serde_json::to_vec(&cfg).map_err(|e| format!("serialize delivery.json: {e}"))?;
-    DeliveryBootstrap::parse_and_validate(&bytes)
-        .map_err(|e| format!("generated delivery.json: {e}"))?;
-    Ok(bytes)
-}
-
 pub(crate) fn check_ios(
     plan: &exact_plan::Plan,
     linked: impl FnOnce() -> Result<bool>,
 ) -> Option<(&'static str, String)> {
     let (key, missing) = exact_apple_stamp::classify::unlinked_delivery(plan)?;
     check_request(plan, key, missing, linked)
-}
-
-pub fn check_mac(
-    plan: &exact_plan::Plan,
-    app_dir: &Path,
-    standalone: bool,
-) -> Option<(&'static str, String)> {
-    let (key, missing) = if exact_core_plan::calls_command(plan, exact_core_plan::MAC_RELAUNCH) {
-        ("command.relaunch", "To use relaunch() on macOS, add a signed delivery.json beside app.contract and build a standalone app.")
-    } else {
-        (exact_core_plan::delivery_check_key(plan)?, "To use deliveryCheck() or checkStatus on macOS, add a signed delivery.json beside app.contract and build a standalone app.")
-    };
-    check_request(plan, key, missing, || {
-        if standalone {
-            configured(app_dir)
-        } else {
-            Ok(false)
-        }
-    })
 }
 
 fn check_request(
@@ -1035,6 +1012,7 @@ pub fn target_archive(plan: &CoreArchivePlan, script: bool, vectors: bool) -> Re
         Stage {
             refusals: plan.update_refusals,
             origin: false,
+            mac_collection: plan.piece == "origin",
             script,
             vectors,
         },
@@ -1122,6 +1100,8 @@ struct Stage {
     refusals: bool,
     /// The app opens `origin.plan`.
     origin: bool,
+    /// The same on macOS, whose manifest also names the collection.
+    mac_collection: bool,
     script: bool,
     vectors: bool,
 }
@@ -1131,6 +1111,7 @@ impl Stage {
         Self {
             refusals,
             origin: hooks.delivery != swift_hooks::DeliveryHooks::View,
+            mac_collection: false,
             script: hooks.checks_script(),
             vectors: hooks.vectors,
         }
@@ -1151,6 +1132,7 @@ fn archive_variant(
     let update_http = account.is_some_and(|a| a.update_script && a.origin.actor_http);
     let suffix: String = selected([
         (development, "-development"),
+        (stage.mac_collection, "-collection"),
         (kept, "-kept"),
         (
             stage.refusals || account.is_some_and(|a| a.archive.update_refusals),
@@ -1341,6 +1323,7 @@ fn archive_variant(
         for feature in selected([
             (stage.refusals, "refusals"),
             (stage.origin, "origin"),
+            (stage.mac_collection, "mac-collection"),
             (stage.script, "script"),
             (stage.vectors, "vectors"),
         ]) {
@@ -1486,6 +1469,8 @@ pub(super) mod signed;
 #[cfg(test)]
 #[path = "any_expression_tests.rs"]
 mod any_expression_tests;
+#[cfg(test)]
+use tests::check_ios_update;
 #[cfg(test)]
 #[path = "delivery_tests.rs"]
 mod tests;
