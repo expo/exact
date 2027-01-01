@@ -15,7 +15,7 @@ pub use select::Counts;
 use serde_json::Value as Json;
 
 pub const FETCHES: FetchLink = FetchLink {
-    request,
+    request: request::<false>,
     page: None,
     reply,
     failure: None,
@@ -46,7 +46,7 @@ fn failure(plan: &Plan, row: &FetchesRow, ty: TypesId, body: &[u8]) -> exact_cor
     }
 }
 
-fn request(
+fn request<const SERVERS: bool>(
     plan: &Plan,
     row: &FetchesRow,
     args: &[Value],
@@ -60,7 +60,11 @@ fn request(
             "",
         ));
     }
-    let server = plan.fetch_server(row);
+    let server = if SERVERS {
+        plan.fetch_server(row)
+    } else {
+        None
+    };
     let push_arg = |name: &str, url_encode: bool, out: &mut String| -> Option<()> {
         if name == "operation" && plan.fetch_uses_operation(row) {
             out.push_str(exact_plan::OPERATION_MARKER);
@@ -79,7 +83,7 @@ fn request(
                 }
             }
             Value::Bool(b) => out.push_str(if *b { "true" } else { "false" }),
-            value if url_encode && out.is_empty() && server == Some(name) => {
+            value if SERVERS && url_encode && out.is_empty() && server == Some(name) => {
                 out.push_str(exact_plan::server_address(value.as_str()?)?)
             }
             value if url_encode => encode_into(value.as_str()?, out),
@@ -138,7 +142,9 @@ fn request(
         for ((name, _), (arg, ty)) in plan
             .fetch_parts(row.params)
             .zip(args.iter().zip(signature.params.iter()))
-            .filter(|((name, _), _)| plan.fetch_body_carries(row, name))
+            .filter(|((name, _), _)| {
+                (!SERVERS || server != Some(name)) && plan.fetch_body_carries(row, name)
+            })
         {
             let shape = shapes
                 .shape(plan.source_param(ty).ty)
@@ -245,6 +251,14 @@ fn encode_json(json: &Json, out: &mut Vec<u8>, num: &mut String) {
             encode_entries(fields.iter().map(|(k, v)| (k.as_str(), v)), out, num)
         }
         scalar => serde_json::to_writer(out, scalar).expect("write JSON to memory"),
+    }
+}
+
+/// Form the requests of sources whose server is an argument.
+pub const fn with_servers(link: FetchLink) -> FetchLink {
+    FetchLink {
+        request: request::<true>,
+        ..link
     }
 }
 

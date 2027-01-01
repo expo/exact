@@ -1,36 +1,57 @@
 use super::*;
+use alloc::format;
+use core::net::{Ipv4Addr, Ipv6Addr};
 
 /// The server address `text` without a last slash, if a request can go to it: `https`, a host, an
 /// optional port and path, and nothing else.
 pub fn server_address(text: &str) -> Option<&str> {
     let text = text.strip_suffix('/').unwrap_or(text);
-    let (authority, path) = {
-        let rest = text.strip_prefix("https://")?;
-        rest.split_at(rest.find('/').unwrap_or(rest.len()))
+    let rest = text.strip_prefix("https://")?;
+    let (authority, path) = rest.split_at(rest.find('/').unwrap_or(rest.len()));
+    let end = match authority.starts_with('[') {
+        true => authority.find(']')? + 1,
+        false => authority.find(':').unwrap_or(authority.len()),
     };
-    let (host, port) = match authority.strip_prefix('[') {
-        Some(rest) => {
-            let (host, port) = rest.split_once(']')?;
-            (
-                host,
-                port.strip_prefix(':').or(port.is_empty().then_some("0"))?,
-            )
+    let (host, port) = authority.split_at(end);
+    let host = match host.strip_prefix('[') {
+        Some(six) => six.strip_suffix(']')?.parse::<Ipv6Addr>().is_ok(),
+        None => named_host(host),
+    };
+    let port = match port.strip_prefix(':') {
+        Some(port) => {
+            port.len() <= 5
+                && port.bytes().all(|b| b.is_ascii_digit())
+                && port.parse::<u16>().is_ok()
         }
-        None => authority.split_once(':').unwrap_or((authority, "0")),
-    };
-    let six = authority.starts_with('[');
-    let named = |b: u8| match six {
-        true => b.is_ascii_hexdigit() || matches!(b, b':' | b'.'),
-        false => b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-'),
+        None => port.is_empty(),
     };
     let plain = |b: u8| b.is_ascii_alphanumeric() || b"-._~%!$&'()*+,;=:@".contains(&b);
     let segment = |s: &str| !matches!(s, "" | "." | "..") && s.bytes().all(plain);
-    (!host.is_empty()
-        && host.bytes().all(named)
-        && port.bytes().all(|b| b.is_ascii_digit())
-        && port.parse::<u16>().is_ok()
-        && (path.is_empty() || path[1..].split('/').all(segment)))
-    .then_some(text)
+    (host && port && (path.is_empty() || path[1..].split('/').all(segment))).then_some(text)
+}
+
+/// Whether `host` is a name or a whole IPv4 address. A host whose last label is a number is an
+/// address (<https://url.spec.whatwg.org/#ends-in-a-number-checker>).
+fn named_host(host: &str) -> bool {
+    let named = |b: u8| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-');
+    let last = host.strip_suffix('.').unwrap_or(host);
+    let last = last.rsplit('.').next().unwrap_or_default();
+    let hex = last.strip_prefix("0x").or(last.strip_prefix("0X"));
+    let number = match hex {
+        Some(hex) => hex.bytes().all(|b| b.is_ascii_hexdigit()),
+        None => !last.is_empty() && last.bytes().all(|b| b.is_ascii_digit()),
+    };
+    match number {
+        true => host.parse::<Ipv4Addr>().is_ok(),
+        false => !host.is_empty() && host.bytes().all(named),
+    }
+}
+
+/// The origin that the address `url` starts with.
+pub fn address_origin(url: &str) -> &str {
+    let host = url.find("://").map_or(0, |at| at + 3);
+    let end = url[host..].find('/').map_or(url.len(), |at| host + at);
+    &url[..end]
 }
 
 /// Why a request with a wrong server address in parameter `name` is not sent.
@@ -54,8 +75,7 @@ impl Plan {
     }
 
     /// Whether a JSON body carries parameter `name` of `row`. One that only a
-    /// header names, such as a login token, is sent in that header alone. The address of the
-    /// server is not sent.
+    /// header names, such as a login token, is sent in that header alone.
     pub fn fetch_body_carries(&self, row: &FetchesRow, name: &str) -> bool {
         let names = |template: &str| {
             template
@@ -63,9 +83,8 @@ impl Plan {
                 .skip(1)
                 .any(|part| part.split_once('}').is_some_and(|(found, _)| found == name))
         };
-        self.fetch_server(row) != Some(name)
-            && (self.str(row.body) != "json"
-                || names(self.str(row.url))
-                || !self.fetch_parts(row.headers).any(|(_, value)| names(value)))
+        self.str(row.body) != "json"
+            || names(self.str(row.url))
+            || !self.fetch_parts(row.headers).any(|(_, value)| names(value))
     }
 }

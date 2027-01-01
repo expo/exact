@@ -1,4 +1,7 @@
-use super::{link_product, Admission, AdmissionHost, Reach, StyleColumn, DYNAMIC_LITERAL_COLOURS};
+use super::{
+    link_product, Admission, AdmissionHost, Reach, StyleColumn, DYNAMIC_LITERAL_COLOURS,
+    WITH_SERVERS,
+};
 use exact_core_plan::{AdmissionSite, BindingKey};
 use exact_kernel_style::StyleId;
 use exact_plan::{BindingsId, BindingsRow, NodesId, Plan};
@@ -438,6 +441,12 @@ pub fn enable_plan_updates(links: &mut String) {
     ] {
         if !links.contains(marker) {
             links.insert_str(header(true).len(), marker);
+        }
+    }
+    if !links.contains(WITH_SERVERS) {
+        for link in ["REFUSAL_FIELDS", "FAILURE_RECORDS", "FETCHES"] {
+            let link = format!("exact_core_fetch::{link}");
+            *links = links.replace(&link, &format!("{WITH_SERVERS}({link})"));
         }
     }
     // A replacement can introduce a table even without any style bindings.

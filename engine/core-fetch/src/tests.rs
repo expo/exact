@@ -11,7 +11,9 @@ component App:
     text answer
 "#;
     let plan = contract::compile(source).unwrap();
-    let error = request(&plan, &plan.fetches[0], &[], None).err().unwrap();
+    let error = (FETCHES.request)(&plan, &plan.fetches[0], &[], None)
+        .err()
+        .unwrap();
     assert_eq!(
         error.message(),
         Some(format!("load: {}", Plan::MISSING_SERVING_ORIGIN).as_str())
@@ -35,7 +37,7 @@ component App:
     let args = [Value::str("a"), Value::str("t0k")];
     let sent = |lines: &str| {
         let plan = contract::compile(&source(lines)).unwrap();
-        let sent = request(&plan, &plan.fetches[0], &args, None).unwrap();
+        let sent = (FETCHES.request)(&plan, &plan.fetches[0], &args, None).unwrap();
         let auth = sent.headers.iter().any(|(_, value)| value == "Bearer t0k");
         (String::from_utf8(sent.body).unwrap(), auth)
     };
@@ -65,7 +67,7 @@ component App:
 "#,
     )
     .unwrap();
-    let result = request(&plan, &plan.fetches[0], &[], None);
+    let result = (FETCHES.request)(&plan, &plan.fetches[0], &[], None);
     if exact_core_data::REQUEST_BODIES {
         assert_eq!(result.unwrap().body, b"{}");
     } else {
@@ -150,7 +152,9 @@ component App:
     .unwrap();
     let row = &plan.fetches[0];
     assert_eq!(plan.str(row.origin), "https:");
-    let sent = |server: &str| request(&plan, row, &[Value::str(server), Value::str("a b")], None);
+    let sent = |server: &str| {
+        (with_servers(FETCHES).request)(&plan, row, &[Value::str(server), Value::str("a b")], None)
+    };
     let table: Json =
         serde_json::from_str(include_str!("../../../plan/tests/server_addresses.json")).unwrap();
     for (address, server) in table["good"].as_object().unwrap() {

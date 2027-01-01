@@ -101,6 +101,8 @@ pub use tier2::{
 };
 
 const DISPLAY_CHOICES: u32 = exact_core_plan::DISPLAY_TOGGLE | exact_core_plan::OPTIONAL_DISPLAY;
+/// Forms the requests of sources whose server is an argument.
+const WITH_SERVERS: &str = "exact_core_fetch::with_servers";
 const KEYWORDS: u32 = DISPLAY_CHOICES | exact_core_plan::POSITION_CHOICES;
 const STYLE_CHOICES: u32 = exact_core_plan::GUARD_CALLS | KEYWORDS | exact_core_plan::STATEFUL;
 
@@ -808,13 +810,18 @@ fn link_product<const EMIT: bool>(
         true => "exact_core_fetch::FAILURE_RECORDS",
         false => "exact_core_fetch::FETCHES",
     };
+    let chosen = || p.fetches.iter().any(|row| p.fetch_server(&row).is_some());
+    let link = match reach == Reach::Development || chosen() {
+        true => format!("{WITH_SERVERS}({link})"),
+        false => link.into(),
+    };
     let link = if p.resource_pages.iter().any(|page| {
         p.fetch_named(p.str(p.resources[page.resource.0 as usize].source))
             .is_some()
     }) {
         format!("exact_core_fetch::with_pages({link})")
     } else {
-        link.into()
+        link
     };
     let fetches = match (p.fetches.is_empty(), delivers) {
         (true, _) => "None".to_owned(),

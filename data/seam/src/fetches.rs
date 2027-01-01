@@ -105,11 +105,7 @@ pub fn request_of(
     // Its own origin is its scope: a redirect elsewhere is refused as
     // for any request (D3).
     let origin = match plan.fetch_server(row) {
-        Some(_) => {
-            let host = "https://".len();
-            let end = url[host..].find('/').map_or(url.len(), |at| host + at);
-            &url[..end]
-        }
+        Some(_) => exact_plan::address_origin(&url),
         None => plan.str(row.origin),
     };
     request.grants = Some(format!("net.fetch {origin}"));
@@ -157,7 +153,9 @@ pub fn request_of(
         let signature = &plan.sources[row.source.0 as usize];
         let mut shapes = PlanShapes::new(plan);
         let mut variables = serde_json::Map::new();
-        let carried = |(_, name): &(usize, &&str)| plan.fetch_body_carries(row, name);
+        let carried = |(_, name): &(usize, &&str)| {
+            plan.fetch_server(row) != Some(name) && plan.fetch_body_carries(row, name)
+        };
         for (i, name) in names.iter().enumerate().filter(carried) {
             let ty = plan.source_params[(signature.params.start as usize) + i].ty;
             let shape = shapes.shape(ty).map_err(DataError::Unavailable)?;
