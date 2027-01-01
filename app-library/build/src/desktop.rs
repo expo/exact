@@ -264,12 +264,12 @@ pub fn build_shared(
             continue;
         }
         let grouped = many_rust && *lang == Language::Rust;
-        let provider = match lang {
-            Language::Rust | Language::C => Package {
-                target: runtime_target,
-                ..pkg
+        let provider = Package {
+            target: match lang {
+                Language::Rust | Language::C => runtime_target,
+                _ => target,
             },
-            _ => Package { ..pkg },
+            ..pkg
         };
         let built = provider.for_source(source, |library| {
             if grouped && windows {
@@ -308,9 +308,11 @@ pub fn build_shared(
         link_flags.extend(built.link_flags);
         if grouped && windows {
             rust_crates.push(built.library);
-        } else if target.contains("linux") && (grouped || many_kotlin && *lang == Language::Kotlin)
-        {
-            archives.push((*lang, isolate_elf(work, target, &built.library, symbol)?));
+        } else if grouped && target.contains("linux") || many_kotlin && *lang == Language::Kotlin {
+            archives.push((
+                *lang,
+                isolate_archive(work, target, &built.library, symbol)?,
+            ));
         } else {
             archives.push((*lang, built.library));
         }
@@ -498,24 +500,33 @@ fn link_windows_msvc(
     run(link, &format!("link {file}"))
 }
 
-/// Resolve private definitions inside each ELF archive before another copy of
-/// the Rust runtime, SDK or generated types can satisfy its references.
-fn isolate_elf(work: &Path, target: &str, archive: &Path, symbol: &str) -> Result<PathBuf, String> {
+/// Resolve references inside each library before another copy of the runtime
+/// or generated bindings can satisfy them.
+fn isolate_archive(
+    work: &Path,
+    target: &str,
+    archive: &Path,
+    symbol: &str,
+) -> Result<PathBuf, String> {
     let object = work.join(format!("{symbol}.o"));
-    let mut link = Command::new(find_unix_cc(target, &[]));
-    link.args([
-        "-nostdlib",
-        "-no-pie",
-        "-r",
-        "-Wl,--gc-sections",
-        "-u",
-        symbol,
-    ])
-    .arg(archive)
-    .arg("-o")
-    .arg(&object);
+    let (mut link, mut copy) = if target.contains("windows") {
+        let tools = crate::kotlin_native::find_kotlin_native_tools(&[])?;
+        let gcc = crate::kotlin_native_desktop::find_kn_mingw_gcc(&tools)?;
+        (
+            Command::new(gcc.with_file_name("ld.exe")),
+            Command::new(gcc.with_file_name("objcopy.exe")),
+        )
+    } else {
+        let mut link = Command::new(find_unix_cc(target, &[]));
+        link.args(["-nostdlib", "-no-pie", "-Wl,--gc-sections"]);
+        let copy = Command::new(std::env::var_os("OBJCOPY").unwrap_or_else(|| "objcopy".into()));
+        (link, copy)
+    };
+    link.args(["-r", "-u", symbol])
+        .arg(archive)
+        .arg("-o")
+        .arg(&object);
     run(link, "isolate app library")?;
-    let mut copy = Command::new(std::env::var_os("OBJCOPY").unwrap_or_else(|| "objcopy".into()));
     copy.arg(format!("--keep-global-symbol={symbol}"))
         .arg(&object);
     run(copy, "localize app library")?;
