@@ -204,7 +204,7 @@ The hint waits for 500 ms. Set other delays in `app.json`:
 
 ## Open a menu from a button
 
-For a system menu, give the popover `role="menu"` and name it in the button's `popovertarget`. The **Actions** button can use `popovertargetaction="show"` or omit the attribute. Leave it off **More**, which opens a submenu. Use `"hide"` on **Save** to close the menu.
+For a system menu, give the popover `role="menu"` and name it in the button's `popovertarget`. The **Actions** button can use `popovertargetaction="show"` or omit the attribute. With the menu open, another press on it closes the menu, or with `"show"` opens it again. Leave the attribute off **More**, which opens a submenu. Use `"hide"` on **Save** to close the menu.
 
 ```contract
 component App:
@@ -277,7 +277,7 @@ component App:
 
 The panel follows the named box, or the button when you omit `position-anchor`. It flips to the other side if it runs out of room and closes when its anchor leaves view. For a long list or a picture gallery, put a `scroll height="12rem"` inside the panel.
 
-With `popover="auto"`, Escape or a press outside the panel closes it. With `popover="manual"`, both leave it open. **Choose** toggles either kind. If focus is inside the panel when it closes, it returns to **Choose**. If you’re typing in a field elsewhere on the page, focus stays there.
+With `popover="auto"`, Escape or a press outside the panel closes it. With `popover="manual"`, both leave it open. **Choose** toggles either kind, and so does [any other button that names the panel](../interactions.md#popovers), whichever opened it. If focus is inside the panel when it closes, it returns to **Choose**. If you’re typing in a field elsewhere on the page, focus stays there.
 
 With several panels open, Escape closes the most recent automatic panel. That also closes any panels opened from inside it. A separate manual panel stays open while its anchor remains in view.
 
@@ -1494,6 +1494,6 @@ On the boxes, buttons and text that it draws, the uniform renderer shows these [
 - `:active` draws `background-color`, `opacity` and `scale`. `exact check windows` refuses `color`, `cursor` and `#name:` there.
 - In a Windows contrast theme, the system's colours replace the page's, and those that these states set. Their `opacity` still applies. Gradients, `box-shadow` and `text-shadow` are not drawn, and a button with a background gets an edge.
 
-It also draws what `exact check windows` refuses in other apps: gradients in the [`background-image`](../styles.md#layer-gradients-behind-a-container) of a box, `box-shadow`, [`text-shadow` and `drop-shadow()`](../styles.md#cast-a-shadow-from-text-or-artwork), `blur()`, and `dashed` and `dotted` borders. The host paints the box of a text field, a checkbox and each other control except a button. Put these styles on a box around such a control.
+It also draws what `exact check windows` refuses in other apps: gradients in the [`background-image`](../styles.md#layer-gradients-behind-a-container) of a box, `box-shadow`, [`text-shadow`, `-webkit-text-stroke` and `drop-shadow()`](../styles.md#cast-a-shadow-from-text-or-artwork), `blur()`, and `dashed` and `dotted` borders. The host paints the box of a text field, a checkbox and each other control except a button. Put these styles on a box around such a control.
 
 The host has been tried on Windows 11 on x64 and Arm. Windows 10 and signed delivery are still being qualified. Windows does not [show a game in an app](index.md#not-there-yet) yet.
