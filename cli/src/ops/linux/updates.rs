@@ -131,7 +131,7 @@ impl Setting {
         if !actor.is_empty() && matches!(self, Self::Live { .. }) {
             return Err("Use mode nextLaunch in host.linux.updates with `dataActor`.".into());
         }
-        if !actor.is_empty() && api::documents::read(root, plan)?.is_some() {
+        if api::documents::read(root, plan)?.is_some() {
             return Err("A Linux app with `host.linux.store` takes no signed updates. Remove `host.linux.store` or `host.linux.updates` from app.json.".into());
         }
         let app_code = stage::check_app_code(root, exact_library_build::Host::Linux, plan)?;
@@ -172,7 +172,7 @@ impl Setting {
                 )?;
                 api::app_code::describe_script(root, plan, false, meta, bytes)?
             };
-            declare(map, plan, false, &mut app)?;
+            finish(map, plan, &mut app)?;
             let digest = exact_library_build::delivery_digest(root, plan, &manifest.json)?
                 .ok_or("Missing compiled app code digest for Linux updates.")?;
             let cap = format!("{}{digest}", exact_delivery::LINUX_APP_CODE);
@@ -216,7 +216,7 @@ impl Setting {
             Self::NextLaunch {} if !actor.is_empty() => {
                 let bytes = actor::compile(map, plan, &actor, None, None, true)?;
                 let mut app = api::script::prepared(root, plan, false, bytes, None)?;
-                declare(map, plan, false, &mut app)?;
+                finish(map, plan, &mut app)?;
                 app
             }
             Self::NextLaunch {} => api::delivery::updated_product(root, plan, release)?,
@@ -256,6 +256,19 @@ impl Setting {
         package.validate_size()?;
         Ok((app, package))
     }
+}
+
+/// Gives `app` what its manifest declares. An update carries one file, so it has no library of
+/// canvases.
+fn finish(
+    map: &contract::SourceMap,
+    plan: &exact_plan::Plan,
+    app: &mut api::App,
+) -> Result<(), String> {
+    if app.surfaces.is_some() {
+        return Err(api::surfaces::REFUSAL.into());
+    }
+    declare(map, plan, false, app)
 }
 
 impl Package {

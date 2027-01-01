@@ -259,25 +259,42 @@ impl Launches {
             match launches.claim(&name) {
                 Err(_) => break,
                 Ok(true) => return Ok(Some(Some(launches))),
-                Ok(false) if entry.explicit() => {
-                    return Err("Close the running Linux app before launching with --url.".into())
-                }
                 Ok(false) => {}
             }
-            let asked = match entry.at_login() {
-                true => launches.ping(&name),
-                false => launches.show(&name),
-            };
-            match asked {
-                Ok(()) => return Ok(None),
-                Err(e) if e.matches(gio::IOErrorEnum::TimedOut) => {
-                    return Err("This app is open already, but does not answer. Wait for its window, or end its process.".into());
-                }
-                // That copy has just ended, and the name is free.
-                Err(_) => {}
+            if launches.ask(&name, entry)? {
+                return Ok(None);
             }
         }
         Ok(Some(None))
+    }
+
+    /// Whether a copy that runs took this launch. It leaves the name free, so an app without a
+    /// status item can ask too.
+    #[cfg(feature = "signed-updates")]
+    pub fn taken(entry: &LaunchUrl) -> Result<bool, String> {
+        match (Self::listen(), Self::name()) {
+            (Ok(launches), Some(name)) => launches.ask(&name, entry),
+            _ => Ok(false),
+        }
+    }
+
+    /// Whether the copy with this name answered. It shows its window, unless the login started
+    /// this one. Otherwise that copy has just ended, and the name is free.
+    fn ask(&self, name: &str, entry: &LaunchUrl) -> Result<bool, String> {
+        let asked = match entry.at_login() || entry.explicit() {
+            true => self.ping(name),
+            false => self.show(name),
+        };
+        match asked {
+            Ok(()) if entry.explicit() => {
+                Err("Close the running Linux app before launching with --url.".into())
+            }
+            Ok(()) => Ok(true),
+            Err(e) if e.matches(gio::IOErrorEnum::TimedOut) => {
+                Err("This app is open already, but does not answer. Wait for its window, or end its process.".into())
+            }
+            Err(_) => Ok(false),
+        }
     }
 
     /// Answer before the name can be found. The window comes later.

@@ -93,6 +93,21 @@ pub(in crate::desktop) fn app(
     (f, instance)
 }
 
+/// Save what [`reopened`] needs in another process.
+#[cfg(all(feature = "script-actor", feature = "tray"))]
+pub(in crate::desktop) fn keep(f: &Fixture) -> std::path::PathBuf {
+    std::fs::write(f.embedded.directory.join("delivery.json"), bootstrap(f)).unwrap();
+    f.dir.path().to_owned()
+}
+
+#[cfg(all(feature = "script-actor", feature = "tray"))]
+pub(in crate::desktop) fn reopened(dir: &std::path::Path) -> Installation {
+    let embedded = dir.join("embedded");
+    let read = |name| std::fs::read(embedded.join(name)).unwrap();
+    let receipt = blob(&read("app.exact"));
+    Installation::open(&read("delivery.json"), receipt, &embedded, dir).unwrap()
+}
+
 fn plain() -> (Fixture, Installation) {
     app(api::Provider::Plain, bytes("test.app", "First", false))
 }

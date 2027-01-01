@@ -23,7 +23,7 @@ pub(super) fn refusal(p: &Plan) -> &'static str {
     if interactions(p, false).motion {
         "A Linux window with gestures, transitions, animations or transforms cannot drag. Remove them from the Linux entry, or remove the drag sources and drop targets."
     } else {
-        "A Linux window cannot drag in an app with a collection, a document store, compiled app code, native modules, live activities, signed updates, server regions or a game. Remove the drag sources and drop targets from the Linux entry, and move the item with a button."
+        "A Linux window cannot drag in an app with a collection, a document store, compiled app code, native modules, live activities, signed updates without `dataActor`, server regions or a game. Remove the drag sources and drop targets from the Linux entry, and move the item with a button."
     }
 }
 

@@ -305,11 +305,14 @@ fn a_document_store_and_the_client_each_answer_their_own_sources() {
     let contract = read("app.contract");
     let manifest: Value = serde_json::from_str(&read("app.json")).unwrap();
     let store = &manifest["host"]["linux"]["store"];
-    let build = |source: &str, code: bool| {
-        let more = json!({
+    let build_as = |source: Option<&str>, code: bool, updates: bool| {
+        let mut more = json!({
             "host": { "linux": { "store": store } },
-            "dataActor": { "scope": "session-reset", "sources": [source] }
+            "dataActor": source.map(|name| json!({ "scope": "session-reset", "sources": [name] }))
         });
+        if updates {
+            more["host"]["linux"]["updates"] = json!({ "mode": "nextLaunch" });
+        }
         let contract = if code {
             let resource =
                 "  resource hello = greeting() as shape string else empty()\n  mutation saved";
@@ -321,11 +324,13 @@ fn a_document_store_and_the_client_each_answer_their_own_sources() {
         let write = |name: &str, text: &str| std::fs::write(dir.path().join(name), text).unwrap();
         write("store.rs", &read("store.rs"));
         write("writing.ts", &read("writing.ts"));
+        write("delivery.json", &delivery(ID));
         if code {
             write("app.rs", GREETER);
         }
         built(dir.path(), false)
     };
+    let build = |source: &str, code: bool| build_as(Some(source), code, false);
     for code in [false, true] {
         let (app, plan) = build("writingStats", code).unwrap();
         assert_eq!(app.provider(&plan).base(), api::Provider::Documents);
@@ -339,6 +344,16 @@ fn a_document_store_and_the_client_each_answer_their_own_sources() {
     }
     let why = build("saveNote", false).err().unwrap();
     assert!(why.contains("which the document store answers"), "{why}");
+    for (source, code) in [
+        (Some("writingStats"), false),
+        (Some("writingStats"), true),
+        (None, true),
+        (None, false),
+    ] {
+        let why = build_as(source, code, true).err().unwrap();
+        let repair = "Remove `host.linux.store` or `host.linux.updates`";
+        assert!(why.contains(repair), "{source:?} {code}: {why}");
+    }
 }
 
 #[test]
@@ -362,6 +377,106 @@ fn what_cannot_stand_beside_the_client_is_named_with_the_remedy() {
     let policy = KEEPER.replace("secret.keep note", "secret.keep note user-presence");
     let why = why(APP, &policy, json!({}));
     assert!(why.contains("Remove the policy from its"), "{why}");
+}
+
+/// A release of `source` that takes signed updates at the `next` launch, or else while it runs,
+/// without a client.
+fn updated(source: &str, next: bool, more: Value) -> Result<(), String> {
+    let mut rows = more;
+    let updates = match next {
+        true => json!({ "mode": "nextLaunch" }),
+        false => json!({ "mode": "live", "slots": {} }),
+    };
+    rows["host"] = json!({ "linux": { "updates": updates } });
+    if !next {
+        rows["dataActor"] = Value::Null;
+    }
+    let dir = app(source, NOTES, rows);
+    let write = |name: &str, text: &str| std::fs::write(dir.path().join(name), text).unwrap();
+    write("delivery.json", &delivery(ID));
+    if !next {
+        std::fs::remove_file(dir.path().join("app.ts")).unwrap();
+    }
+    if source.contains("greeting()") {
+        write("app.rs", GREETER);
+    }
+    built(dir.path(), false).map(drop)
+}
+
+#[test]
+fn a_refusal_in_a_live_window_names_what_the_client_may_have() {
+    let drag = CARD.replace("      ", "");
+    let drag = drag.trim_end().replace("\n", "\n      ");
+    for (action, view) in [
+        ("close()", r#"button "Hide" press=run -exact-menu="status""#),
+        (
+            "seen = \"more\"",
+            r#"view popover="auto" id="more" role="dialog" aria-label="More":
+        button "Hide" popovertarget="more" popovertargetaction="hide"
+      button "More" popovertarget="more""#,
+        ),
+        (
+            "showPopover(\"more\")",
+            r#"view popover="auto" id="more" role="menu" aria-label="More":
+        button "One" role="menuitem"
+      button "More" press=run"#,
+        ),
+        ("removeAllRanges()", r#"button "Clear" press=run"#),
+        (
+            "seen = \"down\"",
+            "view width=90 height=90 pointerdown=run:\n        text seen",
+        ),
+        ("seen = \"still\"", &drag),
+    ] {
+        let page = |first: &str, last: &str| {
+            format!("{first}  state seen = \"\"\n  action run:\n    {action}\n{last}      {view}\n")
+        };
+        let live = page(
+            "type App = { version: string }\ncomponent App:\n  resource app = exactDelivery() as shape App\n",
+            "  view:\n    column:\n      text app.version\n",
+        );
+        let refused = updated(&live, false, json!({})).expect_err(&live);
+        assert!(refused.contains("signed updates"), "{live}\n{refused}");
+        assert!(refused.contains("`dataActor`"), "{live}\n{refused}");
+        let kept = page(
+            "component App:\n  mutation saved as shape number\n  action add:\n    send saved = addNote(\"Milk\")\n",
+            "  view:\n    column:\n      button \"Add\" press=add\n",
+        );
+        updated(&kept, true, json!({})).unwrap_or_else(|why| panic!("{kept}\n{why}"));
+    }
+}
+
+#[test]
+fn signed_updates_keep_streams_links_and_context_menus_beside_app_code() {
+    let stream = format!("source feed() -> string:\n  url \"https://example.com/feed\"\n{}", APP.replace(
+        "  mutation saved",
+        "  resource event = feed() as shape string else empty()\n  action record:\n    nav = reset(nav, path(\"home\"))\n  mutation saved",
+    ));
+    let rows = json!({ "event_streams": { "event": { "on_event": "record" } } });
+    let opens = APP.replace(
+        "    send saved",
+        "    openURL(\"https://example.com/\")\n    send saved",
+    );
+    let asks = APP.replace("    column:", "    column contextmenu=add:");
+    for (source, rows) in [(stream, rows), (opens, json!({})), (asks, json!({}))] {
+        updated(&source, true, rows.clone()).unwrap();
+        // Compiled code opens the same windows without a client.
+        let mut rows = rows;
+        rows["dataActor"] = Value::Null;
+        updated(&greeted(&source), true, rows).unwrap();
+    }
+}
+
+#[test]
+fn signed_updates_refuse_a_canvas_that_rust_draws() {
+    let canvas = APP.replace(
+        "    column:\n",
+        "    column:\n      canvas surface=meter width=100 height=40\n",
+    );
+    let surfaces = json!({ "surfaces": { "meter": "meter::Meter" } });
+    let refused = updated(&canvas, true, surfaces).expect_err("the update has no surface.so");
+    assert!(refused.contains("signed updates"), "{refused}");
+    assert!(refused.contains("canvas"), "{refused}");
 }
 
 #[test]

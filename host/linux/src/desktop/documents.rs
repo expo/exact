@@ -83,7 +83,7 @@ pub fn run_app_code<const MOTION: bool, const HTTP: bool>() -> Result<(), String
     let Some((bundle, dev, entry)) = entry::package_for::<MOTION>(provider)? else {
         return Ok(());
     };
-    let (mut app, plan) = bundle
+    let (app, plan) = bundle
         .decode(|data| api::app_code::decode_documents_window::<MOTION>(data, provider, HTTP))?;
     let code = app
         .app_code
@@ -94,7 +94,6 @@ pub fn run_app_code<const MOTION: bool, const HTTP: bool>() -> Result<(), String
         .with_file_name(api::app_code::FILE);
     code.check(&lib_path)?;
     let digest = code.digest_bytes()?;
-    let code_http = HTTP && code.http;
     if std::env::args_os()
         .nth(1)
         .is_some_and(|arg| arg == "--verify")
@@ -105,18 +104,9 @@ pub fn run_app_code<const MOTION: bool, const HTTP: bool>() -> Result<(), String
     let Some(entry) = entry.first(&plan, dev)? else {
         return Ok(());
     };
-    #[cfg(all(feature = "script-actor", feature = "app-code-direct"))]
-    let client = client(&mut app)?;
-    #[cfg_attr(not(feature = "app-code-direct"), allow(unused_variables))]
-    let Some(api::Payload::Documents(binding, module)) = app.payload.take() else {
-        return Err("Missing document binding".into());
-    };
     if app.dev != dev {
         return Err("Start development libraries with exact dev linux".into());
     }
-    let dev_nav = (dev && plan.router.is_some())
-        .then(|| data_dir(&app).ok())
-        .flatten();
     let library = if dev {
         let project = std::env::current_dir().map_err(|e| e.to_string())?;
         development(data_root()?, &project)?
@@ -126,6 +116,29 @@ pub fn run_app_code<const MOTION: bool, const HTTP: bool>() -> Result<(), String
         };
         path
     };
+    present_app_code::<MOTION, HTTP>(app, plan, entry, dev, library, (digest, lib_path))
+}
+
+/// The windows of an app with compiled app code, whose documents are in `library`.
+#[cfg(feature = "app-code")]
+pub(super) fn present_app_code<const MOTION: bool, const HTTP: bool>(
+    mut app: api::App,
+    plan: exact_plan::Plan,
+    entry: LaunchUrl,
+    dev: bool,
+    library: PathBuf,
+    (digest, lib_path): ([u8; 32], PathBuf),
+) -> Result<(), String> {
+    let code_http = HTTP && app.app_code.as_ref().is_some_and(|code| code.http);
+    #[cfg(all(feature = "script-actor", feature = "app-code-direct"))]
+    let client = client(&mut app)?;
+    #[cfg_attr(not(feature = "app-code-direct"), allow(unused_variables))]
+    let Some(api::Payload::Documents(binding, module)) = app.payload.take() else {
+        return Err("Missing document binding".into());
+    };
+    let dev_nav = (dev && plan.router.is_some())
+        .then(|| data_dir(&app).ok())
+        .flatten();
     let identity = crate::app_code::AppIdentity::new(&app.id, app.dev);
     let open = move |plan: &exact_plan::Plan| {
         let store = open_store(library.clone(), plan, (*binding).clone(), LIBRARIES)?;

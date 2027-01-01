@@ -432,7 +432,7 @@ fn drag_reads(
         }
         if !saves {
             return Err(format!(
-                "Linux drags `{name}` only in an app whose app.ts uses `exact:http`, which can save a reply there."
+                "Linux drags `{name}` only in an app whose app.ts uses `exact:http` or has a `dataActor`, which can save a reply there."
             ));
         }
         let granted = match path.whole {
@@ -965,7 +965,7 @@ fn stamp(
     };
     let mut library = String::new();
     let queries = api::live::receipt(app).is_some() && !api::live::keeps_secrets(app);
-    let client = signed && app.data_actor.is_empty() && links(api::CLIENT);
+    let client = app.data_actor.is_empty() && links(api::CLIENT);
     if client || queries && links(api::live::SECRETS) {
         library.push_str(", libsecret-1-0");
     }

@@ -38,12 +38,24 @@ fn described(id: &str, name: &str, source: &str, origin: &str, dev: bool) -> (ap
 /// As [`described`], with the `store` of `host.linux` in app.json.
 fn described_in(
     root: &std::path::Path,
-    (id, name): (&str, &str),
+    names: (&str, &str),
     store: Option<serde_json::Value>,
     source: &str,
     origin: &str,
     dev: bool,
 ) -> (api::App, Plan) {
+    let plan = written(root, names, store, source);
+    let app = api::script::describe(root, &plan, dev, client(origin));
+    (app.map_err(String::from).unwrap(), plan)
+}
+
+/// Write the app of `source` to `root`.
+fn written(
+    root: &std::path::Path,
+    (id, name): (&str, &str),
+    store: Option<serde_json::Value>,
+    source: &str,
+) -> Plan {
     let write = |name: &str, text: &str| std::fs::write(root.join(name), text).unwrap();
     let mut manifest = serde_json::json!({
         "app": { "id": id, "name": name },
@@ -55,9 +67,7 @@ fn described_in(
     write("app.json", &manifest.to_string());
     write("app.ts", "export {};");
     write("app.contract", source);
-    let plan = contract::compile_path(&root.join("app.contract")).unwrap();
-    let app = api::script::describe(root, &plan, dev, client(origin));
-    (app.map_err(String::from).unwrap(), plan)
+    contract::compile_path(&root.join("app.contract")).unwrap()
 }
 
 const DRAGS: &str = r##"routes nav:
@@ -241,36 +251,44 @@ component App:
       text `Live ${line}.`
 "#;
 
+/// Sign in beside an open library, save a note, sign out, and sign in as the next person.
+#[cfg(feature = "documents")]
+async fn library_sessions() {
+    let hand = Hand::opened("Notes 0").await;
+    hand.click("1", "Sign in").await;
+    hand.shows("Live open v1|Ada|.").await;
+    hand.click("1", "Save").await;
+    hand.shows("Notes 1").await;
+    hand.shows("Live open v1|Ada|.").await;
+    hand.click("1", "Sign out").await;
+    hand.shows("Live .").await;
+    // The library belongs to the folder, and the client to the session.
+    hand.shows("Notes 1").await;
+    hand.click("1", "Sign in").await;
+    hand.shows("Live open v1|Bea|.").await;
+    hand.0.close();
+}
+
+/// Put the document store of Fieldbook in `root`, and return its line of app.json.
+#[cfg(feature = "documents")]
+fn fieldbook(root: &std::path::Path) -> serde_json::Value {
+    let from = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../apps/fieldbook");
+    std::fs::copy(from.join("store.rs"), root.join("store.rs")).unwrap();
+    let manifest = std::fs::read(from.join("app.json")).unwrap();
+    let mut manifest: serde_json::Value = serde_json::from_slice(&manifest).unwrap();
+    manifest["host"]["linux"]["store"].take()
+}
+
 #[test]
 #[cfg(feature = "documents")]
 #[ignore = "requires Xvfb with xdotool and no window manager"]
 fn a_client_signs_in_and_out_beside_a_document_store() {
     let name = "script::actor::tests::a_client_signs_in_and_out_beside_a_document_store";
-    let hand = async {
-        let hand = Hand::opened("Notes 0").await;
-        hand.click("1", "Sign in").await;
-        hand.shows("Live open v1|Ada|.").await;
-        hand.click("1", "Save").await;
-        hand.shows("Notes 1").await;
-        hand.shows("Live open v1|Ada|.").await;
-        hand.click("1", "Sign out").await;
-        hand.shows("Live .").await;
-        // The library belongs to the folder, and the client to the session.
-        hand.shows("Notes 1").await;
-        hand.click("1", "Sign in").await;
-        hand.shows("Live open v1|Bea|.").await;
-        hand.0.close();
-    };
-    alone(name, hand, |name| {
+    alone(name, library_sessions(), |name| {
         let (server, address) = listen();
         let served = serve(move || accept(&server));
         let root = tempfile::tempdir().unwrap();
-        let fieldbook =
-            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../apps/fieldbook");
-        std::fs::copy(fieldbook.join("store.rs"), root.path().join("store.rs")).unwrap();
-        let manifest = std::fs::read(fieldbook.join("app.json")).unwrap();
-        let manifest: serde_json::Value = serde_json::from_slice(&manifest).unwrap();
-        let store = Some(manifest["host"]["linux"]["store"].clone());
+        let store = Some(fieldbook(root.path()));
         let (id, origin) = ("org.example.fieldbook", format!("ws://{address}"));
         let (app, plan) = described_in(root.path(), (id, &name), store, NOTES, &origin, true);
         let provider = api::Provider::Documents;
@@ -279,5 +297,120 @@ fn a_client_signs_in_and_out_beside_a_document_store() {
         let library = root.path().join("library");
         documents::present::<false>(app, plan, LaunchUrl::default(), false, library)?;
         served.join().map_err(|_| LOST.into())
+    });
+}
+
+/// The store, app.rs and app.ts each answer their own sources.
+#[test]
+#[cfg(all(feature = "documents", feature = "desktop-script-app-code"))]
+#[ignore = "requires Xvfb with xdotool and no window manager"]
+fn a_client_signs_in_and_out_beside_a_document_store_and_app_rs() {
+    use exact_library_build::{build_shared, Host};
+    const GREETER: &str = r#"use exact_app::Error;
+#[derive(Default)]
+struct Notes;
+exact_app::export!(Notes: greeting);
+impl Notes {
+    async fn greeting(&self) -> Result<String, Error> { Ok("Hello from app.rs".into()) }
+}
+"#;
+    let name = "script::actor::tests::a_client_signs_in_and_out_beside_a_document_store_and_app_rs";
+    let hand = async {
+        let hand = Hand::opened("Notes 0").await;
+        hand.shows("Hello from app.rs").await;
+        library_sessions().await;
+    };
+    alone(name, hand, |name| {
+        let (server, address) = listen();
+        let served = serve(move || accept(&server));
+        let root = tempfile::tempdir().unwrap();
+        let root = root.path();
+        let store = Some(fieldbook(root));
+        let notes = NOTES
+            .replace(
+                "  mutation told",
+                "  resource hello = greeting() as shape string else empty()\n  mutation told",
+            )
+            .replace("gap=12:\n", "gap=12:\n      text hello\n");
+        let (id, origin) = ("org.example.fieldbook", format!("ws://{address}"));
+        std::fs::write(root.join("app.rs"), GREETER).unwrap();
+        let plan = written(root, (id, &name), store, &notes);
+        let manifest = std::fs::read(root.join("app.json")).unwrap();
+        let plans = contract::app_code_plans(root, Some(&plan), Some("linux"))?;
+        let library = root.join(api::app_code::FILE);
+        build_shared(
+            root,
+            &std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../.."),
+            &root.join("build"),
+            Host::Linux,
+            exact_toolchain_api::TARGET,
+            &serde_json::from_slice(&manifest).unwrap(),
+            Some(&plans),
+            false,
+            &library,
+        )?;
+        let mut code = api::app_code::AppCode::new(false, vec!["greeting".into()]);
+        code.seal(&library)?;
+        let digest = code.digest_bytes()?;
+        let store = api::documents::read(root, &plan)?.unwrap();
+        let module = client(&origin);
+        let app = api::app_code::describe_documents(root, &plan, true, code, store, module)?;
+        let provider = api::Provider::Documents;
+        let bytes = api::encode(&app, &plan)?;
+        let (app, plan) = api::app_code::decode_documents_window::<false>(&bytes, provider, false)?;
+        let (folder, entry) = (root.join("library"), LaunchUrl::default());
+        let show = documents::present_app_code::<false, false>;
+        show(app, plan, entry, false, folder, (digest, library))?;
+        served.join().map_err(|_| LOST.into())
+    });
+}
+
+/// The folder of an installed app that runs already, in the process that launches it again.
+#[cfg(all(feature = "signed-updates", feature = "tray"))]
+const AGAIN: &str = "EXACT_TEST_INSTALLED";
+
+#[test]
+#[cfg(all(feature = "signed-updates", feature = "tray"))]
+#[ignore = "requires Xvfb with xdotool, no window manager and a session bus"]
+fn a_second_launch_shows_the_window_of_an_update() {
+    use updates::tests::{app, keep, renew, reopened};
+    if let Some(folder) = std::env::var_os(AGAIN) {
+        return reopened(folder.as_ref()).run().unwrap();
+    }
+    let name = "script::actor::tests::a_second_launch_shows_the_window_of_an_update";
+    let folder = Rc::new(RefCell::new(PathBuf::new()));
+    let installed = folder.clone();
+    let hand = async move {
+        let hand = Hand::opened("Sign in").await;
+        let mut again = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", "--ignored", "--nocapture"])
+            .arg(format!("desktop::{name}"))
+            .env(AGAIN, &*installed.borrow())
+            .spawn()
+            .unwrap();
+        let mut ended = None;
+        for _ in 0..500 {
+            ended = again.try_wait().unwrap();
+            if ended.is_some() {
+                break;
+            }
+            glib::timeout_future(std::time::Duration::from_millis(20)).await;
+        }
+        let _ = again.kill();
+        assert!(ended.expect("the second launch goes on").success());
+        hand.0.close();
+    };
+    alone(name, hand, |_| {
+        let status = DRAGS.replace("press=rest", "press=rest -exact-menu=\"status\"");
+        let release = |source: &str| {
+            let origin = "wss://127.0.0.1:9";
+            let (app, plan) = described("test.app", "Basket", source, origin, false);
+            api::encode_update(&app, &plan)
+        };
+        let installed = release(&status.replace("Sign in", "Log in"))?;
+        let (files, install) = app(api::Provider::ScriptActor, installed);
+        renew(&files, &install, &release(&status)?);
+        folder.replace(keep(&files));
+        install.run()
     });
 }

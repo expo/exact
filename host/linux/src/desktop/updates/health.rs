@@ -203,6 +203,11 @@ impl Installation {
         if self.presenter == api::Provider::Live {
             return self.run_live();
         }
+        // Before this launch takes a boot of the release that the running copy shows or has staged.
+        #[cfg(feature = "tray")]
+        if self.presenter.status_items() && tray::Launches::taken(&self.entry)? {
+            return Ok(());
+        }
         let entry = self.entry.clone();
         // An update brings no font files, so they are the installed ones.
         let folder = self.config.embedded_dir.clone();
