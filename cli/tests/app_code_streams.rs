@@ -75,9 +75,7 @@ component App:
     }
 }
 
-#[test]
-#[ignore = "runs a TypeScript loop over a compiled stream on the host and the web"]
-fn imported_events_run_the_generator_even_when_the_resource_has_the_same_name() {
+fn counter() -> tempfile::TempDir {
     let dir = tempfile::tempdir().unwrap();
     let app = dir.path();
     fs::create_dir_all(app.join("modules/deck")).unwrap();
@@ -102,8 +100,7 @@ exact_app::export!(App: ticks);
 impl App {
     async fn ticks(&self, out: EveryStream<f64>) -> Result<(), Error> {
         out.send(99.0).await?;
-        out.send(99.0).await?;
-        Ok(())
+        std::future::pending().await
     }
 }
 "#,
@@ -119,6 +116,14 @@ export async function* sum() {
 "#,
     )
     .unwrap();
+    dir
+}
+
+#[test]
+#[ignore = "runs a TypeScript loop over a compiled stream on the host and the web"]
+fn imported_events_run_the_generator_even_when_the_resource_has_the_same_name() {
+    let dir = counter();
+    let app = dir.path();
     fs::write(
         app.join("app.test.contract"),
         r#"test "sum":
@@ -201,5 +206,103 @@ impl App {
                 "{name} {args:?}: {msg}"
             );
         }
+    }
+}
+
+#[test]
+#[ignore = "compiles a stream with a resource and a TypeScript reader on both hosts"]
+fn resource_and_loop_share_events_and_can_read_the_library() {
+    let dir = counter();
+    let app = dir.path();
+    fs::write(
+        app.join("app.contract"),
+        r#"use ticks from "local/deck"
+component App:
+  resource ticks = ticks() as shape number else empty()
+  resource total = sum() as shape number else empty()
+  view:
+    text `${ticks} ${total}` testId="n"
+"#,
+    )
+    .unwrap();
+    fs::write(
+        app.join("app.test.contract"),
+        r#"test "from the test":
+  answer events "ticks" with [at 1 10, at 2 10] close at 3
+  clock +1
+  expect text "n" == "10 10"
+  clock +1
+  expect text "n" == "10 20"
+
+test "from the library":
+  expect text "n" == "99 99"
+"#,
+    )
+    .unwrap();
+    let host = exact(&["test"], app);
+    let web = exact(&["test", "web"], app);
+    assert_eq!(
+        (host.exit_code, web.exit_code),
+        (0, 0),
+        "{}\n{}",
+        serde_json::to_string(&host).unwrap(),
+        serde_json::to_string(&web).unwrap()
+    );
+}
+
+#[test]
+#[ignore = "checks stream discovery on both hosts"]
+fn events_explain_where_to_open_the_stream() {
+    let dir = tempfile::tempdir().unwrap();
+    let app = dir.path();
+    fs::write(
+        app.join("app.json"),
+        r#"{"app":{"id":"dev.exact.events","name":"Events"}}"#,
+    )
+    .unwrap();
+    fs::write(
+        app.join("app.c"),
+        r#"#include "exact_types.h"
+typedef struct { int unused; } App;
+static void begin(exact_call *call) {
+    exact_stream_open(call, EXACT_STREAM_LATEST, 1u);
+    exact_stream_end(call);
+}
+static void ticks(App *app, exact_call *call) {
+    (void)app;
+    begin(call);
+}
+EXACT_EXPORT(App, ticks);
+"#,
+    )
+    .unwrap();
+    fs::write(
+        app.join("app.contract"),
+        r#"component App:
+  resource n = ticks() as shape number else empty()
+  view:
+    text `${n}` testId="n"
+"#,
+    )
+    .unwrap();
+    fs::write(
+        app.join("app.test.contract"),
+        r#"test "from a helper":
+  answer events "n" with [at 1 10]
+  clock +1
+  expect text "n" == "10"
+"#,
+    )
+    .unwrap();
+    let host = exact(&["test"], app);
+    let web = exact(&["test", "web"], app);
+    for out in [&host, &web] {
+        assert!(
+            out.exit_code != 0
+                && format!("{:?}", out.findings).contains("function itself must open the stream"),
+            "{:?}\n{:?}",
+            host.findings,
+            web.findings
+        );
     }
 }

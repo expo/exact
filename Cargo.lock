@@ -4529,6 +4529,7 @@ dependencies = [
  "exact-session-host",
  "exact-session-host-engine",
  "exact-session-web",
+ "exact-slab",
  "exact-store-api",
  "exact-store-file-host",
  "exact-store-sqlite",

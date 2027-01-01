@@ -1012,11 +1012,10 @@ pub(super) fn run(
                             if let Some((i, _)) = crate::state::streams::app_stream(plan, name) {
                                 resources.push(i);
                             }
-                        } else {
-                            let source = table.plan_name(name);
-                            if browser.streams().contains(&source) {
-                                loops.insert(source, name);
-                            }
+                        }
+                        let source = table.plan_name(name);
+                        if browser.streams().contains(&source) {
+                            loops.insert(source, name);
                         }
                     }
                     if !loops.is_empty() {

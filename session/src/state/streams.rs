@@ -52,7 +52,7 @@ pub(crate) fn app_stream<'a>(
 }
 
 pub(crate) fn missing_stream(name: &str) -> String {
-    format!("No stream resource named {name:?}. Use a resource declared in event_streams or backed by a compiled or local module stream, or the name of the stream that app.ts reads.")
+    format!("No stream resource named {name:?}. Use a resource declared in event_streams or backed by a compiled or local module stream, or the name of the stream that app.ts reads. In C, C++, Zig, Blood and Laser S the exported function itself must open the stream.")
 }
 
 impl Table {
@@ -132,7 +132,10 @@ impl Table {
         #[cfg(not(any(target_os = "android", target_os = "ios")))]
         let looped = {
             let source = self.plan_name(name);
-            (self.loops.get_mut(&source)).map(|fixture| fixture.events = Arc::from(events))
+            self.loops.get_mut(&source).map(|fixture| {
+                fixture.events = Arc::from(events);
+                fixture.library = None;
+            })
         };
         #[cfg(any(target_os = "android", target_os = "ios"))]
         let looped = None;
