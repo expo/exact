@@ -1052,7 +1052,7 @@ fn macos_checker<'a>(
                         return Err(vec![refusal]);
                     }
                 }
-                crate::calls::compile_mapped(plan, app_dir, map, config, is_origin, release, packages.declared_widgets())
+                crate::calls::compile_mapped(plan, app_dir, map, config, crate::select::Session::product(is_origin, account), release, packages.declared_widgets())
                     .map_err(|refusal| vec![refusal])?;
                 if config.store {
                     crate::calls::store_package(app_dir, config, false).map_err(general)?;

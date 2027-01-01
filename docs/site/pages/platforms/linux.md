@@ -545,6 +545,36 @@ No Linux service keeps a schedule for an app. The app keeps its reminders with `
 
 [Local reminders](../../../@main/modules/PACKAGES.md#remind-at-a-set-time) lists the rules of every host and what a click does [after exit](../../../@main/modules/PACKAGES.md#hear-a-reminder-tap).
 
+### Show reminders from several windows
+
+The windows of an app share its reminders. Here each window can post the reminder or take it back, whichever of them posted it:
+
+```contract
+use scheduleLocal, cancelLocal, notificationclick, NotificationEvent from "@exact/notifications"
+routes nav:
+  home "/"
+component App:
+  state answer = "No answer yet"
+  action ask:
+    scheduleLocal(id="water", title="Water the plants")
+  action stop:
+    cancelLocal(id="water")
+  action another:
+    openWindow(path("home"), reuse=false)
+  action answered(e: NotificationEvent):
+    answer = `${e.id} was clicked`
+  view:
+    column gap=8 notificationclick=answered:
+      text answer
+      button "Ask now" press=ask
+      button "Stop" press=stop
+      button "New window" press=another
+```
+
+A click on the notification brings forward the window that the person used last, and only that window runs `answered`. A reminder stays when the window that set it closes, and one with `at` or `daily` shows at its time while any window is open.
+
+An app with a collection or an account has one window on Linux.
+
 ## Show a sidebar
 
 An app that puts [its own controls in a sidebar](../navigation.md#tabs) with `aside toolbarPlacement="sidebar"` needs presenters with the `custom-sidebar` feature. Install the core presenters again with it:
@@ -587,6 +617,7 @@ component App:
 - `load` runs once each time the page has loaded. It does not run for a page that the server answers with an error, such as 404.
 - A page of the web stays on its own site, which is the first one that answers, until the app takes it to another one. Its server can send the `iframe` on to another `https://` address, and not to an `http://` one. A link that the person presses and that leads elsewhere opens in their browser, also from a document of the app. With `navigate=` on a document of the app, the action gets the link instead, and [decides what it does](../contract-grammar.md#frames-and-canvases). It also learns [when a form is sent](../contract-grammar.md#know-when-a-form-in-a-message-is-sent). To choose the pages that a web page can open, also on other sites, [decide in its `navigate` action](../contract-grammar.md#decide-where-a-web-page-goes). A page saves no file and reads no file of the computer.
 - `openURL(url)` opens a web, `mailto:` or `tel:` address outside the app. Call it in an action that a press, Enter in a field, a choice or a link with `navigate=` runs. From any other action it does nothing. It also works in an app without an `iframe`, except one with a collection, an account, live activities, signed updates without `dataActor` or compiled app code, server regions or a game. The check refuses it there. Use a link with `href`, which opens the browser. Without an `iframe`, the call needs presenters with the `web-links` feature: add it to the features in the command below, in place of `reader`. An app with a native module, reminders or `copyText` needs no other presenter, because `exact build` compiles its window.
+- In `openURL(url, id)`, the `id` names the element that receives `opened` or `failed`. Linux cannot report that result, so `exact check linux` refuses the two-argument call. For a Help button, call `openURL("https://photos.example.com/help")`. To [open a route in another window of your app](../windows.md), use `openWindow(path("help"))` with a route named `help`.
 - A page of the web sends a form only with `allow-forms` in its `sandbox`, and only to its own site. With `allow-popups`, a link with `target="_blank"` and a `window.open` that the person asked for open in their browser. The page gets no access to that window.
 - All pages of the app share one private session, which ends with the app. To keep the cookies and storage of a web page, add `allow-same-origin` to its `sandbox` and set `app.id` in `app.json`.
 - Tab goes to each link and field of the page and then out of it, also with `sandbox=""`. Enter opens a link. The wheel scrolls the app while the pointer is over a document that shows in full.
