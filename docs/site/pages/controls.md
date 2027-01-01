@@ -408,7 +408,7 @@ component App:
       input bind=name placeholder="ชื่อผู้รับ" aria-label="Name" border="1px solid -exact-separator" padding=8
 ```
 
-On iOS and the web, give a fixed single-line `input` a list of hints in order of preference. Put the longest first. The field shows the first hint that fits, or the last if none fits. The initial HTML uses the last hint until the browser measures the field.
+On Android, iOS, macOS and the web, give a fixed single-line `input` a list of hints in order of preference. Put the longest first. The field shows the first hint that fits, or the last if none fits. Android measures the hint inside the field’s padding at its `::placeholder` font size, or the editor’s size if you omit it. The initial HTML uses the last hint until the browser measures the field.
 
 ```contract
 component App:
@@ -420,9 +420,9 @@ component Search(name: string, longHint: string, shortHint: string):
     input type="search" aria-label=name placeholder=[longHint, shortHint]
 ```
 
-You can pass translations or other string expressions to `Search` or write `placeholder=[t("long"), t("short")]` directly. When the language changes, the field chooses again even at the same width. It keeps the text and selection. The hint appears when the field is empty. Each line break becomes a space. Use a nonempty list and nonempty string literals. The field skips empty translations and computed strings and shows no hint if all are empty.
+You can pass translations or other string expressions to `Search` or write `placeholder=[t("long"), t("short")]` directly. The field chooses again when its width or font changes and when the language changes at the same width. On macOS it measures inside the field’s insets. In a tokenized search field it also leaves room for tokens and search buttons. It keeps the text and selection. The hint appears when the field is empty. Each line break becomes a space. Use a nonempty list and nonempty string literals. The field skips empty translations and computed strings and shows no hint if all are empty.
 
-Use one string for a `textarea`, a field with `field-sizing="content"` or a field in a `header`, directly in a bottom toolbar or in an alert dialog. On macOS, Android, Linux, Windows and the terminal, use one string for every field. To share the component, put `placeholder=shortHint` in its `.contract` file and the list in its `.ios.contract` and `.web.contract` files. Load it [by platform](contract.md#use-another-file-on-one-platform).
+Use one string for a `textarea`, a field with `field-sizing="content"` or a field in a `header`, directly in a bottom toolbar or in an alert dialog. On Linux, Windows and the terminal, use one string for every field. To share the component, put `placeholder=shortHint` in its `.contract` file and the list in its `.android.contract`, `.ios.contract`, `.macos.contract` and `.web.contract` files. Load it [by platform](contract.md#use-another-file-on-one-platform).
 
 Put a form in a `scroll`. When the keyboard opens on iOS, the page ends at its top edge, also in a `modal` route, so a row of buttons below the `scroll` stands just above the keys. In an app that reads `keyboardHeight` from `exactViewport()`, a `modal` route keeps its height, and you make that room yourself. The `scroll` moves the focused field up to the middle of the space that is left, or until the form ends. The next field and the button after it then show above the keys, as they do in a phone's browser. In a sheet that grows when its keyboard opens, the field takes its place in the larger space. On Android the `scroll` moves only until the field itself shows, so give the field a `scroll-margin-bottom` as tall as what must stay in view below it. Outside a `scroll`, content that does not fit above the keyboard stays covered.
 
@@ -1139,7 +1139,7 @@ Keep at least two plain radio buttons side by side with no gap and one choice ch
 
 You can put the buttons in a component. If you set `-exact-control-size="large"` on Grid, `exact check macos` and `exact check ios` point to that size. Remove the override to use the row’s size again. If the final layout or a bound value leaves the buttons separate, the development app warns once when they split. Omit `requires` for custom groups and on other hosts.
 
-On the web, macOS, Linux, Windows and iPad with a keyboard, a `listbox` of `option` elements or a `tree` of `treeitem` elements has one Tab stop. Except on the web, make each item a `button`, or a `row`, `column` or `box` with a `press` action, so it can take keyboard focus. On macOS, give one item `tabindex=0` to reach the group when Keyboard Navigation is off. Up and Down move past disabled items. Home and End go to the first and last available items. Type the start of a label to move to a match. Space and Enter run the focused item’s `press` action. Moving focus alone leaves the selection unchanged.
+On the web, macOS, Linux, Windows and iPad with a keyboard, a `listbox` of `option` elements or a `tree` of `treeitem` elements has one Tab stop. Except on the web, make each item a `button`, or a `row`, `column` or `box` with a `press` action, so it can take keyboard focus. On Linux and Windows, a `text` with a `press` works too. On macOS, give one item `tabindex=0` to reach the group when Keyboard Navigation is off. Up and Down move past disabled items. Home and End go to the first and last available items. Type the start of a label to move to a match. Space and Enter run the focused item’s `press` action. Moving focus alone leaves the selection unchanged.
 
 ```contract
 component App:
@@ -1302,7 +1302,7 @@ Enter clicks the focused widget after your `keydown` actions. Space does too unl
 
 ## Press a widget on Linux and Windows
 
-On Linux and Windows, a `row`, `column` or `box` with `press` and a widget role is a control as a `button` of that role is. Orca, Narrator and other clients find it by its role and name, hear its state and can press it. A click, Enter or Space presses it, and Tab stops at it. Its name is its `aria-label`, or else the text inside it.
+On Linux and Windows, a `row`, `column`, `box` or `text` with `press` and a widget role is a control as a `button` of that role is. Orca, Narrator and other clients find it by its role and name, hear its state and can press it. A click, Enter or Space presses it, and Tab stops at it. Its name is its `aria-label`, or else the text inside it.
 
 ```contract
 component App:
@@ -1323,7 +1323,23 @@ component App:
             text name
 ```
 
-This works with `button`, `link`, `checkbox`, `switch`, `radio`, `tab`, `option`, `treeitem`, `menuitem`, `menuitemcheckbox` and `menuitemradio`, and on Linux also with `row` and `gridcell`. On Windows, a `treeitem`, `menuitemcheckbox` or `menuitemradio` is a plain button without its state, so say the state in the name there. On Linux, Space does not press a `link`. A `button` inside the box keeps its own press. With `tabindex=-1`, Tab passes over the box, and a click still presses it.
+This works with `button`, `link`, `checkbox`, `switch`, `radio`, `tab`, `option`, `treeitem`, `menuitem`, `menuitemcheckbox` and `menuitemradio`, and on Linux also with `row` and `gridcell`. On Linux, Space does not press a `link` or an `a` with `href`. A `button` inside the box keeps its own press. With `tabindex=-1`, Tab passes over the box, and a click still presses it.
+
+A tree item can hold other items. Put them in a `role="group"`, and a screen reader reads each one by itself. The name of the outer item leaves the group out, so the first item here is "Verbs".
+
+```contract
+component App:
+  state chosen = "Past"
+  action pick(name: string):
+    chosen = name
+  view:
+    column role="tree" aria-label="Lessons":
+      column role="treeitem" aria-selected=(chosen == "Verbs") press=pick("Verbs"):
+        text "Verbs"
+        column role="group" padding-left=16:
+          text "Present" role="treeitem" aria-selected=(chosen == "Present") press=pick("Present")
+          text "Past" role="treeitem" aria-selected=(chosen == "Past") press=pick("Past")
+```
 
 ## Sliders and progress
 

@@ -862,7 +862,7 @@ fn stamp(
             Host::Installed(path) => fs::copy(path, dir.path().join("app")).map(drop),
             Host::Linked(runner, parts) => {
                 let parts = parts.iter().map(feature);
-                programs::link_runner(root, runner, parts, release.is_some(), dir.path())
+                programs::link_runner(root, plan, runner, parts, release.is_some(), dir.path())
                     .map_err(std::io::Error::other)
             }
         }?;
@@ -1024,7 +1024,13 @@ fn check_options(r: &Request) -> Result<(), String> {
             v.is_some()
                 && !matches!(
                     k,
-                    "profile" | "out" | "variant" | "version" | "build-number"
+                    "profile"
+                        | "out"
+                        | "variant"
+                        | "version"
+                        | "build-number"
+                        | "max-sites"
+                        | "max-memory"
                 )
         })
         || ["allow-unpinned-host-pack", "export-host-pack", "dmg"]
@@ -1032,7 +1038,7 @@ fn check_options(r: &Request) -> Result<(), String> {
             .any(|key| r.flag(key))
     {
         return Err(
-            "Linux accepts direct builds with --out, --plan, --release, --unsigned, --variant, --version and --build-number"
+            "Linux accepts direct builds with --out, --plan, --release, --unsigned, --variant, --version, --build-number, --max-sites and --max-memory"
                 .into(),
         );
     }
