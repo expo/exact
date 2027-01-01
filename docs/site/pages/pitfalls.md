@@ -515,7 +515,7 @@ It checks the whole case before opening a browser. If any step is unsupported, s
 
 ### A build is slow or runs out of memory
 
-Exact copies a component into each place that calls it when the calls can't share one body. A component that draws its `children` in two branches puts them in two places, and ten of those around each other put the innermost view in 1,024 places. The type check can hold such a view once for all its places. On a page with more than 8,192 elements and regions, it can also hold equal calls of one component once. When at least half of the calls are such repeats, the passes that choose which components share a body do the same. A plan needs a copy for each place where the components can't share a body.
+Exact copies a component into each place that calls it when the calls can't share one body. A component that draws its `children` in two branches puts them in two places, and ten of those around each other put the innermost view in 1,024 places. The type check can hold such a view once for all its places. When at least half of the calls are such repeats, the passes that choose which components share a body do the same. A plan needs a copy for each place where the components can't share a body.
 
 The type check and those passes still copy `children` into each place in cases such as these:
 
@@ -523,6 +523,8 @@ The type check and those passes still copy `children` into each place in cases s
 - A `for` stands between the place and the `if` or `match`.
 - `children` contains a component with a `resource` or a `task`, or calls `localId`.
 - The app declares a `collection`.
+
+On a page with more than 8,192 elements and regions, the type check also reads calls of one component once when their arguments are equal. It still copies a call that passes `children`. It also copies a call whose component contains an `id`, a `resource`, a `mutation`, a `task` or a `button` without an `appearance`, directly or in a component that it calls.
 
 Add `--progress` to see how far a build gets:
 
