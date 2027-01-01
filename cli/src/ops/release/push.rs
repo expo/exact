@@ -109,7 +109,10 @@ pub fn push(request: &Request) -> Outcome {
             return expressions::unchecked(refuse(usage.into()));
         }
         return match expressions::Build::load(&request.cwd, selected) {
-            Ok(build) => build.receipt(build.check_source(&request.cwd).unwrap_or_else(refuse)),
+            Ok(build) => build.receipt(
+                build.check_source(&request.cwd).unwrap_or_else(refuse),
+                request.flag("strict"),
+            ),
             Err(error) => expressions::unchecked(refuse(error)),
         };
     }
@@ -140,7 +143,7 @@ pub fn push(request: &Request) -> Outcome {
         return compare(request, None);
     };
     match expressions::Build::load(&request.cwd, selected) {
-        Ok(build) => build.receipt(compare(request, Some(&build))),
+        Ok(build) => build.receipt(compare(request, Some(&build)), request.flag("strict")),
         Err(error) => expressions::unchecked(refuse(format!(
             "iOS expressions and styles not checked. {error}"
         ))),

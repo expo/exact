@@ -118,7 +118,7 @@ impl Build {
         ))
     }
 
-    pub fn receipt(&self, mut out: Outcome) -> Outcome {
+    pub fn receipt(&self, mut out: Outcome, strict: bool) -> Outcome {
         let (bodies, styles, kinds) = match self.coverage.get() {
             // An identical publication retry reuses the approval bound to this record.
             Coverage::Unchecked if out.result["state"] == "unchanged" => (0, 0, 0),
@@ -193,7 +193,7 @@ impl Build {
         out.text.push_str(&format!(" iOS hello.plan expressions {expressions_status}, style coverage {style_status} for one build ({exe}) using the supplied build digest. The check excludes {}.", exclusions.join(", ")));
         if !unrecorded.is_empty() {
             let app = self.bundle.display();
-            let advice = if out.findings.is_empty() {
+            let advice = if Verdict::of(&out.findings, strict) == Verdict::Pass {
                 "The update can go on."
             } else {
                 "The unknown reader alone would not stop this update."
