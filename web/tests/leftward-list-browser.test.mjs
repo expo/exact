@@ -399,3 +399,15 @@ ${edges.map(edge => `      button "${edge}" press=${edge}`).join('\n')}
       expect(seen).toEqual(native);
     });
 }
+
+published('a start reveal and a saved position on a strip that widens', 'saved-strip',
+  await Bun.file(new URL('../../engine/core-plan/src/state/list/reveal.contract', import.meta.url)).text(), '/', async page => {
+    const shelf = page.getByTestId('shelf');
+    for (const pitch of [120, 170]) {
+      if (pitch === 170) await press(page, 'Wider');
+      for (const [key, at] of [['Jump', 6 - 25], ['Zero', 0], ['Within', 7]]) {
+        await press(page, key);
+        expect(await shelf.evaluate(node => -node.scrollLeft), key).toBe(40 * pitch + at);
+      }
+    }
+  });

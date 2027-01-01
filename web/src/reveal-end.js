@@ -4,13 +4,13 @@
 let carriedReveal=null;
 const openReveals=[];
 const revealPlaces=aims=>aims.flatMap(([port])=>[port.scrollLeft,port.scrollTop]).join();
-// The scrollers that still have to move. A row with an offset is placed at once and has no aim.
-const revealAhead=aims=>aims.filter(([port,x,y])=>x!=null&&(Math.abs(x-port.scrollLeft)>=1||Math.abs(y-port.scrollTop)>=1)).map(([port])=>port);
+// The scrollers that still have to move.
+const revealAhead=aims=>aims.filter(([port,x,y])=>Math.abs(x-port.scrollLeft)>=1||Math.abs(y-port.scrollTop)>=1).map(([port])=>port);
 // Runs just before a reveal moves anything, which takes the scrollers over from the ones before.
 // `look` tells where each scroller goes, or null once the target is not shown.
 function beginReveal(look){
-  const aims=look(),moves=aims?revealAhead(aims):[],takes=(aims??[]).filter(([,x])=>x==null).map(([port])=>port).concat(moves);
-  for(const open of openReveals)if(!open.outcome&&open.moves.some(port=>takes.includes(port)))open.outcome='superseded';
+  const aims=look(),moves=aims?revealAhead(aims):[];
+  for(const open of openReveals)if(!open.outcome&&open.moves.some(port=>moves.includes(port)))open.outcome='superseded';
   carriedReveal={look,moves,places:aims&&revealPlaces(aims),rest:0};
 }
 // Joins the reveal just before it.
@@ -66,7 +66,7 @@ function revealShown(node){
   return node.isConnected&&node.checkVisibility()&&!node.closest('[inert],dialog:modal')?.matches('[inert]')&&(!dialogs.length||dialogs.some(dialog=>dialog.contains(node)));
 }
 // Where the browser puts each scroller around an element (CSSOM View, "scroll a target into view").
-function revealAims(target,block,inline,offset){
+function revealAims(target,block,inline/*offset{*/,saved/*}else{*//*}offset*/){
   if(!revealShown(target))return null;
   const aims=[],box=target.getBoundingClientRect(),own=getComputedStyle(target);
   // A script can set a percentage on an ancestor after the page loads.
@@ -84,13 +84,13 @@ function revealAims(target,block,inline,offset){
     if(position==='absolute'&&style.position==='static'&&!page)continue;
     position=style.position;
     if(!page&&(port===document.body||!/auto|scroll|hidden/.test(style.overflow)))continue;
-    if(offset){aims.push([port,null,null]);continue;}
     const edge=page?{left:0,top:0}:port.getBoundingClientRect(),rtl=style.direction==='rtl';
     const {clientWidth:width,clientHeight:height,scrollLeft:x,scrollTop:y}=port;
     const left=x-edge.left-port.clientLeft*!page,top=y-edge.top-port.clientTop*!page;
-    const across=aligned(x,width,left+box.left-px(own.scrollMarginLeft)-px(style.scrollPaddingLeft,width),
+    /*offset{*/const restore=port===target.parentElement&&saved;/*}else{*//*}offset*/
+    const across=/*offset{*/restore?.left??/*}else{*//*}offset*/aligned(x,width,left+box.left-px(own.scrollMarginLeft)-px(style.scrollPaddingLeft,width),
       left+box.right+px(own.scrollMarginRight)+px(style.scrollPaddingRight,width),rtl&&{start:'end',end:'start'}[inline]||inline);
-    const down=aligned(y,height,top+box.top-px(own.scrollMarginTop)-px(style.scrollPaddingTop,height),
+    const down=/*offset{*/restore?.top??/*}else{*//*}offset*/aligned(y,height,top+box.top-px(own.scrollMarginTop)-px(style.scrollPaddingTop,height),
       top+box.bottom+px(own.scrollMarginBottom)+px(style.scrollPaddingBottom,height),block);
     const spare=port.scrollWidth-width;
     aims.push([port,Math.max(rtl?-spare:0,Math.min(rtl?0:spare,across)),Math.max(0,Math.min(port.scrollHeight-height,down))]);

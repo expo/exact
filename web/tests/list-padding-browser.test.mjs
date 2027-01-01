@@ -333,3 +333,36 @@ component App:
     await run('toggle', 'insert', 'toggle');
     await checkRow(page, 'a', 0);
   });
+
+published('an offset restores the row when a computed height and a margin keep every row mounted', 'restore-all',
+  `component App:
+  state h = 100
+  state result = ""
+  action done(status: string):
+    result = status
+  action jump:
+    scrollIntoView("rows", 40, block="start")
+  action zero:
+    scrollIntoView("rows", 40, offset=0, behavior="smooth", then=done)
+  action within:
+    scrollIntoView("rows", 40, offset=7)
+  view:
+    column width=390:
+      list id="rows" testId="rows" virtualized=true height=300 estimated-item-height=106 scroll-padding-top=20:
+        for i in range(80) key=i:
+          view height=h margin-top=6 scroll-margin-top=5 testId=\`row-\${i}\`
+      button "Jump" press=jump
+      button "Zero" press=zero
+      button "Within" press=within
+      text result testId="result"
+`, '/', async page => {
+    expect(await page.getByTestId('row-40').count()).toBe(1);
+    await page.getByRole('button', {name: 'Zero'}).click();
+    await page.waitForFunction(() => document.querySelector('[data-testid=result]').textContent);
+    expect(await page.getByTestId('result').textContent()).toBe('arrived');
+    expect(await place(page, 40)).toBe(6);
+    for (const [name, top] of [['Jump', 25], ['Within', -1]]) {
+      await page.getByRole('button', {name}).click();
+      expect(await place(page, 40), name).toBe(top);
+    }
+  });
