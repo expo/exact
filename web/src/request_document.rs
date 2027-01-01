@@ -32,6 +32,7 @@ pub(super) struct Shell {
     /// from the first script after it.
     pub parts: [String; 5],
     classes: Vec<crate::css_sheet::Class>,
+    keys: crate::tab_keys::Selection,
     pattern: bool,
     place_boxes: bool,
     /// The published script that hides a guarded page.
@@ -92,6 +93,7 @@ impl Recipe {
         let source = Plan::with_facts(view.plan(), (self.facts)());
         let mut census = (self.census)();
         census.mode_css.clone_from(&self.mode_css);
+        census.tab_keys.clone_from(&shell.keys);
         census.pattern_cover = shell.pattern;
         census.markup_only = true;
         census.request_placement = shell.place_boxes;
@@ -149,6 +151,7 @@ impl Shell {
             // Use only a script whose hash the published page already allows.
             place_boxes: content[first_script..].starts_with(&projection::placement_script()),
             classes: census.css_sheet.classes_in(head),
+            keys: shared.keys.get(file).cloned().unwrap_or_default(),
             pattern: shared.shells.contains(file)
                 || !plan.query_params.is_empty() && !url.contains('?'),
             guarded,

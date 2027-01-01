@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::{fs, io::Write};
 
-const VERSION: &str = concat!("exact-request-1/", env!("CARGO_PKG_VERSION"));
+const VERSION: &str = concat!("exact-request-2/", env!("CARGO_PKG_VERSION"));
 
 /// Publish a release with a private request server beside the output directory.
 /// Pass the returned `result.request_server.sha256` to [`load_public`] through trusted
@@ -54,12 +54,14 @@ pub(super) struct Pages {
     pub fonts: String,
     pub viewport: String,
     pub openers: native_route::Openers,
+    pub keys: BTreeMap<String, crate::tab_keys::Selection>,
 }
 
 impl Pages {
     pub(super) fn new(
         shared: &route_documents::Shared,
         openers: native_route::Openers,
+        keys: BTreeMap<String, crate::tab_keys::Selection>,
     ) -> Result<Self, Box<Diagnostic>> {
         Ok(Self {
             routes: shared.routes.to_vec(),
@@ -73,8 +75,13 @@ impl Pages {
             fonts: shared.fonts.into(),
             viewport: shared.viewport_meta.clone()?,
             openers,
+            keys,
         })
     }
+}
+
+fn is_default<T: Default + PartialEq>(value: &T) -> bool {
+    *value == T::default()
 }
 
 #[derive(Serialize, Deserialize)]
@@ -87,10 +94,21 @@ pub(crate) struct Archive {
     pages: Pages,
     options: crate::routes::codec::Options,
     app_module: crate::app_data::esm::AppModule,
-    bundled_app_ts: bool,
-    file_picker: bool,
+    #[serde(default, skip_serializing_if = "is_default")]
+    modules: crate::modules::Modules,
+    #[serde(default, skip_serializing_if = "is_default")]
+    motion: crate::motion::Motion,
+    #[serde(default, skip_serializing_if = "is_default")]
+    media: crate::media::Media,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    kept_pictures: Option<crate::kept_pictures::KeptPictures>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    viewport: Option<crate::viewport_pointer::Published>,
+    scheme_cookie: Option<crate::commands::SchemeCookie>,
+    show_shortcuts: bool,
+    fonts: bool,
+    icons: BTreeSet<String>,
     frame_sizing: crate::preview::FrameSizing,
-    rust_sources: Box<[String]>,
     asset_urls: BTreeMap<String, String>,
     asset_dims: BTreeMap<String, (u32, u32)>,
     templates: BTreeMap<String, projection::props::artwork::Symbol>,
@@ -113,6 +131,19 @@ pub(crate) struct Archive {
 }
 
 impl Server {
+    // Source preparation can report a refusal on the individual request. A deployment
+    // must discover a mismatched document before it starts serving any of the routes.
+    fn check_documents(&self) -> Result<(), String> {
+        for route in self.policies.keys() {
+            match self.interactive.get(route) {
+                Some((Policy::Shell, _)) | Some((Policy::Render(..), Some(_))) => {}
+                Some((Policy::Refuse(why), _)) => return Err(why.clone()),
+                _ => return Err("Missing request document. Rebuild the publication.".into()),
+            }
+        }
+        Ok(())
+    }
+
     pub(crate) fn archive(
         self,
         census: &Census,
@@ -128,17 +159,12 @@ impl Server {
             ));
         }
         let unsupported = [
-            (facts.replies.enabled(), "live Markdown or event streams"),
+            (facts.replies.has_streams(), "event streams"),
+            (facts.replies.atoms, "text fields with atoms"),
+            (facts.replies.reads(), "live Markdown"),
             (census.sdui_document, "server-driven surfaces"),
             (census.worlds.enabled(), "game surfaces"),
             (facts.drawings.enabled(), "drawing surfaces"),
-            (
-                census.motion.enabled() || census.motion.leaves_copies(),
-                "motion",
-            ),
-            (census.media.enabled(), "media players"),
-            (!census.modules.views.is_empty(), "module views"),
-            (!census.pointer.css.is_empty(), "viewport style sheets"),
         ];
         for (present, feature) in unsupported {
             if present {
@@ -148,17 +174,11 @@ impl Server {
         if self.policies.is_empty() {
             return Err(refuse("A request server needs a render=request route. It cannot render a render=cached route"));
         }
+        self.check_documents().map_err(|why| refuse(&why))?;
         if !self.interactive.values().any(|(_, shell)| shell.is_some()) {
-            let reason = self
-                .interactive
-                .values()
-                .find_map(|(policy, _)| match policy {
-                    Policy::Refuse(why) => Some(why.as_str()),
-                    _ => None,
-                });
-            return Err(refuse(reason.unwrap_or(
+            return Err(refuse(
                 "No render=request route can take an answer from the server",
-            )));
+            ));
         }
         Ok(Box::new(Archive {
             version: VERSION.into(),
@@ -168,10 +188,16 @@ impl Server {
             pages: self.pages,
             options: self.options,
             app_module: facts.app_module,
-            bundled_app_ts: census.modules.bundled_app_ts,
-            file_picker: census.modules.file_picker,
+            modules: census.modules.clone(),
+            motion: census.motion.clone(),
+            media: census.media.clone(),
+            kept_pictures: facts.kept_pictures.map(Arc::unwrap_or_clone),
+            viewport: self.pointer.published(),
+            scheme_cookie: census.scheme_cookie.clone(),
+            show_shortcuts: census.tooltips.show_shortcuts,
+            fonts: facts.replies.fonts,
+            icons: facts.replies.icons,
             frame_sizing: census.frame_sizing.clone(),
-            rust_sources: census.modules.rust_sources.clone(),
             asset_urls: Arc::unwrap_or_clone(self.asset_urls),
             asset_dims: Arc::unwrap_or_clone(self.asset_dims),
             templates: Arc::unwrap_or_clone(self.templates),
@@ -304,10 +330,17 @@ pub fn load_public(
         "light dark" => "light dark",
         _ => return Err("Invalid color scheme in the request server".into()),
     };
-    census.modules.bundled_app_ts = archive.bundled_app_ts;
-    census.modules.file_picker = archive.file_picker;
+    census.modules = archive.modules;
+    census.motion = archive.motion;
+    census.media = archive.media;
+    census.pointer = archive
+        .viewport
+        .map(|s| s.sheet())
+        .transpose()?
+        .unwrap_or_default();
+    census.scheme_cookie = archive.scheme_cookie;
+    census.tooltips.show_shortcuts = archive.show_shortcuts;
     census.frame_sizing = archive.frame_sizing;
-    census.modules.rust_sources = archive.rust_sources;
     census.app_id = archive.app_id;
     census.webpage_origin = archive.origin;
     census.control_paint = archive.control_paint;
@@ -328,6 +361,11 @@ pub fn load_public(
     plan.facts.app_id = census.app_id.clone();
     plan.facts.modules = census.modules.clone();
     plan.facts.app_module = archive.app_module;
+    plan.facts.kept_pictures = archive.kept_pictures.map(Arc::new);
+    plan.facts.replies.fonts = archive.fonts;
+    plan.facts.replies.icons = archive.icons;
+    plan.facts.motion = census.motion.clone();
+    plan.facts.media = census.media.clone();
     plan.facts.route_options = archive.options;
     plan.facts.asset_urls = archive.asset_urls.into();
     plan.facts.asset_dims = archive.asset_dims.into();
@@ -336,7 +374,10 @@ pub fn load_public(
     plan.facts.shortcuts = census.shortcuts.clone();
     plan.facts.mounted_refs = census.mounted_refs;
     plan.facts.release_single_session = archive.release_single_session;
-    Server::from_pages(&plan, &census, archive.pages, &files).map_err(|d| d.message)
+    let server =
+        Server::from_pages(&plan, &census, archive.pages, &files).map_err(|d| d.message)?;
+    server.check_documents()?;
+    Ok(server)
 }
 
 /// Read names from the directory. No path in the private file is opened.

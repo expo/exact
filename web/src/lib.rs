@@ -1064,6 +1064,7 @@ fn prepare_inner(
     let route_documents::Out {
         mut files,
         statuses,
+        request_keys,
         mut tabs_by_document,
         mut document_files,
         mut mask_retries,
@@ -1338,7 +1339,8 @@ fn prepare_inner(
         (!census.check_only).then(|| witness::build_witness_for_files(&compiled, &files, &hash));
     let server = (census.prepare_requests.is_some())
         .then(|| {
-            request::Server::from_publication(&plan, census, &shared, &files, openers).map(Box::new)
+            request::Server::from_publication(&plan, census, &shared, &files, openers, request_keys)
+                .map(Box::new)
         })
         .transpose()?;
     let head_policies = if (collected.head_sources.active()

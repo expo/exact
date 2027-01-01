@@ -956,8 +956,8 @@ let server = request::load_public(Path::new("dist"), Path::new("server.json"), &
 
 Pass `&server` to `render_public` as below. The host needs no app sources, compiler or build cache.
 It can name fewer sources than the build. Loading refuses additional names, another version of Exact,
-a changed private file and any added, missing or changed file in `dist`. Keep that directory intact
-while serving it.
+a changed private file and any added, missing or changed file in `dist`. It checks every request
+document against the plan at startup. Keep that directory intact while serving it.
 
 When the build records a policy for the published document, send it unchanged as the
 `Content-Security-Policy` header on the request page too. Look up the document's file name in
@@ -971,10 +971,11 @@ when the build splits data or loads routes on demand, including in a client shel
 controls alone has no reads to answer. Omit `--request-server` for that split. Export requires at least
 one interactive `render=request` route whose published script can read answers from the document.
 
-The exporter refuses live Markdown, event streams, server-driven surfaces, game or drawing surfaces,
-motion, media players, module views and viewport style sheets. The build names the feature.
-Serve the published page for these sites, or use `prepare_public` with the app directory where it
-supports the route.
+The server preserves each document's keyboard controls, motion settings, media players, module
+views and viewport styles. The browser still runs the published scripts. If a request needs a
+browser-only package operation, the build names it. Export also refuses live Markdown, text fields
+with `atoms`, event streams, server-driven surfaces, games and drawing surfaces. For these sites,
+serve the published page or use `prepare_public` with the app directory where it supports the route.
 
 #### Answer `app.ts` reads from the server
 

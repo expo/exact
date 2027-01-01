@@ -955,7 +955,12 @@ fn request_export_names_unsupported_features_before_publishing() {
     let surface = r#"canvas surface=meter() height=80 aria-label="Meter""#;
     let cases = [
         (
-            "live Markdown or event streams",
+            "text fields with atoms",
+            json!({}),
+            r#"textarea bind=draft atoms="mention" aria-label="Draft""#,
+        ),
+        (
+            "live Markdown",
             json!({"web_live_markdown":true}),
             r#"text item.name markup="markdown""#,
         ),
@@ -974,50 +979,22 @@ fn request_export_names_unsupported_features_before_publishing() {
             json!({"web_drawers":{"meter":{"wasm":"drawer.wasm","memory_pages":1}}}),
             surface,
         ),
-        (
-            "motion",
-            json!({}),
-            r#"text "Out" -exact-exit-animation="leave 2s""#,
-        ),
-        (
-            "media players",
-            json!({}),
-            r#"video src="/movie.mp4" aria-label="Movie""#,
-        ),
-        (
-            "module views",
-            json!({"modules":["map-view"]}),
-            "map-view width=200 height=120",
-        ),
-        (
-            "viewport style sheets",
-            json!({}),
-            r#"text "Touch" padding=(device.pointer == "coarse" ? 20 : 10)"#,
-        ),
     ];
     for (name, mut manifest, view) in cases {
         manifest["app"] = json!({"id":"dev.exact.web.export","name":"Export"});
-        let mut source = source.replace(
+        let source = source.replace(
             "        SaveButton()",
             &format!("        {view}\n        SaveButton()"),
         );
-        let mut files = vec![];
-        match name {
-            "motion" => source = format!("keyframes leave:\n  to opacity=0\n{source}"),
-            "module views" => files.push(("modules/web/index.js", r#"
-                export const abi = 1;
-                export const roster = {'map-view': {}};
-                export function create() {}
-                export function setProps() {}
-                export function destroy() {}
-            "#)),
-            "viewport style sheets" => source = source.replace(
+        let source = if name == "text fields with atoms" {
+            source.replace(
                 "component App:",
-                "type Device = { pointer: string }\ncomponent App:\n  resource device = exactViewport() as shape Device",
-            ),
-            _ => {}
-        }
-        let app = app_of(&manifest.to_string(), &source, &files);
+                "atom mention prefix=\"@\"\ncomponent App:\n  state draft = \"\"",
+            )
+        } else {
+            source
+        };
+        let app = app_of(&manifest.to_string(), &source, &[]);
         if name == "drawing surfaces" {
             let drawer = wat::parse_str(
                 r#"(module
@@ -1083,7 +1060,7 @@ component App:
     assert_ne!(result.exit_code, 0);
     assert_eq!(
         result.findings[0].message,
-        "--request-server cannot export live Markdown or event streams"
+        "--request-server cannot export event streams"
     );
     assert_eq!(parent.path().read_dir().unwrap().count(), 0);
 }
@@ -1238,17 +1215,71 @@ fn request_export_restores_the_file_picker_and_managed_frame_display() {
         (frames.as_str(), frame, APP),
     ] {
         let app = app_of(manifest, &source, &[("app.ts", ts)]);
-        let site = release_at(app.path(), app.path().join("dist"));
-        let resolve = |s: &Server| ask(s, LIMITS, |_| Ok(json!({"title":"Seven"})));
-        let expected = resolve(&prepare_public(app.path(), &["lookup"]).unwrap());
-        assert_eq!(expected.status, 200, "{:?}", expected.refusal);
-        let built = build_public(&site, None, &["lookup"]);
-        assert_eq!(built.exit_code, 0, "{:?}", built.findings);
-        let private = &built.result["request_server"];
-        let file = Path::new(private["path"].as_str().unwrap());
-        let pin = private["sha256"].as_str().unwrap();
-        let answer = resolve(&load_public(&site.out, file, pin, &["lookup"]).unwrap());
-        assert_eq!(answer.status, 200, "{:?}", answer.refusal);
-        assert_eq!(answer.html, expected.html);
+        check_answered_markup(app.path());
     }
+}
+
+#[test]
+fn request_export_keeps_the_published_element_and_its_styles() {
+    let cases = [
+        (
+            "media players",
+            json!({}),
+            r#"video src="/movie.mp4" aria-label="Movie""#,
+        ),
+        (
+            "module views",
+            json!({"modules":["map-view"]}),
+            "map-view width=200 height=120",
+        ),
+        (
+            "pointer",
+            json!({}),
+            r#"text "Touch" padding=(device.pointer == "coarse" ? 20 : 10)"#,
+        ),
+        (
+            "size",
+            json!({}),
+            r#"text "Size" padding=(device.width >= 840 ? 20 : 10)"#,
+        ),
+    ];
+    for (name, mut manifest, view) in cases {
+        manifest["app"] = json!({"id":"dev.exact.web.export","name":"Export"});
+        let mut source = FIXTURE.replace(
+            "        SaveButton()",
+            &format!("        {view}\n        SaveButton()"),
+        );
+        let mut files = vec![("app.ts", APP)];
+        match name {
+            "module views" => files.push(("modules/web/index.js", r#"
+                export const abi = 1;
+                export const roster = {'map-view': {}};
+                export function create() {}
+                export function setProps() {}
+                export function destroy() {}
+            "#)),
+            "pointer" | "size" => source = source.replace(
+                "component App:",
+                "type Device = { pointer: string, width: number }\ncomponent App:\n  resource device = exactViewport() as shape Device",
+            ),
+            _ => {}
+        }
+        let app = app_of(&manifest.to_string(), &source, &files);
+        check_answered_markup(app.path());
+    }
+}
+
+fn check_answered_markup(app: &Path) {
+    let site = release_at(app, app.join("dist"));
+    let resolve = |s: &Server| ask(s, LIMITS, |_| Ok(json!({"title":"Seven"})));
+    let expected = resolve(&prepare_public(app, &["lookup"]).unwrap());
+    assert_eq!(expected.status, 200, "{:?}", expected.refusal);
+    let built = build_public(&site, None, &["lookup"]);
+    assert_eq!(built.exit_code, 0, "{:?}", built.findings);
+    let private = &built.result["request_server"];
+    let file = Path::new(private["path"].as_str().unwrap());
+    let pin = private["sha256"].as_str().unwrap();
+    let answer = resolve(&load_public(&site.out, file, pin, &["lookup"]).unwrap());
+    assert_eq!(answer.status, 200, "{:?}", answer.refusal);
+    assert_eq!(answer.html, expected.html);
 }

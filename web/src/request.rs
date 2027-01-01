@@ -185,8 +185,9 @@ impl Server {
         shared: &route_documents::Shared,
         files: &BTreeMap<String, Vec<u8>>,
         openers: native_route::Openers,
+        keys: BTreeMap<String, crate::tab_keys::Selection>,
     ) -> Result<Self, Box<Diagnostic>> {
-        let pages = Pages::new(shared, openers)?;
+        let pages = Pages::new(shared, openers, keys)?;
         Self::from_pages(plan, census, pages, files)
     }
 
@@ -238,7 +239,7 @@ impl Server {
                         Some(
                             match Shell::new(plan, census, &recipe, &shared, page, html) {
                                 Ok(shell) => (policy, Some(shell)),
-                                Err(why) => (Policy::Refuse(why), None),
+                                Err(why) => (Policy::Refuse(format!("{why} ({file})")), None),
                             },
                         )
                     };

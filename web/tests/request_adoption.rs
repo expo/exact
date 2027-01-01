@@ -868,3 +868,154 @@ fn a_split_shell_records_the_published_import_map_for_its_source_worker() {
         .unwrap()
         .contains(&format!("'sha256-{hash}'")));
 }
+
+fn request_site(temp: &tempfile::TempDir, source: &str) -> Build {
+    let options = Build {
+        app: temp.path().join("app"),
+        out: temp.path().join("site"),
+        development: false,
+        fragment: None,
+    };
+    fs::create_dir(&options.app).unwrap();
+    fs::write(options.app.join("app.contract"), source).unwrap();
+    fs::write(
+        options.app.join("app.json"),
+        include_str!("request-adoption/app.json"),
+    )
+    .unwrap();
+    options
+}
+
+fn compare_request_markup(source: &str, marker: &str) {
+    let temp = tempfile::tempdir().unwrap();
+    let options = request_site(&temp, source);
+    let render = |server: &request::Server| {
+        let page = request::render_interactive(server, "/products/7", LIMITS, |get| {
+            Ok(request::Upstream {
+                status: 200,
+                headers: vec![],
+                body: Cursor::new(body(get.url, "Lamp").into_bytes()),
+            })
+        })
+        .unwrap();
+        assert_eq!(page.status, 200, "{marker} {:?}", page.refusal);
+        page.html
+    };
+    let expected = render(&request::prepare(&options.app).unwrap());
+    let built = request::build_public(&options, None, &[]);
+    assert_eq!(built.exit_code, 0, "{marker} {:?}", built.findings);
+    assert!(
+        expected.contains(marker)
+            || built.artifacts.iter().any(|a| {
+                a.path.ends_with(".js") && fs::read_to_string(&a.path).unwrap().contains(marker)
+            }),
+        "{marker}"
+    );
+    let private = &built.result["request_server"];
+    let server = request::load_public(
+        &options.out,
+        Path::new(private["path"].as_str().unwrap()),
+        private["sha256"].as_str().unwrap(),
+        &[],
+    )
+    .unwrap();
+    assert!(render(&server) == expected, "{marker}");
+}
+
+#[test]
+fn request_markup_preserves_motion() {
+    for (view, marker) in [
+        (
+            r#"button "Try" press=again -exact-layout-transition="200ms ease""#,
+            "data-exact-move=\"0\"",
+        ),
+        (
+            r#"button "Try" press=again transition="opacity 300ms linear""#,
+            "transition:opacity",
+        ),
+        (
+            r#"button "Try" press=again animation="fade 1s linear both""#,
+            "animation:",
+        ),
+        (
+            r#"button "Try" press=again -exact-exit-animation="fade 2s""#,
+            "exitCopies",
+        ),
+        (
+            r#"dialog id="confirm" aria-label="Leave" -exact-exit-animation="fade 2s":
+          text "Leaving""#,
+            "data-exact-exit=\"0\"",
+        ),
+        (
+            r#"button "Try" press=again id="card" -exact-layout-transition="200ms ease""#,
+            "id=\"card\"",
+        ),
+        (
+            r#"view gesture="swipe(right)" swiperight=again height=40 width=200"#,
+            "exact-motion.",
+        ),
+        (
+            r#"column timeline-scope="--feed":
+          scroll height=100 scroll-timeline-name="--feed":
+            view height=400
+          view animation="fade 1s linear both" animation-timeline="--feed" animation-range="0% 50%" width=10 height=10"#,
+            "animation-timeline:--feed",
+        ),
+        (
+            r#"if item.name == "Lamp":
+          button "Try" press=again -exact-layout-transition="200ms ease""#,
+            "data-exact-move=\"0\"",
+        ),
+    ] {
+        let mut source = FIXTURE.replace(
+            "        SaveButton()",
+            &format!("        {view}\n        SaveButton()"),
+        );
+        if view.contains("fade") {
+            source = format!("keyframes fade:\n  from opacity=1\n  to opacity=0\n{source}");
+        }
+        compare_request_markup(&source, marker);
+    }
+}
+
+#[test]
+fn request_markup_keeps_the_keys_selected_for_its_document() {
+    let source = FIXTURE.replace(
+        "        SaveButton()",
+        r#"        row role="toolbar":
+          button "One"
+          button "Two"
+        SaveButton()"#,
+    );
+    compare_request_markup(&source, "data-exact-arrows");
+}
+
+#[test]
+fn loading_checks_each_request_document_before_serving_any() {
+    use sha2::{Digest, Sha256};
+    let temp = tempfile::tempdir().unwrap();
+    let site = request_site(&temp, &FIXTURE.replace("render=build", "render=request"));
+    let built = request::build_public(&site, None, &[]);
+    assert_eq!(built.exit_code, 0, "{:?}", built.findings);
+    let private = Path::new(built.result["request_server"]["path"].as_str().unwrap());
+    let mut archive: serde_json::Value =
+        serde_json::from_slice(&fs::read(private).unwrap()).unwrap();
+    // A valid file digest alone cannot establish that the plan projects the same markup.
+    let name = "routes/1.html";
+    let path = site.out.join(name);
+    let old = fs::read_to_string(&path).unwrap();
+    let changed = old.replacen("<main", "<main hidden", 1);
+    assert_ne!(old, changed);
+    fs::write(path, &changed).unwrap();
+    archive["files"][name] = json!(format!("{:x}", Sha256::digest(&changed)));
+    let bytes = archive.to_string();
+    fs::write(private, &bytes).unwrap();
+    let pin = format!("{:x}", Sha256::digest(bytes));
+    let why = request::load_public(&site.out, private, &pin, &[])
+        .err()
+        .expect("mismatched shell");
+    assert!(
+        why.contains("published view") && why.contains(name),
+        "{why}"
+    );
+}
