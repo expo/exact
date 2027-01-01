@@ -1048,6 +1048,8 @@ fn play_checks_kotlin_services_alongside_the_module_marker() {
         crate::hybrid_verify::check_play_providers(dir, classes)
     };
     check(&dex).unwrap();
+    dex.insert("exact.app.JniBridge".into());
+    assert!(check(&dex).unwrap_err().contains("ExactAppEntry"));
     dex.insert("ExactAppEntry".into());
     check(&dex).unwrap();
     let missing_order = br#"{"services":{"sdk.Probe":["sdk.Provider"]}}"#;

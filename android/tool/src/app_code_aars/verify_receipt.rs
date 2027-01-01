@@ -63,6 +63,8 @@ pub(crate) fn parse_receipt(
     let Some(bytes) = bytes else {
         return Ok(None);
     };
+    reject_if!(dex_classes.contains("exact.app.JniBridge") && !dex_classes.contains("ExactAppEntry") =>
+        "The Kotlin bridge requires ExactAppEntry in DEX. Rebuild the app.");
     if let Some(app) = app_dir {
         reject_if!(!dex_classes.contains("ExactAppEntry")
             && !app.join("AndroidManifest.xml").is_file()
