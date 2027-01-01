@@ -2,7 +2,7 @@
 //! (LLP 1279). Calls exported by compiled libraries run on their library thread; remaining calls
 //! stay with `app.ts` / `dataActor`. Each change of login resets open libraries immediately.
 use exact_auth_door::DoorCapability;
-use exact_engine_api::{Call, Engine, Reply};
+use exact_engine_api::{Call, Reply};
 pub use exact_library_session::AppLibraries;
 #[cfg(not(exact_app_http))]
 use exact_library_session::NoNetwork;
@@ -73,9 +73,13 @@ impl Libraries {
         self.scope = Some(scope);
     }
 
-    pub fn take(&mut self, calls: &mut Vec<Call<DoorCapability>>) {
-        self.inner.take(calls, |cap| {
-            exact_auth_door::AccountEngine::info(cap.engine()).ticket
+    pub fn take(&mut self, calls: &mut Vec<Call<DoorCapability>>, requests: &mut u64) {
+        // Window engines number their tickets alike. The libraries share one reply queue.
+        let last = std::cell::Cell::from_mut(requests);
+        self.inner.take(calls, |_| {
+            let id = last.get() + 1;
+            last.set(id);
+            id
         });
     }
 

@@ -2564,6 +2564,17 @@ door owns the actor. It dispatches compiled sources separately and
 does not install their libraries in the actor. Refuse direct imports
 from `exact:app` and `exact:table` there before linking.
 
+A local collection drains compiled streams on the worker of the window
+that opened them. Settle each sample through the collection engine.
+An ordinary wake drains ordered samples. The display callback flushes
+the latest value through the same collection view (LLP 1279.000).
+
+An account collection shares its compiled libraries across windows.
+Number calls at the origin because window engines can issue the same
+ticket. Keep the original door capability for delivery under its login.
+Refuse compiled streams in this product until the door can check every
+sample and the account host can pace it on a display frame.
+
 The build reads the pinned tools in `EXACT_TS_TOOLS_DIR` or the shared
 `exact/ts-tools/esbuild-0.28.2-tsc-7.0.2` cache. On Apple Silicon macOS,
 these commands populate an empty cache from the platform packages.

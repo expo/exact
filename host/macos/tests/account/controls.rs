@@ -340,17 +340,61 @@ fn an_account_actor_accepts_separate_compiled_sources_and_refuses_direct_calls()
     assert!(account.is_some());
     let check = || crate::admit::check_build_plan(&plan, dir, &map, true, true, true);
     check().unwrap();
+    for (module, binding, expression) in [
+        ("exact:app", "best", "best()"),
+        ("exact:table", "table", "table.Note([]).length"),
+    ] {
+        fs::write(
+            &script,
+            format!("import {{ {binding} }} from '{module}';\nexport function score(): number {{ return {expression} }}"),
+        ).unwrap();
+        let error = check().unwrap_err();
+        let reason = &error[0].message;
+        assert!(
+            reason.contains(module) && reason.contains("Contract"),
+            "{reason}"
+        );
+    }
+}
+
+#[test]
+fn account_collection_refuses_compiled_streams_in_check_and_build() {
+    let app = account_app("controls");
+    let dir = app.path();
+    let entry = dir.join("app.contract");
+    let source = fs::read_to_string(&entry)
+        .unwrap()
+        .replace(
+            "  resource wall",
+            "  resource label = transcript() as shape string else empty()\n  resource wall",
+        )
+        .replace(r#"text "Alerts""#, "text label");
+    fs::write(entry, source).unwrap();
     fs::write(
-        script,
-        "import { best } from 'exact:app';\nexport function score(): number { return best() }",
+        dir.join("app.rs"),
+        r#"#[derive(Default)]
+struct App;
+exact_app::export!(App: transcript);
+impl App {
+    async fn transcript(&self, out: exact_app::Stream<String>) -> Result<(), exact_app::Error> {
+        out.send("general".into()).await
+    }
+}
+"#,
     )
     .unwrap();
-    let error = check().unwrap_err();
-    let reason = &error[0].message;
+    let contract::PortCompiled::Collection(compiled) =
+        contract::compile_path_ported_for_target(&dir.join("app.contract"), "macos").unwrap()
+    else {
+        panic!("expected collection")
+    };
+    let message = crate::admit::admit_collection(&compiled).unwrap_err();
     assert!(
-        reason.contains("exact:app") && reason.contains("Contract"),
-        "{reason}"
+        message.contains("compiled streams") && message.contains("single value"),
+        "{message}"
     );
+    let build = compile_presented_app(dir, None, true).err().unwrap();
+    assert!(build.to_string().contains(&message), "{build}");
 }
 
 #[test]

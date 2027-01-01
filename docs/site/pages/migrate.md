@@ -235,7 +235,15 @@ action follow(url: string):
 
 On every host, replace the `answer` dispatcher with [one named export per app source](typescript.md#export-a-function) in `app.ts`. Declare HTTP reads and writes in Contract `source` blocks. Standalone iOS and macOS account apps can display images. The iOS app can also run TypeScript. On macOS, an account app can run `app.ts` only if `app.json` declares [`dataActor`](sign-in.md#keep-records-per-account). Each window keeps its own actor under the shared login. Keep private records in the account collection.
 
-In a Mac account app, call compiled sources from Contract. The account actor in `app.ts` cannot import `exact:app` or `exact:table`.
+In a Mac app with a local collection, a [compiled stream](rust.md#stream-values-to-a-screen) can update a transcript beside the room list. Declare the resource in the component that shows the room.
+
+```text
+resource caption = transcript("general") as shape string else empty()
+```
+
+An `app.rs` source with a trailing `out: Stream<String>` can send partial captions as they arrive. Each window shows the latest caption on its next frame. Use `EveryStream<String>` if the reader needs every update in order.
+
+With an account collection, return a single value from each compiled source and call it from Contract. For a live feed, return an async iterator from the window’s TypeScript actor. The actor cannot import `exact:app` or `exact:table`.
 
 For a chat app on the web and Mac, keep the selected room in the root and [choose the list by platform](contract.md#use-another-file-on-one-platform). Put the shared view in `app.contract`.
 

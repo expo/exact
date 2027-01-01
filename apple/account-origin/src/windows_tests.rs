@@ -1008,3 +1008,79 @@ fn window_records_after_an_unavailable_keychain() {
     assert_ne!(app.views[&A], outside, "replace the waiting view");
     assert!(!app.waiting_for_login());
 }
+
+#[cfg(exact_app_library)]
+#[test]
+fn compiled_replies_follow_their_window_and_login() {
+    use exact_app::__private::{Answer, Answering, App as Library, RawTable, Value};
+    use exact_app::abi;
+    use std::rc::Rc;
+
+    #[derive(Default)]
+    struct Echo;
+
+    impl Library for Echo {
+        fn call(self: Rc<Self>, _: &str, args: Vec<Value>, _: Vec<RawTable>) -> Answering {
+            Box::pin(async move { Ok(Answer::Value(args.into_iter().next().unwrap())) })
+        }
+    }
+
+    extern "C" fn echo(_: *const abi::Platform) -> *const abi::Library {
+        Box::leak(Box::new(exact_app::__private::library::<Echo>(
+            exact_app::__private::exports(&["echo"]),
+            &[],
+        )))
+    }
+
+    let world = World::local().with(true, &[
+        ("  action typeDraft", "  resource caption = echo(draftText) when draftText != \"\" as shape string else empty()\n"),
+        ("        button \"Sign out\"", "        text caption\n"),
+    ]);
+    let mut app = App::launch(&world);
+    let libraries = crate::app_code::AppLibraries::linked(&[echo], "");
+    unsafe { app.origin.libraries.install(&libraries).unwrap() };
+    let mut late = Vec::new();
+    for account in support::ACCOUNTS {
+        app.carrier.pick(account);
+        app.press(A, "sign-in");
+        let captions = [A, B].map(|id| format!("{account}-{id}"));
+        for (id, caption) in [A, B].into_iter().zip(&captions) {
+            post(app.engine(id), "draft", Some(caption));
+        }
+        app.turn();
+        let mut replies = Vec::new();
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while replies.len() < 2 {
+            let seen = app.signal.count();
+            replies.extend(app.origin.libraries.answers());
+            if replies.len() < 2 {
+                assert!(Instant::now() < deadline, "only {} replies", replies.len());
+                app.signal.after(seen, deadline);
+            }
+        }
+        if account == support::ACCOUNTS[0] {
+            late = replies;
+            app.press(B, "sign-out");
+            continue;
+        }
+        let door = app.origin.door.as_mut().unwrap();
+        for (cap, reply) in late.drain(..) {
+            assert_eq!(
+                door.deliver(&cap, reply),
+                exact_engine_api::Verdict::StaleGeneration
+            );
+        }
+        for (cap, reply) in replies.into_iter().rev() {
+            assert_eq!(
+                door.deliver(&cap, reply),
+                exact_engine_api::Verdict::Accepted
+            );
+        }
+        for (id, caption) in [A, B].into_iter().zip(&captions) {
+            assert_eq!(
+                app.engine(id).resource("caption").unwrap().as_str(),
+                Some(caption.as_str())
+            );
+        }
+    }
+}

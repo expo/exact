@@ -128,6 +128,10 @@ pub(crate) fn collection_product(
     let actor = !manifest.data_actor().is_empty();
     let has_non_code_source = if !langs.is_empty() {
         let own = exact_apple_tool::build::app_code::sources(dir)?;
+        let used = exact_core_plan::app_source_names(plan)
+            .any(|source| own.iter().any(|name| name == source));
+        reject_if!(used && exact_apple_tool::build::app_code::services_need(dir, &manifest.json).streams =>
+            "A macOS account collection cannot receive compiled streams. Return a single value from each compiled source or stream from a TypeScript dataActor.");
         exact_core_plan::app_source_names(plan).any(|source| !own.iter().any(|name| name == source))
     } else {
         selected.archive_plan.ibex_carrier

@@ -338,7 +338,10 @@ impl SwiftHooks {
         sources.swift(library_sockets, "native-views/LibrarySockets");
         header.when(library_services, super::super::LIBRARY_SERVICES_HEADER);
         sources.swift(library_services, "native-views/LibraryServices");
-        header.when(library_streams, super::super::LIBRARY_STREAMS_HEADER);
+        header.when(
+            library_streams,
+            super::super::library_streams_header(self.local_collection),
+        );
         sources.swift(library_streams, "native-views/StreamFramePacer");
         header.when(self.app_upload, super::super::APP_UPLOAD_HEADER);
         sources.swift(self.app_upload, "native-views/HttpUpload");

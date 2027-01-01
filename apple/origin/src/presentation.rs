@@ -513,6 +513,26 @@ pub unsafe extern "C" fn exact_origin_app_calls_pump(
     worker: *mut c_void,
     raw: *mut c_void,
 ) -> bool {
+    pump_calls(worker, raw, false)
+}
+
+#[cfg(all(exact_app_library, exact_app_streams))]
+#[no_mangle]
+pub unsafe extern "C" fn exact_origin_app_calls_pump_frame(
+    worker: *mut c_void,
+    raw: *mut c_void,
+) -> bool {
+    pump_calls(worker, raw, true)
+}
+
+#[cfg(any(exact_app_library, feature = "script"))]
+unsafe fn pump_calls(worker: *mut c_void, raw: *mut c_void, flush_latest: bool) -> bool {
+    fn settle(s: &mut Presentation, before: u64) {
+        s.started.engine.0.settle(before);
+        s.post_released();
+        s.prune();
+    }
+
     let Some(s) = raw.cast::<Presentation>().as_mut() else {
         return false;
     };
@@ -522,21 +542,19 @@ pub unsafe extern "C" fn exact_origin_app_calls_pump(
         take(&mut inbox);
         s.modules.pending.append(&mut inbox);
     });
-    let plan = s.started.engine.0.engine().shared_plan();
     let result = exact_apple_session::mac_calls::exchange_origin_calls(
         worker,
-        &plan,
         s,
-        |s, cap| s.started.engine.0.engine().accepts_reply(cap),
+        flush_latest,
+        |s| s.started.engine.0.engine_mut(),
+        settle,
         |s, answers| {
             let engine = &mut s.started.engine.0;
             let before = engine.next_turn_index();
             for (cap, reply) in answers {
                 let _ = engine.engine_mut().deliver(&cap, reply);
             }
-            engine.settle(before);
-            s.post_released();
-            s.prune();
+            settle(s, before);
             #[cfg(feature = "app-modules")]
             {
                 if s.started.engine.0.collection_opening() {
