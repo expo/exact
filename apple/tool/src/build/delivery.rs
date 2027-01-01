@@ -678,11 +678,6 @@ pub fn check_ios_update(
                 .is_some_and(|file| file.starts_with(prefix))
         })
     };
-    if needs.contains(BUTTON_SYMBOLS) && !listed.contains(BUTTON_SYMBOLS) {
-        return Err(format!(
-            "The update puts an image inside a button. Ship a binary with the button symbol reader. {COPY}"
-        ));
-    }
     if needs.contains(MENU_PICTURES) && !listed.contains(MENU_PICTURES) {
         return Err(format!(
             "The update uses bundled menu pictures. Ship a binary with the menu picture reader. {COPY}"
@@ -759,6 +754,9 @@ pub fn check_ios_update(
     match missing.find(|name| !kept(name)) {
         Some(name) if name.starts_with(CONTROL) => Err(format!(
             "plan.kind-unlinked: {} needs a native control absent from the recovery release. Ship a new binary. {COPY}", &name[CONTROL.len()..]
+        )),
+        Some(name) if name == BUTTON_SYMBOLS => Err(format!(
+            "The update puts an image or a `progress` spinner inside a button. Ship a binary with the button symbol reader. {COPY}"
         )),
         Some(name) if name == GLASS_AVAILABILITY => Err(format!(
             "The update reads liquidGlassAvailable. Ship a binary that reads this field from exactViewport(). {COPY}"

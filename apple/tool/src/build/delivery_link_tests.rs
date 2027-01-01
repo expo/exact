@@ -351,7 +351,16 @@ fn an_ios_update_needs_the_button_symbol_reader() {
             refused.contains("host.ios.v1.button_symbols"),
             "{refused}, {result:?}"
         );
-        assert!(result.unwrap_err().contains("button symbol"));
+        let mut legacy = update.clone();
+        assert!(legacy.linked_capabilities.remove(BUTTON_SYMBOLS));
+        check_ios_update(Some(&after), &after, &legacy).unwrap();
+        let old = &legacy.linked_capabilities;
+        assert_eq!(stage(old, &after, old.clone()), "staged");
+        for refusal in [result, check_ios_update(None, &after, &installed)] {
+            let reason = refusal.unwrap_err();
+            assert!(reason.contains("button symbol"), "{reason}");
+            assert!(reason.contains("progress"), "{reason}");
+        }
         check_ios_update(Some(&before), &after, &update).unwrap();
         assert_eq!(stage(needs, &after, needs.clone()), "staged");
     }

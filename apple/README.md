@@ -368,12 +368,16 @@ component App:
       text size text-transform="uppercase"
 ```
 
-A symbol beside a button uses the image view. To put it on the button
-face, nest it inside the button. A fixed build includes the button symbol
-reader when the image can appear there, even under a condition. Embedded
-and reloadable hosts keep the reader for later buttons. If an update
-first moves an image inside a button, ship a binary with the reader
-before publishing the update.
+To put a symbol on a button face, nest it inside the button. A sibling
+image uses its own image view. A fixed iOS build includes the button
+symbol reader for any image that can appear inside a button, regardless
+of image source or button appearance. This includes conditional images
+and a button’s `progress` spinner. Embedded and reloadable hosts keep
+the reader for later buttons.
+
+Before adding the first such image or spinner in an update, ship a binary
+with the reader. For older builds that did not record the reader, the
+publisher checks whether the recovery plan already used it.
 
 ```contract
 component App:
