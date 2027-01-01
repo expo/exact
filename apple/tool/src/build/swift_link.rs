@@ -1301,9 +1301,6 @@ pub(super) fn compile_and_link(
     if ctx.own.config.update_refusals && ctx.delivery_json.is_some() {
         args.extend(strings(&["-D", "EXACT_UPDATE_REFUSALS"]));
     }
-    if ctx.flags.field_change && per_app {
-        args.extend(strings(&["-D", "FIELD_CHANGE"]));
-    }
     // App Intents uses reflection to match a parameter to its stored field.
     let app_swift = has_app_swift(packages, false) || ctx.own.has_intent_parameters();
     let mut exported_hooks = Vec::new();
@@ -1329,7 +1326,6 @@ pub(super) fn compile_and_link(
         let counted = ctx.probe.is_some_and(|p| p.name == "counted");
         args.extend(swift_defines(host_defines(&hooks, &ctx.flags)));
         args.extend(swift_defines([
-            (hooks.linked_live, "LINKED_LIVE"),
             (ctx.piece == "image_reports", "IMAGE_REPORTS"),
             (transport, "TRANSPORT"),
             // This flag links didMoveToWindow even without navigation or a canvas.
@@ -1343,10 +1339,11 @@ pub(super) fn compile_and_link(
     let captured = ctx
         .selected_inputs
         .filter(|_| per_app && ctx.origin.is_none());
-    args.extend(swift_defines([(
-        per_app && hooks.has_acceptance(),
-        "ACCEPTANCE",
-    )]));
+    args.extend(swift_defines([
+        (hooks.linked_live, "LINKED_LIVE"),
+        (per_app && ctx.flags.field_change, "FIELD_CHANGE"),
+        (per_app && hooks.has_acceptance(), "ACCEPTANCE"),
+    ]));
     args.extend(swift_defines(captured_defines(captured)));
     sources.swift(ctx.observed || hooks.notes_acceptance, "swift/Observation");
     if ctx.own.simulator_checks(ctx.options) {
