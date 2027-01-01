@@ -2,7 +2,7 @@
 
 Write Swift `async` methods and synchronous direct functions in `app.swift`. Contract calls them by name. Exact compiles Swift to native code on Apple platforms, Android, Linux and Windows, and to WebAssembly in a browser. A native app without `app.ts` ships no JavaScript engine.
 
-Use it when you want Swift's concurrency, Swift packages, or Apple system frameworks such as `CryptoKit`, `Accelerate`, `CoreML`, `HealthKit`, or `UIKit`. An app can combine `app.swift` with `app.ts` and other compiled languages such as [`app.rs`](rust.md), [`app.c`](c.md), [`app.cpp`](cpp.md), [`app.zig`](zig.md), [`app.lsr`](laser-s.md), [`app.blood`](blood.md), and [`app.kt`](kotlin.md). Each source or direct function lives in one file.
+Use it when you want Swift's concurrency, Swift packages, or Apple system frameworks such as `CryptoKit`, `Accelerate`, `CoreML`, `HealthKit`, or `UIKit`. An app can combine `app.swift` with `app.ts` and other [compiled languages](compiled-app-code.md). On Windows, Swift and Kotlin cannot be in one app. Each source or direct function belongs to one file.
 
 `app.swift` changes only with a new release of the app. If a function has to change in an [update over the air](../../@main/toolchain/guides/app.md#opt-a-build-into-signed-updates), write that function in `app.ts`.
 
@@ -162,7 +162,7 @@ Your `App` class lives as long as the app runs, or until the person signs out of
 
 Do not store app state in `static` properties or file-level globals, because they outlive a sign-out. Conform your class to `ClosableApp` if you need a `close()` hook to stop background threads when Exact closes the opening.
 
-To keep data between launches, send it to your server, or use a [collection](data.md) in an app without compiled app code.
+To keep data between launches, send it to your server, or use a [collection](data.md) where your host supports it.
 
 ## Send a request
 
@@ -686,7 +686,9 @@ A `Rows<T>` parameter passed to a direct function (and any `RowRef` read from it
 
 ## Localize a language picker
 
-A language picker can use the device's locale data directly from bundled `app.ts` on iOS, macOS and Android. It needs no `app.swift` or bundled list of names. On the web the browser supplies the same calls.
+A language picker can use the device's locale data directly from bundled `app.ts` on iOS, macOS, Android and Windows. It needs no `app.swift` or bundled list of names. On the web the browser supplies the same calls.
+
+Windows loads [system ICU](https://learn.microsoft.com/windows/win32/intl/international-components-for-unicode--icu-) on first use. On Windows versions before Windows 10 version 1903, the first call throws `TypeError` if `icu.dll` is missing. On Linux, `exact check` refuses both constructors. The Linux package requires no ICU installation, and distributions can ship only versioned library and symbol names.
 
 Use `maximize()` to fill in likely subtags. For example, `ja` expands to `ja-Jpan-JP`, `zh-Hant` gets the region `TW`, and `en-GB` keeps its explicit region. Use `minimize()` to remove likely subtags. The native `Intl.Locale` constructor takes a tag or another locale. An invalid tag throws `RangeError`. Pass the region in the tag because a second argument other than `undefined` throws `TypeError`.
 
@@ -734,7 +736,7 @@ The first row reads `Japanese / Japan / Japanese Yen`. Press **Deutsch** to see 
 
 `Intl.DisplayNames` chooses one available display locale in the order given. If none matches, it uses the system default. `resolvedOptions().locale` gives the choice. To name a script, use `new Intl.DisplayNames("en", {type: "script"}).of("Latn")`. A missing name returns the code by default. Set `fallback: "none"` to get `undefined` instead. A malformed code still throws `RangeError`.
 
-The system supplies the wording. Android uses ICU's short names for `short` and `narrow` where available. Foundation supplies one width and one local form for a language tag. For example, English can show “United States” even for `short`, and “English (United Kingdom)” for `en-GB`.
+The system supplies the wording. Android and Windows request ICU's short names for `short` and `narrow`. Foundation supplies one width and one local form for a language tag. On Windows and Apple devices, English can show “United States” for `US` even with `short` or `narrow`, and “English (United Kingdom)” for `en-GB` even with `languageDisplay: "dialect"`.
 
 For a comparison with Chrome 159, the picker maximized and minimized 46 tags and named each language, region, script and JPY in English, German, Arabic and French. All minimized tags and currency names agreed. The iOS simulator and macOS 27.3.1 agreed on all 1,104 values. The table lists where Foundation and Android 9 ICU differed from Chrome. Wording can change with the OS version.
 

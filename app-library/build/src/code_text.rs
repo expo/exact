@@ -97,10 +97,7 @@ impl<'a> Files<'a> {
     /// The files of `language` in the app's folder and, where its compiler takes folders, in
     /// `src/`. Code in any other folder counts once a file includes it.
     fn add_folder(&mut self, dir: &Path, language: Language) {
-        let flat = matches!(
-            language,
-            Language::Swift | Language::Kotlin
-        );
+        let flat = matches!(language, Language::Swift | Language::Kotlin);
         let mut paths: Vec<_> = fs::read_dir(dir)
             .into_iter()
             .flatten()

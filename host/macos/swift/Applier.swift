@@ -136,6 +136,7 @@ extension SessionView {
     var inertRoots = [UInt32]()
     var accessibilityRoots = [UInt32]()
     var reorderedParents = [UInt32]()
+    var reordered = false
     var placementSet = Set<UInt32>()
     var placementOnly = Set<UInt32>()
     var movedParents = Set<UInt32>()
@@ -239,6 +240,12 @@ extension SessionView {
           }
           if row.children_count > 1 && !sameChildren && (reparented || !sameOrder) {
             reorderedParents.append(row.node)
+            // Rows that leave and arrive together, as in a scroll, leave the others in order.
+            reordered =
+              reordered || reparented
+              || !snapshot.withChildren(row.node) { old in
+                isSubseq(next.filter { snapshot.parent($0) == Int64(row.node) }, old)
+              }
           }
           if before?.generation != row.generation { movedParents.insert(row.node) }
           if let before, before.x != row.x || before.y != row.y {
@@ -456,7 +463,7 @@ extension SessionView {
     }
 
     // A layout-only node can own keydown without mounting an AppKit view.
-    syncMacKeyListeners(self, snapshot, revision, touched, removed, !reorderedParents.isEmpty)
+    syncMacKeyListeners(self, snapshot, revision, touched, removed, reordered)
     var newlyMountedIds: [UInt32] = []
     var demoted: [NSView] = []
     func detachDemotedViews() {
@@ -708,7 +715,6 @@ extension SessionView {
     refreshSliderLists(self, snapshot, touched, !removed.isEmpty || !inertRoots.isEmpty)
     refreshHoverLook(self)
     press.refresh(self)
-    let reordered = !reorderedParents.isEmpty
     syncAppMenuCommands(
       self, snapshot, revision, whole: whole, changed: touched.union(resnapRoots), removed: removed,
       reordered: reordered)
@@ -1220,7 +1226,7 @@ extension SessionView {
         tightening: tightens(clampInfo.numeric),
         whitespace: clampInfo.whitespace,
         paint: paint, runs: runs, insets: macFieldInsets(snapshot, id),
-        smoothing: MacSmoothing(snapshot, id), lineInk: TextLineInk(snapshot, id),
+        smoothing: MacSmoothing(snapshot, id), lineInk: readLineInk(self, snapshot, id),
         language: textLanguage(snapshot, id))
       guard let linkText else {
         textView.syncMacIdentifier(identifier ?? "")
@@ -1243,7 +1249,7 @@ extension SessionView {
     if let box = view as? SceneBoxView {
       let hadReusable = box.canReusePaint
       let previous = hadReusable ? box.paint : nil
-      NativeGradient.configure(box, snapshot, id)
+      configureGradient(self, box, snapshot, id)
       box.backgroundTransition.configure(snapshot, node, still: skipsTransitions(self))
       bindMotionFill(self, node.node, box.backgroundTransition)
       let paint = platformFill(self, snapshot, id, snapshot.row(id, .paint))
@@ -1376,36 +1382,14 @@ extension SessionView {
   }
 }
 
+@MainActor func configureGradient<T>(_: T, _ view: AnyObject, _ scene: Snapshot, _ id: UInt32) {
+  NativeGradient.configure(view, scene, id)
+}
+
 func macTextAlignment(_ style: ExactSceneTextStyle?) -> NSTextAlignment {
   guard let raw = style?.alignment, raw != 0 else { return .natural }
   return textAlignment(raw - 1)
 }
-
-/// The AX API mapping of https://www.w3.org/TR/core-aam-1.2/; an unnamed region is no landmark.
-func mapAppKitRole(_ role: SceneRole, pressable: Bool, named: () -> Bool = { true }) -> MacAXRole {
-  if role == .region { return (.group, named() ? .init(rawValue: "AXLandmarkRegion") : nil) }
-  if macosHasImageRole && role == .image { return (.image, nil) }
-  if let mapped = axRoles[role] { return mapped }
-  return (pressable && role != .group && role != .dialog ? .button : .group, nil)
-}
-
-typealias MacAXRole = (NSAccessibility.Role, NSAccessibility.Subrole?)
-private func axGroup(_ raw: String) -> MacAXRole { (.group, .init(rawValue: raw)) }
-private let axRoles: [SceneRole: MacAXRole] = [
-  .button: (.button, nil), .heading: (headingRole(.staticText), nil), .text: (.staticText, nil),
-  .textbox: (.textField, nil), .searchbox: (.textField, .searchField), .list: (.list, nil),
-  .listbox: (.list, nil), .listitem: (.row, nil), .row: (.row, nil),
-  .treeitem: (.row, .outlineRow), .tree: (.outline, nil), .table: (.table, nil),
-  .grid: (.table, nil), .cell: (.cell, nil), .gridcell: (.cell, nil),
-  .columnheader: (.cell, nil), .rowheader: (.cell, nil), .checkbox: (.checkBox, nil),
-  .radio: (.radioButton, nil), .link: (.link, nil), .slider: (.slider, nil),
-  .meter: (.levelIndicator, .init(rawValue: "AXMeter")), .toolbar: (.toolbar, nil),
-  .main: axGroup("AXLandmarkMain"), .navigation: axGroup("AXLandmarkNavigation"),
-  .complementary: axGroup("AXLandmarkComplementary"), .search: axGroup("AXLandmarkSearch"),
-  .article: axGroup("AXDocumentArticle"), .note: axGroup("AXDocumentNote"),
-  .tooltip: axGroup("AXUserInterfaceTooltip"), .application: axGroup("AXWebApplication"),
-  .code: axGroup("AXCodeStyleGroup"), .log: axGroup("AXApplicationLog"),
-]
 
 @inline(__always) private func previewFont(_: some NSView) -> Float? { nil }
 
@@ -1487,5 +1471,10 @@ private func hasHoverLook<T>(_: T, _: UInt32) -> Bool { false }
 @inline(__always) private func withLineInks<T>(_ nodes: T, _: some SceneRevision) -> T { nodes }
 
 @inline(__always) private func moveMacGlass<T>(_: T, from: NSView, to: NSView) {}
+
+@inline(__always) private func readLineInk<T>(_: T, _ scene: Snapshot, _ id: UInt32) -> TextLineInk
+{
+  TextLineInk(scene, id)
+}
 
 private func macChoiceChanged<T>(_: T, _: Snapshot) -> Bool { false }

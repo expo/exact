@@ -123,8 +123,8 @@ The prebuilt development host cannot do everything a built app can. For most of 
 - An `app.ts` that imports [`exact:secrets`](../typescript.md#keep-a-secret).
 - `"renderer": "uniform"` in `app.json`, which [draws the app with Exact’s renderer](../../../@main/contract/reference/APP-JSON.md#draw-the-app-with-exacts-renderer), in an app that uses a Swift provider, including one from a standard package. An installed toolchain refuses every app with this setting. A [seeded Swift preview](#seed-a-swift-preview) has UIKit’s drawing.
 - `wakelock`, [`keep-mounted`](../interactions.md#long-and-grouped-lists) on a virtualized list, collections, declared game worlds or `surfaces`.
-- An [`iframe`](../contract-grammar.md#open-a-document-where-the-person-left-it) with a document of the app or an HTTPS page with `height`, `sandbox` and `navigate=`. The action can call `preventDefault()` to keep the current web page. `exact check ios` refuses the frame in an app that uses a collection, draws a canvas or declares a game world.
-- The [`resize`, `intersect` and `truncationchange` events](../contract-grammar.md#scrolling-and-layout) of an element. For the size of the window alone, read `exactViewport()`. To load more rows, use `reachend` on a virtualized list. `exact check ios` also refuses these events in an app that uses a collection, draws a canvas or declares a game world.
+- An [`iframe`](../contract-grammar.md#open-a-document-where-the-person-left-it) with a document of the app or an HTTPS page with `height`, `sandbox` and `navigate=`. The action can call `preventDefault()` to keep the current web page. `exact check ios` refuses the frame in an app that uses a collection, draws a canvas from its `data/` crate or declares a game world.
+- The [`resize`, `intersect` and `truncationchange` events](../contract-grammar.md#scrolling-and-layout) of an element. For the size of the window alone, read `exactViewport()`. To load more rows, use `reachend` on a virtualized list. `exact check ios` also refuses these events in an app that uses a local collection, draws a canvas from its `data/` crate or declares a game world.
 - Text styles that need the standalone text renderer, such as `text-wrap="balance"` and `shape-outside`. `exact check ios` warns about each one and gives its line, and `--strict` leaves the warnings out because a standalone app draws them. `overflow-wrap="anywhere"` works on a `text` that is not inside another `text`.
 
 To balance a short heading, build the app with `exact build ios --sdk simulator`. Leave out `color` to use the system label colour in light and dark mode.
@@ -281,6 +281,8 @@ Install the CLI from an Exact checkout, and `exact dev ios` runs an app that nee
 - use a feature in the Contract file that the executable does not hold yet, such as the first image
 - change a Swift file, `app.json` or an asset
 - change the Exact checkout, Xcode, Rust or the CLI
+
+An app with [compiled app code](../compiled-app-code.md) builds as a standalone app (omit `--host-pack`). In `exact dev ios`, edits limited to compiled app code with unchanged exported sources and direct signatures recompile only `AppCode.dylib` and relaunch at the current screen. `app.swift` requires iOS 16.0 or later, which is the default for a standalone build. If you set `host.ios.minimumOS`, use `"16.0"` or later.
 
 For a GPU canvas declared in `surfaces`, iOS shows the view behind transparent pixels, as on macOS. Pass `[0.0; 4]` as the clear color to `gpu.pass` to show the page wherever you leave the canvas empty. Use premultiplied colors for translucent pixels. A clear color with alpha `1.0` covers the page.
 

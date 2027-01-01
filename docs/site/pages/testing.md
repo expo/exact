@@ -903,15 +903,15 @@ In `exact test`, `app.ts` has no global `fetch`. A test of a function that calls
 
 ### Answer a request from compiled app code
 
-`exact test` runs the compiled code files beside `app.contract` — `app.rs`, `app.c`, `app.cpp`, `app.zig`, `app.lsr`, `app.blood`, `app.swift` (on a Mac), and `app.kt` (through the JVM) — alone or in any combination alongside `app.ts`. `app.ts` can call [direct functions](rust.md#call-rust-from-typescript) exported by any of them. A second run without an edit skips compilation.
+`exact test` runs the [compiled app code](compiled-app-code.md) files beside `app.contract` (`app.kt` through the JVM on macOS and Linux), alone or combined alongside `app.ts`. `app.ts` can call [direct functions](compiled-app-code.md#call-compiled-code-from-contract-and-typescript) exported by any of them. A second run without an edit skips compilation.
 
-`exact test web` runs the WebAssembly build of `app.rs`, `app.c`, `app.cpp`, `app.zig`, `app.lsr`, `app.blood`, or `app.kt` in Chrome. There, [the same steps answer its requests](#answer-the-requests-of-appts-in-a-browser).
+`exact test web` runs the WebAssembly build of each in Chrome. There, [the same steps answer its requests](#answer-the-requests-of-appts-in-a-browser).
 
 In `exact test`:
 
 - HTTP requests that compiled code sends under `net.fetch` grants use the same `answer fetch`, `fail fetch`, `pass fetch`, `defer fetch`, `release fetch`, `expect request`, `expect no requests` and `expect fetch` steps as `app.ts`.
-- To give a reply in parts to `app.rs` or `app.c` code that reads it as it arrives, write `answer fetch "https://api.example.com/stream" with 200 parts [at 0 "one-", at 50 "two"]`. Each `at` is a time in milliseconds from the start of the reply, so `clock +50` delivers the second part. To interrupt the reply, add `error at 80` after the list.
-- [`answer socket`](#answer-a-websocket-from-typescript) plays the server of a WebSocket that `app.rs` or `app.c` opens under a `net.websocket` grant. `expect sent "wss://chat.example.com/" == "hello"` checks the last message that the app sent to an address with this prefix.
+- To give a reply in parts to compiled app code that reads it as it arrives, write `answer fetch "https://api.example.com/stream" with 200 parts [at 0 "one-", at 50 "two"]`. Each `at` is a time in milliseconds from the start of the reply, so `clock +50` delivers the second part. To interrupt the reply, add `error at 80` after the list.
+- [`answer socket`](#answer-a-websocket-from-typescript) plays the server of a WebSocket that compiled app code opens under a `net.websocket` grant. `expect sent "wss://chat.example.com/" == "hello"` checks the last message that the app sent to an address with this prefix.
 - An unanswered request fails the test and names its method and URL. A request that `grants` in `app.json` does not allow is refused before it leaves the app.
 - Unlike ordinary `app.ts`, compiled code can send HTTP from a resource as well as an action, and a call that waits for a held reply does not block the app’s other calls.
 - Dropping a call cancels its request. A `reload`, a sign-in or sign-out, and the end of a test close the library, so the next call starts with fresh state. `nav = reset(…)` closes it too, but not in `exact test web`.
@@ -1248,6 +1248,35 @@ test "Enter keeps the lettering in place" on windows:
 
 Measure both at the display scale that runs the test, because the share changes with the scale.
 
+If a Rust canvas fails, each failure line of the test says where and why. Suppose the page replaces a canvas named `ink` after its `error` event, and a screenshot then finds no `stage`:
+
+```text
+No painted element has testId "stage". … Canvas "ink" failed at the adapter step. The Vulkan loader found no driver that works. Install a graphics driver or register a software driver. The app's last errors are in target/exact-windows/tests/case-1.stderr.txt.
+```
+
+The step is one of these:
+
+- `module`: loading the app's drawing code.
+- `adapter`: finding a Vulkan adapter.
+- `device`: opening it and its shaders.
+- `fixture`: opening a file that the canvas asked for. The canvas then returned an error of its own.
+- `first-frame` and `later-frame`: drawing.
+
+The reason comes from a fixed list, so it holds no path and no text of the app. The file it names has the last 20 lines that the app printed as errors. That text is the app's own and can hold paths, so look at it before you share it. A screenshot over a canvas that has stopped drawing fails.
+
+With `--json`, a test that showed a canvas has `canvases`, each with its name, its adapter and any failure. Without `--json`, a line such as `Canvas adapter: SwiftShader Device` names each adapter that drew one.
+
+A hosted runner often has no graphics driver. Chrome comes with a software driver, SwiftShader, and its manifest `vk_swiftshader_icd.json`. The Vulkan loader [ignores `VK_DRIVER_FILES` and `VK_ICD_FILENAMES` in an elevated process](https://github.com/KhronosGroup/Vulkan-Loader/blob/main/docs/LoaderDriverInterface.md), and hosted Windows runners are elevated. Register the manifest before the tests instead:
+
+```powershell
+$manifest = (Get-ChildItem "$env:ProgramFiles\Google\Chrome\Application\*\vk_swiftshader_icd.json")[0].FullName
+$drivers = "HKLM:\SOFTWARE\Khronos\Vulkan\Drivers"
+if (!(Test-Path $drivers)) { New-Item $drivers -Force | Out-Null }
+New-ItemProperty $drivers -Name $manifest -Value 0 -PropertyType DWord -Force | Out-Null
+```
+
+If one of those variables is set in an elevated process and the loader finds no driver, the failure line says that the variable was ignored.
+
 The Windows driver supports these steps. It reports a test for other hosts or a test with an unsupported step as `unknown` before opening the window. Use `exact test --target windows` to exercise Windows branches without opening a window.
 
 ### Run the tests as another platform
@@ -1434,7 +1463,7 @@ After the file runs, Exact closes the browser and server and removes the private
 
 #### Answer the requests of `app.ts` in a browser
 
-A [trusted browser source](../../@main/web/DATA.md#trusted-browser-sources) or compiled app code (`app.rs`, `app.c`, `app.kt`) can send `fetch` requests, and a trusted browser source can also call `XMLHttpRequest` or `navigator.sendBeacon`. `answer fetch`, `fail fetch`, `pass fetch` and `defer fetch` match these requests, and `expect fetch` and `expect request` check them.
+A [trusted browser source](../../@main/web/DATA.md#trusted-browser-sources) or [compiled app code](compiled-app-code.md) can send `fetch` requests, and a trusted browser source can also call `XMLHttpRequest` or `navigator.sendBeacon`. `answer fetch`, `fail fetch`, `pass fetch` and `defer fetch` match these requests, and `expect fetch` and `expect request` check them.
 
 ```contract-test
 test "Save a note and log the visit" on web:
@@ -1566,22 +1595,29 @@ exact type macos search "Milk"
 
 ## Walk the app with exact verify
 
-`exact verify` opens the app at every route its walk reaches, presses each control, scrolls each list and goes Back. In separate runs it fails each request, and delivers replies late, twice and out of order. It prints one claim for each fact:
+`exact verify` opens the app at every route its walk reaches, presses each control, scrolls each list and goes Back. In separate runs it fails each ordinary request, and delivers replies late, twice and out of order. It prints one claim for each fact:
 
 - `no-runtime-error`: no input made the engine fail.
 - `termination`: every loop the view renders has a bound. When it is `unknown`, the claim lists each cause once with its places, those that an edit can bound first. An `outlet` keeps every visit and takes no limit. The number of pages in `routes` is no limit either, because each `push` adds a visit, as when two pages open each other. So an app with an `outlet` never has this claim `held`. When nothing else is open, the claim is `not proven`.
 - `urls`: each state the walk reached matches a cold open at its URL. It compares the screens in the router, not what they show, so it does not find a screen that [reads its item from an ordinary state](contract.md#keep-the-item-in-the-route). When a [guard](sign-in.md#show-screens-only-to-signed-in-people) redirects a new visitor, the walk opens the URL again with the values that the state keeps with `persist`, as the app's next launch does. If the guard still redirects, the claim holds and names those URLs, because the walk has not shown that their pages open again. A URL that opens another page fails, and so does a redirect that loses the address. If the page is blank, the claim is `unknown`.
 - `reachability`: the walk or a passing test in `app.test.contract` reached every declared route. The walk types nothing and gets no answers, so it cannot sign in with a form. In an app with a [guard](sign-in.md#show-screens-only-to-signed-in-people), write a test that signs in and opens each page behind it. Until then the claim is `unknown` and names the pages that are left. One of them can be the not-found page: open an address that no route has.
 - `controls`: every control has a role and a name.
-- `requests`: each request the walk reaches fails once in a separate run, with each kind of failure.
+- `requests`: each ordinary request the walk reaches fails once in a separate run, with each kind of failure. Requests of a kept mutation belong to `kept-interruptions` instead. A lost connection leaves that mutation pending.
+- `kept-interruptions`, one claim for each kept mutation, named by `mutation` in JSON: a press that sends it runs through an interruption grid. That is the first one the walk reaches, or else the one in the first passing test of `app.test.contract` that sends it. The claim counts the cells. It checks work at most once per admitted send, records at release and until the app clears the outcome, owner isolation, and the proof for each mutation handler that runs. The grid interrupts saves, requests and replies with connection loss, late attempts, relaunches, source changes and rollbacks, owner changes, another window, and a failed save. Impossible combinations are omitted. The claim is `unknown` when neither the walk nor a test reaches a sending press, when a state cannot be replayed, or when the budget leaves cells unrun.
 - `single-results`: replies arrive late, twice and newer first.
 
 Each claim has one of four outcomes:
 
 - `held`: the claim names its evidence.
-- `false`: the claim carries a counterexample, which is the inputs from launch and a failing test you can add to `app.test.contract`.
+- `false`: the claim carries a counterexample, which is the inputs from launch and a failing test you can add to `app.test.contract`. An interruption that authored steps cannot express carries its exact boundary trace instead.
 - `unknown`: the claim names what would decide it, such as a limit on a list or a reply for a request.
 - `not proven`: the analysis cannot decide the claim, and no edit of the app changes that. The claim gives the reason. JSON spells it `not-proven`.
+
+The grid counts each admitted `send`, including several in an action or a handler. A disabled or replaced control sends nothing, and a prefix that its outcome replaces stops replaying. The grid reads the disk when a request leaves, with a storage reply held back. It takes an app clear from its `none` or another admitted send. A proved failure needs no outcome record. Each `then` needs the server's saved answer; each `on failed` needs a refusal, a closed id, or proof that no attempt can arrive. Working cells wait for a real repeat answered 409 before the model finishes its work. Worked cells with connection loss or a relaunch check answers and refusals.
+
+For every mutation with `for`, the grid sets the value of that expression itself, including when it reads `""`. The value changes in every window of the shared runtime. This checks owner isolation for expressions such as `account.subject`, a resource or a record field. It does not test the app's sign-in flow or credentials.
+
+The interruption grid assumes that the app's server claims an operation id before work, commits the answer with the work, repeats answers and refusals, closes ids, and remembers them for `within`. It tests a model of that server with generated answers of the declared type. It builds the replay plans once per walk, takes each cell from the walk's budget, and checks for cancellation between cells. A fault keeps its trace even if the operation then fails to settle. Without `closes`, the model remembers ids for `keep` plus 60 s and refuses older ids. The grid does not test the app's server, a device's storage durability, or a real process being killed. An app without `keep` runs no grid and gets no additional claim.
 
 A false or unknown claim makes the command exit with status 1. Otherwise the verdict is `verified (hostless)`. A claim that is not proven does not fail the command, but it is no proof: the verdict counts it, as in `verified (hostless): 6 held, 0 false, 0 unknown, 1 not proven`.
 
@@ -1593,7 +1629,7 @@ Each run compiles the app again with the settings of the command you run: its en
 
 The walk also does not run a command that needs a host, such as `saveFile` or `share`. It runs the rest of the action and adds a `host-commands` claim that is `not proven` and names each command. An app that uses another construct the walk cannot run gets `verify.incomplete` and no walk.
 
-The walk stops at 6 inputs after an open and 400 states. Change those bounds with `--depth` and `--states`.
+The walk stops at 6 inputs after an open and a budget of 400 states and interruption cells. Change those bounds with `--depth` and `--states`.
 
 `exact verify` waits for the verdict. Every five seconds it prints the walk’s handle and elapsed time to stderr. Pressing Ctrl-C stops the command and leaves the walk running. Use `exact handles` to find its handle.
 
@@ -1730,7 +1766,7 @@ preview "List · Dark, large text" (width=320, height=640, scheme="dark", text-s
 
 An action prop you leave out, such as `clear` here, does nothing. The options go in parentheses after the name.
 
-To open one preview in a development window, run `exact dev ios --preview "List · Empty"` for the [iOS Simulator](platforms/ios.md#run-the-app-in-the-simulator) or `exact dev macos --preview "List · Empty"` for [macOS](platforms/macos.md#run-the-app). There, a size, color scheme, text scale or motion option that you leave out follows the window, and `now` has no effect.
+To open one preview in a development window, run `exact dev ios --preview "List · Empty"` for the [iOS Simulator](platforms/ios.md#run-the-app-in-the-simulator) or `exact dev macos --preview "List · Empty"` for [macOS](platforms/macos.md#run-the-app). There, a size, color scheme, text scale or motion option that you leave out follows the window. Set `now` to fix the date for `exactTime()` and `time`, or leave it out to use the live clock.
 
 The defaults below apply to `contract previews --verify`:
 

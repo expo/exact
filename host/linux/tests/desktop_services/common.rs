@@ -54,15 +54,7 @@ fn cross_built_kotlin() -> Option<PathBuf> {
 
 pub fn suite_languages() -> Vec<Language> {
     use Language as L;
-    let langs = [
-        L::Rust,
-        L::C,
-        L::Cpp,
-        L::Zig,
-        L::Laser,
-        L::Blood,
-        L::Swift,
-    ];
+    let langs = [L::Rust, L::C, L::Cpp, L::Zig, L::Laser, L::Blood, L::Swift];
     let mut langs: Vec<_> = langs
         .into_iter()
         .filter(|l| cfg!(target_os = "linux") || !matches!(l, L::Laser))

@@ -297,8 +297,7 @@ pub(crate) fn is_ident(arg: &str) -> bool {
         && chars.all(|c| c.is_ascii_alphanumeric() || c == '_')
 }
 
-/// Finds every compiled app code file present beside `app.contract` in deterministic order,
-/// refusing apps that mix more than one large-runtime language (LLP 1279 D6).
+/// Finds every compiled app code file present beside `app.contract` in deterministic order.
 pub fn detect_all(app: &Path) -> Result<Vec<(Language, PathBuf)>, String> {
     let found: Vec<(Language, PathBuf)> = Language::ALL
         .into_iter()

@@ -239,6 +239,8 @@ mod start;
 mod surface;
 #[cfg(feature = "videos")]
 mod video;
+#[cfg(all(feature = "providers", feature = "commands"))]
+pub use start::run_provider_windows;
 #[cfg(feature = "queries")]
 pub use start::run_queries;
 #[cfg(all(feature = "query-clock", feature = "commands"))]
@@ -385,6 +387,7 @@ async fn session(
         glib::Propagation::Proceed
     });
     window.add_controller(keys);
+    native::yields::watch(&window);
     scroll::wheel::route(&window);
     #[cfg(all(feature = "canvas-trial", exact_canvas_draw))]
     let follow_canvas_scale = options.follow_canvas_scale;

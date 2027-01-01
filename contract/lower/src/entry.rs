@@ -14,8 +14,8 @@ use std::path::Path;
 pub enum Program<'c, 'a> {
     /// The caller reads the view again, so a rewrite takes a copy.
     Kept(&'c Checked<'a>),
-    /// The view is rewritten where it is, and left empty once nothing reads it. The declarations
-    /// stay.
+    /// Lowering may consume the expansion and its types. The root span and resource
+    /// declarations remain for page diagnostics.
     Spent(&'c mut Checked<'a>),
 }
 
@@ -367,9 +367,12 @@ fn lower_for_port_tier(
     }
     let mut inline;
     let program = if !compile_components
-        && (!checked.expanded.unexpanded.is_empty() || checked.expanded.repeats)
+        && (!checked.expanded.unexpanded.is_empty() || checked.expanded.for_checks())
     {
         inline = check_inline(checked, capture)?;
+        if let Program::Spent(own) = program {
+            release(own);
+        }
         Program::Spent(&mut inline)
     } else {
         program
@@ -637,15 +640,16 @@ fn lower_expanded<'a>(
     // When no definition survives admission, both the declarations and
     // their types must come from the same fully expanded check.
     let used_fallback = selective.is_none() && !full_ex.unexpanded.is_empty();
-    // Lowering gives each place its own nodes. A definition takes them from its own expansion.
-    let places = selective.is_none() && full_ex.repeats;
+    // Lowering gives each place its own nodes, and reads the thunks. A definition takes them from
+    // its own expansion.
+    let places = selective.is_none() && full_ex.for_checks();
     let mut fallback = None;
     let (checked, full_ex) = if used_fallback || places {
         let inline = match whole {
             Some(whole) => whole,
             None if used_fallback || full_ex.owning_arms => check_inline(checked, capture)?,
             // The error makes the caller keep the full plan.
-            None => pruned(checked, capture, false).ok_or_else(Vec::new)?,
+            None => pruned(Program::Kept(checked), capture, false).ok_or_else(Vec::new)?,
         };
         let inline = fallback.insert(inline);
         let view = &mut inline.expanded.root.view;
@@ -802,7 +806,27 @@ fn lower_expanded<'a>(
             cx.framing_census = census;
         }
     }
-    let phase = progress::phase("warnings", || []);
+    // Collection envelopes also refer to actions by id outside the ordinary plan.
+    let instances = ordinary.then(|| {
+        selective
+            .as_ref()
+            .map_or(&checked.expanded, |p| &p.expanded)
+            .action_instances
+            .clone()
+    });
+    let carried = !var_tokens.carried_rows().is_empty();
+    let tier = if used_fallback && selective.is_none() {
+        ComponentTier::Inline
+    } else {
+        tier
+    };
+    // The warnings read the checked view, so a selection that no later compile takes ends here.
+    let prepared = selective.filter(|p| {
+        !needs_chrome && !needs_a11y && !carried && reusable && retry.is_some() && p.keeps()
+    });
+    let phase = progress::phase("warnings", || {
+        [("kept", prepared.as_ref().map_or(0, |p| p.nodes()))]
+    });
     let (mut unnamed, described) = warnings::refusals_view(checked.file, full_ex, &cx);
     let described = described.into_iter().filter(|(error, _)| {
         error.id != warnings::described::DIALOG
@@ -838,35 +862,18 @@ fn lower_expanded<'a>(
     if let Some(sites) = &mut sites {
         sites.connect_saved_events(&plan);
     }
-    // Collection envelopes also refer to actions by id outside the ordinary plan.
-    let instances = ordinary.then(|| {
-        selective
-            .as_ref()
-            .map_or(&checked.expanded, |p| &p.expanded)
-            .action_instances
-            .clone()
-    });
-    // Only the declarations are read from here on, and pruning expands the view again.
-    let own = if fallback.is_some() {
-        fallback.as_mut()
-    } else {
-        held.own()
-    };
-    if let Some(own) = own.filter(|_| retry.is_some()) {
-        own.expanded.root.view = Vec::new();
-    }
-    let checked = fallback.as_ref().unwrap_or_else(|| held.checked());
-    let carried = !var_tokens.carried_rows().is_empty();
     let pruned = retry.and_then(|options| {
-        let checked = pruned(checked, capture, true)?;
-        let tier = if used_fallback && selective.is_none() {
-            ComponentTier::Inline
+        let checked = if let Some(inline) = fallback.as_mut() {
+            if let Some(own) = held.own() {
+                release(own);
+            }
+            pruned(Program::Spent(inline), capture, true)
+        } else if let Some(own) = held.own() {
+            pruned(Program::Spent(own), capture, true)
         } else {
-            tier
-        };
-        let prepared = selective.filter(|_| {
-            !needs_chrome && !needs_a11y && !carried && reusable && !checked.expanded.too_large
-        });
+            pruned(Program::Kept(held.checked()), capture, true)
+        }?;
+        let prepared = prepared.filter(|_| !checked.expanded.too_large);
         Some(Box::new(Pruned {
             checked,
             tier,
@@ -887,25 +894,59 @@ fn lower_expanded<'a>(
     })
 }
 
+/// The CLI still looks up a page error by the resource's expanded name.
+fn release(checked: &mut Checked<'_>) {
+    let root = &mut checked.expanded.root;
+    let span = root.span;
+    let resources = std::mem::take(&mut root.resources);
+    checked.expanded = Default::default();
+    checked.expanded.root.span = span;
+    checked.expanded.root.resources = resources;
+    checked.types = Default::default();
+}
+
 /// Preserve the checked type of each remaining slot or keep the full plan. With `repeats`,
 /// places can share the nodes of a fill.
-fn pruned<'a>(checked: &Checked<'a>, capture: CaptureSites, repeats: bool) -> Option<Checked<'a>> {
-    let full = &checked.expanded;
-    let callers = capture != CaptureSites::Verification;
-    let phase = progress::phase("prune", || [("unexpanded", full.unexpanded.len())]);
-    let (expanded, errors) =
-        contract_syntax::inline::expand_pruned(checked.file, callers, full, repeats);
-    phase.end(|| expanded.counts());
-    if !errors.is_empty() {
-        return None;
+fn pruned<'a>(
+    program: Program<'_, 'a>,
+    capture: CaptureSites,
+    repeats: bool,
+) -> Option<Checked<'a>> {
+    use crate::components_frames::Names;
+    use std::borrow::Cow;
+    use std::mem::take;
+
+    let file = program.checked().file;
+    let expand = |full: &contract_syntax::Expanded, types, names: Names| {
+        let callers = capture != CaptureSites::Verification;
+        let phase = progress::phase("prune", || [("unexpanded", full.unexpanded.len())]);
+        let (expanded, errors) =
+            contract_syntax::inline::expand_pruned(file, callers, full, repeats);
+        phase.end(|| expanded.counts());
+        if !errors.is_empty() {
+            return None;
+        }
+        let types = crate::components_frames::project(full, types, &expanded, Some(&names)).ok()?;
+        Some(Checked {
+            file,
+            types: types.into_owned(),
+            expanded,
+        })
+    };
+    match program {
+        Program::Kept(checked) => expand(
+            &checked.expanded,
+            Cow::Borrowed(&checked.types),
+            Names::default(),
+        ),
+        Program::Spent(checked) => {
+            let names = Names::take(&mut checked.expanded);
+            let types = Cow::Owned(take(&mut checked.types));
+            let result = expand(&checked.expanded, types, names);
+            release(checked);
+            result
+        }
     }
-    let types =
-        crate::components_frames::project_types(full, &checked.types, &expanded, true).ok()?;
-    Some(Checked {
-        file: checked.file,
-        types: types.unwrap_or_else(|| checked.types.clone()),
-        expanded,
-    })
 }
 
 /// A fallback expansion takes its declarations and types from the same check.
@@ -1074,13 +1115,50 @@ component Forecast
     }
 }
 
+/// The checks of a large page hold no thunks. Lowering expands the page again and shares the same
+/// expressions as from a check that has them.
+#[test]
+fn a_large_page_is_lowered_with_its_thunks() {
+    let calls: String = (0..1_500)
+        .map(|i| format!("      Sum(a={i}, b=n)\n"))
+        .collect();
+    // A component with a `role` reads its place, so no call shares a body.
+    let source = format!(
+        "component App
+  state n = 1
+  view
+    column
+{calls}component Sum(a: number, b: number)
+  derive twice = (a + b) * 2
+  derive label = `${{twice}} of ${{twice + a}}`
+  derive long = `${{label}}: ${{label}}`
+  view
+    text long role=\"note\" aria-label=label
+"
+    );
+    let file = contract_syntax::parse(&source).unwrap();
+    let whole = contract_types::check(&file, crate::tags::style).unwrap();
+    let (large, _) = contract_types::check_all_with_holes(&file, false, crate::tags::style, None);
+    let large = large.unwrap();
+    assert!(!whole.expanded.for_checks() && large.expanded.for_checks());
+    let [whole, large] = [whole, large].map(|checked| {
+        let analysis = contract_analyze::check(&checked).unwrap();
+        lower_at_tier(&checked, &analysis, None, ComponentTier::Frames).unwrap()
+    });
+    assert!(whole.component_uses.is_empty() && !whole.derives.is_empty());
+    assert!(whole.encode() == large.encode());
+}
+
 #[test]
 fn a_program_that_is_spent_is_rewritten_where_it_is() {
     let source = |last: &str| {
         format!(
             r##"theme
   ink = "#123456"
+source load() -> string
+  url "https://example.org/item"
 component App
+  resource item = load() as shape string
   state open = true
   view
     column
@@ -1089,6 +1167,9 @@ component App
         text "two"
       Ink(ink="var(--ink)")
 {last}component Ink(ink: string)
+  state active = true
+  action toggle
+    active = !active
   view
     text "three" color=ink
 "##
@@ -1121,6 +1202,7 @@ component App
             (plan.encode(), warned)
         };
         let before = checked.expanded.clone();
+        assert!(!before.root.actions.is_empty());
         let kept = lower(Program::from(&checked));
         assert!(checked.expanded == before);
 
@@ -1128,9 +1210,54 @@ component App
         assert_eq!(lower(Program::from(&mut checked)), kept);
         let after = &checked.expanded.root.view;
         assert_eq!(!after.is_empty(), left);
+        assert_eq!(checked.expanded.root.span, before.root.span);
+        assert_eq!(checked.expanded.root.resources, before.root.resources);
         if left {
             assert_eq!(after.as_ptr(), view);
             assert!(!crate::a11y_merge::needs_pass(after));
+        } else {
+            assert!(checked.expanded.root.actions.is_empty());
+            assert!(checked.expanded.root.states.is_empty());
+            assert!(checked.types.components.is_empty());
         }
     }
+}
+
+#[test]
+fn pruning_reuses_the_type_table_when_an_action_moves() {
+    use contract_types::Ty;
+
+    let file = contract_syntax::parse(
+        r#"component App
+  view
+    Choice(on=false)
+component Choice(on: bool)
+  view
+    column
+      if on:
+        Count()
+      else:
+        Label()
+component Count
+  state n = 0
+  action set(v: number)
+    n = v
+  view
+    text `${n}`
+component Label
+  state name = ""
+  action rename(v: string)
+    name = v
+  view
+    text name
+"#,
+    )
+    .unwrap();
+    let mut checked = contract_types::check(&file, crate::tags::style).unwrap();
+    let table = checked.types.components.as_ptr();
+    assert_eq!(checked.types.components[0].actions.len(), 2);
+    let next = pruned(Program::Spent(&mut checked), CaptureSites::None, true).unwrap();
+    assert_eq!(next.types.components[0].slots, [Ty::String]);
+    assert_eq!(next.types.components[0].actions, [vec![Ty::String]]);
+    assert_eq!(next.types.components.as_ptr(), table);
 }

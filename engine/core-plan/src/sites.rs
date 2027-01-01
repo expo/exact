@@ -621,16 +621,13 @@ pub fn vertical_input(plan: &Plan, node: &NodesRow) -> bool {
 
 pub fn editor_sizing(plan: &Plan, node: &NodesRow, binding: &BindingsRow) -> bool {
     let textarea = crate::native_tables::editor(plan, node, false);
-    if !textarea && !vertical_input(plan, node) {
-        return false;
-    }
     let value = binding.direct_text(plan);
     if binding.id == StyleId::Resize as u16 {
         return textarea && value == Some("none");
     }
     match value {
-        Some("fixed") => true,
-        Some("content") => {
+        Some("fixed") => node.node_type == NodeType::TextInput as u8,
+        Some("content") if textarea || vertical_input(plan, node) => {
             node_bindings(plan, node).any(|b| b.is_prop(PropId::Value))
                 && handles(plan, node, EventKind::Input)
         }
@@ -1305,11 +1302,13 @@ pub fn selection_events(p: &Plan) -> bool {
 
 /// Whether an element hears a pointer go down, move, lift or be taken away.
 pub fn pointer_events(p: &Plan) -> bool {
-    use exact_plan::EventKind::{Pointercancel, Pointerdown, Pointermove, Pointerup};
+    use exact_plan::EventKind::{
+        Pointercancel, Pointerdown, Pointerdowncapture, Pointermove, Pointerup,
+    };
     p.handlers.iter().any(|h| {
         matches!(
             h.event,
-            Pointerdown | Pointermove | Pointerup | Pointercancel
+            Pointerdown | Pointerdowncapture | Pointermove | Pointerup | Pointercancel
         )
     })
 }
