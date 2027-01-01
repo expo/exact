@@ -188,6 +188,7 @@ fn saved_states(
         ("plan.bin", candidate.1),
         None,
         None,
+        &|_| Ok(Vec::new()),
     )
     .map_err(invalid)?;
     let mut newest = None;

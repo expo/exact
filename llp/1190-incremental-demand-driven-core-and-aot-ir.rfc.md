@@ -1614,15 +1614,36 @@ Equality and inequality can use an item, field path or index. Both operands must
 load in one basic block at the right lexical depth. A caller slot outlet,
 canvas surface or unknown read rules out narrowing.
 
-For a loop keyed by the item in a literal `range(n)`, a comparison
+For a loop keyed by the item in `range(n)`, where `n` is a literal or a slot, a comparison
 `i >= shown - 1` changes only for keys between the two lower bounds,
 including the smaller bound. For `i <= shown + 1` the interval includes
 the larger bound instead. Either comparison can add or subtract a
-constant. Fractional bounds, bounds outside signed 32-bit arithmetic
-and expansions past 64 candidate keys use ordinary invalidation.
+constant. For these offsets, fractional bounds and bounds outside
+signed 32-bit arithmetic use ordinary invalidation.
 Moving from page 10 to 11 with content within one page and placeholders
 within six runs 37 bindings at both 24 and 240 pages
 (`a_page_turn_changes_only_the_edges_of_each_band`).
+
+A comparison such as `(i + start) / 2 < shown` can also narrow the keys.
+The key may first add an unchanged global number. Each following operation
+adds or subtracts a finite literal or divides by a positive finite literal.
+These operations preserve order. Binary search finds the first key beyond
+each prefix, using the binding's arithmetic in order so rounding agrees at
+the boundary. The prefix includes equality for `<=` and `>`. Only keys
+between the two cuts can change. A branch may contribute extra candidates
+when its condition excludes some of those keys. An unproved use restores
+ordinary invalidation
+(`a_scaled_range_visits_only_keys_crossing_the_threshold`,
+`range_boundaries_follow_the_binding_at_ties_and_across_branches`).
+
+When the loop keeps every row of an unchanged range, each key is its
+position. Clip each interval to the retained rows and visit that slice
+directly. An empty intersection needs no visits. If the intervals together
+would visit at least as many rows as the loop holds, use ordinary
+invalidation. The dirty set merges overlapping intervals and individual
+keys before rendering in document order. Windows and sibling sites still
+expand intervals to at most 64 candidate keys before falling back
+(`overlapping_ranges_and_a_selected_key_visit_each_row_once`).
 
 For equality and inequality only the old and new keys can change the answer. Kept rows look them
 up by typed identity, which compares both signs of zero alike. Windows
@@ -1797,6 +1818,17 @@ text and a refused byte charge with
 `fixed_label_styles_keep_their_fields_across_changed_reads_and_refusal`.
 Check late failure and rollback with
 `label_receipts_validate_the_whole_batch_before_using_keys`.
+
+The text can also be the only child of a single parent. Every field on
+that parent must depend only on constants, the item and its index. A
+button may keep its handler because those inputs stand and the arm has
+no local slots. Check the mounted parent, its sole child and the child's
+fields before evaluating any text. Visit the affected occurrences in
+document order, check the combined charge, then publish each caption
+under its own parent. A changing parent takes the ordinary row path
+(`wrapped_labels_keep_the_button_and_charge_only_the_text`,
+`wrapped_labels_refresh_a_changing_parent`,
+`wrapped_labels_follow_partial_reads_and_restore_a_refused_caption`).
 
 With the item and key fixed, a render that keeps the same reads and
 byte charge and has no nested regions before or after can keep the

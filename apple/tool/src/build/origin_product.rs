@@ -217,6 +217,7 @@ pub(super) fn target_directory(
             plan.debug_info,
             plan.app_module_views,
             plan.account_windows,
+            plan.origin_requests,
             plan.uniform,
         ];
         let set = format!("{flags:?}{choices:?}{}", selected.code);
@@ -266,6 +267,9 @@ pub fn build_target_origin_archive_with_options(
         }
         if plan.app_modules {
             args.extend(strings(&["--features", "app-modules"]));
+        }
+        if plan.origin_requests {
+            args.extend(strings(&["--features", "requests"]));
         }
         if plan.clipboard_writer {
             args.extend(strings(&[
