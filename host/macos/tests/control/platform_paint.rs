@@ -140,10 +140,17 @@ fn shaped_words_without_platform_colours() {
 extension ExactMacAppDelegate {
   @MainActor func exerciseWindow() {
     applicationDidFinishLaunching(Notification(name: NSApplication.didFinishLaunchingNotification))
-    let host = sessionView!
-    let id = host.testIds.first { $0.value == "literal" }!.key
-    let view = host.views[id] as! MacGlyphTextView
+    func fail(_ message: String) -> Never {
+      FileHandle.standardError.write(Data(message.utf8))
+      exit(1)
+    }
+    guard let window, let host = sessionView else { fail("missing session") }
+    window.layoutIfNeeded()
+    window.displayIfNeeded()
+    guard let id = host.testIds.first(where: { $0.value == "literal" })?.key else { fail("missing id") }
+    guard let view = host.views[id] as? MacGlyphTextView else { fail("missing shaped text") }
     view.updateLayer()
+    guard let contents = view.layer?.contents else { fail("no bitmap") }
     let text = NSMutableAttributedString(
       string: "Grid dots", attributes: [.font: NSFont.systemFont(ofSize: 30)])
     text.addAttribute(.backgroundColor, value: NSColor.magenta, range: NSRange(location: 0, length: 4))
@@ -152,22 +159,26 @@ extension ExactMacAppDelegate {
     label.sizeToFit()
     let reference = label.bitmapImageRepForCachingDisplay(in: label.bounds)!
     label.cacheDisplay(in: label.bounds, to: reference)
-    for image in [reference.cgImage!, view.layer!.contents as! CGImage] {
-      let bitmap = NSBitmapImageRep(cgImage: image)
+    for image in [reference.cgImage!, contents as! CGImage] {
+      let (w, h) = (image.width, image.height)
+      let ctx = CGContext(
+        data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w * 4,
+        space: CGColorSpace(name: CGColorSpace.sRGB)!,
+        bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+      ctx.draw(image, in: CGRect(x: 0, y: 0, width: w, height: h))
+      let pixels = ctx.data!.assumingMemoryBound(to: UInt8.self)
       var pink = [Int]()
       var cyan = [Int]()
       // AppKit can lighten the label's magenta to #ff40ff.
-      for y in 0..<bitmap.pixelsHigh {
-        for x in 0..<bitmap.pixelsWide {
-          guard let c = bitmap.colorAt(x: x, y: y)?.usingColorSpace(.sRGB),
-            c.alphaComponent > 0.95, c.blueComponent > 0.95
-          else { continue }
-          if c.redComponent > 0.95 && c.greenComponent < 0.3 { pink.append(x) }
-          if c.greenComponent > 0.95 && c.redComponent < 0.3 { cyan.append(x) }
-        }
+      for i in 0..<(w * h) {
+        let p = pixels.advanced(by: i * 4)
+        guard p[2] > 240 && p[3] == 255 else { continue }
+        if p[0] > 240 && p[1] < 75 { pink.append(i % w) }
+        if p[1] > 240 && p[0] < 75 { cyan.append(i % w) }
       }
-      print("Grid", pink.count, "dots", cyan.count)
-      precondition(pink.count > 100 && cyan.count > 100 && pink.max()! < cyan.min()!)
+      if pink.count < 100 || cyan.count < 100 || pink.max()! >= cyan.min()! {
+        fail("Grid \(pink.count), dots \(cyan.count), width \(w)")
+      }
     }
   }
 }
