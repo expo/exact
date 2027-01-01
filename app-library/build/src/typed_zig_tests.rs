@@ -259,15 +259,15 @@ pub fn main() !void {{
         .arg(cache_dir.join("local"))
         .arg("--global-cache-dir")
         .arg(cache_dir.join("global"))
-        .args([
-            "-target",
-            ztarget,
-            "-lc",
-            "--dep",
-            "exact_app",
-            "--dep",
-            "exact_types",
-        ])
+        .args(["-target", ztarget, "-lc", "-cflags", "-std=c11", "--"])
+        .arg("-I")
+        .arg(root.join("app-library/abi/include"))
+        .arg("-I")
+        .arg(root.join("app-library/c"))
+        .arg("-I")
+        .arg(root.join("app-library/zig"))
+        .arg(root.join("app-library/zig/exact_zig_bridge.c"))
+        .args(["--dep", "exact_app", "--dep", "exact_types"])
         .arg(format!("-Mroot={}", driver_zig.display()))
         .args(["-target", ztarget])
         .arg(format!(

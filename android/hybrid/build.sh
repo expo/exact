@@ -1007,7 +1007,7 @@ if [ "$use_core" = 1 ] && [ "$dev_host$has_delivery$has_collection" = 000 ] && {
         host_tool exact-android-tool ibex-links "$stage/assets/app.ibc" >> "$links"
     fi
     rustflags="--cfg exact_core_product $rustflags"
-    # A stream of compiled app code stays open as an iterator of `app.ts` does.
+    [ "$has_ibc" != 1 ] || [ "$(provider_flag module_streams)" = 0 ] || rustflags="--cfg exact_script_streams --cfg exact_data_actor $rustflags"
     [ "$has_data_actor${app_code_streams:-0}" = 00 ] || rustflags="--cfg exact_data_actor $rustflags"
     if [ "$viewport_scheme" = 1 ]; then
         rustflags="--cfg exact_viewport_scheme $rustflags"

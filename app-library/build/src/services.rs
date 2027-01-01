@@ -3,9 +3,10 @@
 //! (`LLP 1279 step 5`, `P9`).
 
 use crate::{
-    capabilities, detect_all, keeps_secrets, opens_sockets, sends, sources, Host, Language,
+    code_text::{compiled_code, is_ident_byte, CodeText},
+    keeps_secrets, opens_sockets, sends, sources, Host, Language,
 };
-use std::{fs, path::Path};
+use std::{collections::BTreeSet, path::Path, sync::LazyLock};
 
 /// Which host services compiled app code uses, so apps without them link zero bytes (P9).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -39,6 +40,43 @@ impl ServicesNeed {
             || self.refresh
     }
 
+    /// The `--cfg` of each service, which turns on its part of a phone's or Mac's core.
+    fn switches(self) -> [(&'static str, bool); 10] {
+        [
+            ("exact_app_timers", self.timers),
+            ("exact_app_life", self.life),
+            ("exact_app_library_secrets", self.secrets),
+            ("exact_app_files", self.files),
+            ("exact_app_background", self.background),
+            ("exact_app_packages", self.packages),
+            ("exact_app_platform", self.platform),
+            ("exact_app_streams", self.streams),
+            ("exact_app_refresh", self.refresh),
+            ("exact_app_sockets", self.sockets),
+        ]
+    }
+
+    pub fn cfgs(self) -> impl Iterator<Item = &'static str> {
+        self.switches()
+            .into_iter()
+            .filter_map(|(name, needed)| needed.then_some(name))
+    }
+
+    /// Ends the name of the folder of a core with these services. It is a number, because a
+    /// folder's name is at most 255 bytes long and has many other parts.
+    pub fn folder_suffix(self) -> String {
+        let bits = self
+            .switches()
+            .iter()
+            .rev()
+            .fold(0, |bits, (_, needed)| bits * 2 + u32::from(*needed));
+        if bits == 0 {
+            String::new()
+        } else {
+            format!("-services{bits:x}")
+        }
+    }
+
     /// The services needed, as the Mac host's list of linked capabilities names them.
     pub fn names(self) -> impl Iterator<Item = &'static str> {
         [
@@ -57,343 +95,6 @@ impl ServicesNeed {
         .into_iter()
         .filter_map(|(name, needed)| needed.then_some(name))
     }
-}
-
-fn skip_rust_comment_or_literal(
-    bytes: &[u8],
-    i: usize,
-    nested_block_comments: bool,
-) -> Option<usize> {
-    if bytes[i] == b'/' && i + 1 < bytes.len() {
-        if bytes[i + 1] == b'/' {
-            let mut j = i + 2;
-            while j < bytes.len() && bytes[j] != b'\n' {
-                j += 1;
-            }
-            return Some(j);
-        }
-        if bytes[i + 1] == b'*' {
-            let mut j = i + 2;
-            let mut depth = 1usize;
-            while j + 1 < bytes.len() && depth > 0 {
-                if nested_block_comments && bytes[j] == b'/' && bytes[j + 1] == b'*' {
-                    depth += 1;
-                    j += 2;
-                } else if bytes[j] == b'*' && bytes[j + 1] == b'/' {
-                    depth -= 1;
-                    j += 2;
-                } else {
-                    j += 1;
-                }
-            }
-            return Some(j);
-        }
-    }
-    // Rust raw strings: r"...", r#"..."#, br"...", br#"..."#, cr"...", cr#"..."#
-    if bytes[i] == b'r'
-        && i + 1 < bytes.len()
-        && (bytes[i + 1] == b'"' || bytes[i + 1] == b'#')
-        && (i == 0
-            || !is_ident_byte(bytes[i - 1])
-            || (matches!(bytes[i - 1], b'b' | b'c') && (i == 1 || !is_ident_byte(bytes[i - 2]))))
-    {
-        let mut hashes = 0usize;
-        let mut j = i + 1;
-        while j < bytes.len() && bytes[j] == b'#' {
-            hashes += 1;
-            j += 1;
-        }
-        if j < bytes.len() && bytes[j] == b'"' {
-            j += 1;
-            while j < bytes.len() {
-                if bytes[j] == b'"'
-                    && j + hashes < bytes.len()
-                    && bytes[j + 1..=j + hashes].iter().all(|&b| b == b'#')
-                {
-                    j += 1 + hashes;
-                    break;
-                }
-                j += 1;
-            }
-            return Some(j);
-        }
-    }
-    // Swift / Kotlin triple-quoted strings: """ ... """
-    if bytes[i] == b'"' && i + 2 < bytes.len() && bytes[i + 1] == b'"' && bytes[i + 2] == b'"' {
-        let mut j = i + 3;
-        while j < bytes.len() {
-            if bytes[j] == b'\\' && j + 1 < bytes.len() {
-                j += 2;
-            } else if j + 2 < bytes.len()
-                && bytes[j] == b'"'
-                && bytes[j + 1] == b'"'
-                && bytes[j + 2] == b'"'
-            {
-                j += 3;
-                break;
-            } else {
-                j += 1;
-            }
-        }
-        return Some(j);
-    }
-    if bytes[i] == b'"' {
-        let mut j = i + 1;
-        while j < bytes.len() {
-            if bytes[j] == b'\\' && j + 1 < bytes.len() {
-                j += 2;
-            } else if bytes[j] == b'"' {
-                j += 1;
-                break;
-            } else {
-                j += 1;
-            }
-        }
-        return Some(j);
-    }
-    // Single-quoted character literals ('x', '\n', '\"') without mistaking Rust lifetimes ('a).
-    if bytes[i] == b'\'' {
-        if i + 2 < bytes.len() && bytes[i + 1] != b'\\' && bytes[i + 2] == b'\'' {
-            return Some(i + 3);
-        }
-        if i + 3 < bytes.len() && bytes[i + 1] == b'\\' && bytes[i + 3] == b'\'' {
-            return Some(i + 4);
-        }
-    }
-    None
-}
-
-fn skip_rust_ws_and_comments(bytes: &[u8], mut i: usize) -> usize {
-    while i < bytes.len() {
-        if bytes[i].is_ascii_whitespace() {
-            i += 1;
-            continue;
-        }
-        if bytes[i] == b'/' && i + 1 < bytes.len() && matches!(bytes[i + 1], b'/' | b'*') {
-            if let Some(next) = skip_rust_comment_or_literal(bytes, i, true) {
-                i = next;
-                continue;
-            }
-        }
-        break;
-    }
-    i
-}
-
-/// Parses one outer Rust attribute `#[...]` starting at `i`, returning `(inner_str, end_index)`.
-fn parse_rust_outer_attr(source: &str, i: usize) -> Option<(&str, usize)> {
-    let bytes = source.as_bytes();
-    if bytes.get(i) != Some(&b'#') || bytes.get(i + 1) != Some(&b'[') {
-        return None;
-    }
-    let mut j = i + 2;
-    let mut depth = 1usize;
-    while j < bytes.len() && depth > 0 {
-        if let Some(next) = skip_rust_comment_or_literal(bytes, j, true) {
-            j = next;
-            continue;
-        }
-        match bytes[j] {
-            b'[' => depth += 1,
-            b']' => depth -= 1,
-            _ => {}
-        }
-        j += 1;
-    }
-    if depth != 0 {
-        return None;
-    }
-    Some((&source[i + 2..j - 1], j))
-}
-
-fn rust_cfg_inactive_for_host(attr_inner: &str, host: Host) -> bool {
-    let compact: String = attr_inner
-        .chars()
-        .filter(|c| !c.is_ascii_whitespace())
-        .collect();
-    if host == Host::Web {
-        compact == r#"cfg(not(target_arch="wasm32"))"#
-    } else {
-        compact == r#"cfg(target_arch="wasm32")"#
-    }
-}
-
-fn skip_rust_attached_item(source: &str, mut i: usize) -> usize {
-    let bytes = source.as_bytes();
-    loop {
-        i = skip_rust_ws_and_comments(bytes, i);
-        if let Some((_, end)) = parse_rust_outer_attr(source, i) {
-            i = end;
-        } else {
-            break;
-        }
-    }
-    if i >= bytes.len() {
-        return i;
-    }
-    let word_start = i;
-    let mut word_end = i;
-    while word_end < bytes.len() && is_ident_byte(bytes[word_end]) {
-        word_end += 1;
-    }
-    let leading_kw = &source[word_start..word_end];
-    let semicolon_terminated = matches!(leading_kw, "use" | "let" | "const" | "static" | "type");
-    let item_or_ctrl = matches!(
-        leading_kw,
-        "pub"
-            | "async"
-            | "unsafe"
-            | "extern"
-            | "fn"
-            | "impl"
-            | "mod"
-            | "struct"
-            | "enum"
-            | "trait"
-            | "if"
-            | "match"
-            | "for"
-            | "while"
-            | "loop"
-    );
-
-    let mut brace = 0usize;
-    let mut paren = 0usize;
-    let mut bracket = 0usize;
-    let mut angle = 0usize;
-    while i < bytes.len() {
-        if let Some(next) = skip_rust_comment_or_literal(bytes, i, true) {
-            i = next;
-            continue;
-        }
-        let b = bytes[i];
-        match b {
-            b'<' if brace == 0 && paren == 0 && bracket == 0 && !item_or_ctrl => {
-                angle += 1;
-                i += 1;
-            }
-            b'>' if brace == 0
-                && paren == 0
-                && bracket == 0
-                && !item_or_ctrl
-                && angle > 0
-                && !matches!(bytes.get(i.wrapping_sub(1)), Some(b'-' | b'=')) =>
-            {
-                angle -= 1;
-                i += 1;
-            }
-            b'(' => {
-                paren += 1;
-                i += 1;
-            }
-            b')' => {
-                if brace == 0 && paren == 0 && bracket == 0 {
-                    return i;
-                }
-                paren = paren.saturating_sub(1);
-                i += 1;
-            }
-            b'[' => {
-                bracket += 1;
-                i += 1;
-            }
-            b']' => {
-                if brace == 0 && paren == 0 && bracket == 0 {
-                    return i;
-                }
-                bracket = bracket.saturating_sub(1);
-                i += 1;
-            }
-            b'{' => {
-                brace += 1;
-                i += 1;
-            }
-            b'}' => {
-                if brace == 0 {
-                    return i;
-                }
-                brace -= 1;
-                i += 1;
-                if brace == 0 && paren == 0 && bracket == 0 && !semicolon_terminated {
-                    let after = skip_rust_ws_and_comments(bytes, i);
-                    if bytes.get(after) == Some(&b';') {
-                        return after + 1;
-                    }
-                    if source[after..].starts_with("else")
-                        && !bytes.get(after + 4).is_some_and(|&c| is_ident_byte(c))
-                    {
-                        i = after + 4;
-                        continue;
-                    }
-                    return i;
-                }
-            }
-            b';' if brace == 0 && paren == 0 && bracket == 0 => {
-                return i + 1;
-            }
-            b',' if brace == 0
-                && paren == 0
-                && bracket == 0
-                && angle == 0
-                && !semicolon_terminated
-                && !item_or_ctrl =>
-            {
-                return i + 1;
-            }
-            _ => i += 1,
-        }
-    }
-    i
-}
-
-/// Strips comments, string/char literals, and inactive `#[cfg(target_arch = "wasm32")]` /
-/// `#[cfg(not(target_arch = "wasm32"))]` items for `host`.
-pub(crate) fn strip_rust_for_host(source: &str, host: Option<Host>) -> String {
-    let Some(target_host) = host else {
-        return strip_comments_and_strings_for(source, true);
-    };
-    let bytes = source.as_bytes();
-    let mut out = String::with_capacity(source.len());
-    let mut i = 0;
-    while i < bytes.len() {
-        if let Some(next) = skip_rust_comment_or_literal(bytes, i, true) {
-            out.push(' ');
-            i = next;
-            continue;
-        }
-        if let Some((inner, end)) = parse_rust_outer_attr(source, i) {
-            if rust_cfg_inactive_for_host(inner, target_host) {
-                i = skip_rust_attached_item(source, end);
-                out.push(' ');
-                continue;
-            }
-        }
-        let ch = source[i..].chars().next().unwrap_or(' ');
-        out.push(ch);
-        i += ch.len_utf8();
-    }
-    out
-}
-
-pub(crate) fn strip_comments_and_strings_for(source: &str, nested_block_comments: bool) -> String {
-    let bytes = source.as_bytes();
-    let mut out = String::with_capacity(source.len());
-    let mut i = 0;
-    while i < bytes.len() {
-        if let Some(next) = skip_rust_comment_or_literal(bytes, i, nested_block_comments) {
-            out.push(' ');
-            i = next;
-            continue;
-        }
-        let ch = source[i..].chars().next().unwrap_or(' ');
-        out.push(ch);
-        i += ch.len_utf8();
-    }
-    out
-}
-
-fn is_ident_byte(b: u8) -> bool {
-    b.is_ascii_alphanumeric() || b == b'_'
 }
 
 /// Checks whether `needle` occurs in `haystack` with identifier boundaries at both ends where
@@ -421,240 +122,73 @@ fn has_code_pattern(haystack: &str, needle: &str) -> bool {
     false
 }
 
-fn has_any(haystack: &str, needles: &[&str]) -> bool {
-    needles
+/// How an app names one part of the kit in each language.
+struct Names {
+    /// In Rust, C, Swift, Kotlin and Alien, and through the C interface in the others.
+    any: &'static [&'static str],
+    /// After `exact::` in C++.
+    cpp: &'static [&'static str],
+    /// After `exact.` in Zig.
+    zig: &'static [&'static str],
+    /// How the kit's functions begin in Laser S and Blood, which have no modules in a module.
+    flat: &'static [&'static str],
+}
+
+impl Names {
+    fn in_code(&self, code: &[CodeText]) -> bool {
+        code.iter().any(|code| self.in_text(code))
+    }
+
+    fn in_text(&self, code: &CodeText) -> bool {
+        let text = &code.text;
+        let after = |root: &str, names: &[&str]| {
+            names
+                .iter()
+                .any(|name| has_code_pattern(text, &format!("{root}{name}")))
+        };
+        match code.language {
+            Language::Laser => calls_kit(text, "", self.flat),
+            Language::Blood => calls_kit(text, "exact.", self.flat),
+            Language::Zig => after("", self.any) || after("exact.", self.zig),
+            Language::C | Language::Cpp => {
+                after("", self.any)
+                    || after("exact::", self.cpp)
+                    || (text.contains("using namespace exact;") && after("", self.cpp))
+            }
+            _ => after("", self.any),
+        }
+    }
+}
+
+/// Every function of the Laser S and Blood kits. Their names have no module in front, so only a
+/// name that the kit has counts as a use of it.
+static FLAT_NAMES: LazyLock<BTreeSet<&'static str>> = LazyLock::new(|| {
+    [
+        include_str!("../../laser/exact_app.lsr"),
+        include_str!("../../blood/exact_app.blood"),
+        include_str!("../../blood/exact_net.blood"),
+    ]
+    .into_iter()
+    .flat_map(str::lines)
+    .filter_map(|line| {
+        line.strip_prefix("pub ")
+            .unwrap_or(line)
+            .strip_prefix("fn ")
+    })
+    .filter_map(|rest| rest.split('(').next())
+    .collect()
+});
+
+fn calls_kit(text: &str, root: &str, starts: &[&str]) -> bool {
+    FLAT_NAMES
         .iter()
-        .any(|needle| has_code_pattern(haystack, needle))
+        .filter(|name| starts.iter().any(|start| name.starts_with(start)))
+        .any(|name| has_code_pattern(text, &format!("{root}{name}")))
 }
 
-pub(crate) fn collect_rust_sources(dir: &Path, root: &Path, out: &mut String) {
-    collect_rust_sources_for(dir, root, None, out);
-}
-
-fn collect_rust_sources_for(dir: &Path, root: &Path, host: Option<Host>, out: &mut String) {
-    let Ok(entries) = fs::read_dir(dir) else {
-        return;
-    };
-    let mut paths: Vec<_> = entries.flatten().map(|e| e.path()).collect();
-    paths.sort();
-    for path in paths {
-        if path.is_dir() {
-            let name = path.file_name().and_then(|s| s.to_str()).unwrap_or("");
-            if dir != root || name == "src" {
-                if !matches!(name, "target" | ".exact" | "node_modules" | ".git") {
-                    collect_rust_sources_for(&path, root, host, out);
-                }
-            }
-            continue;
-        }
-        if path.extension().and_then(|s| s.to_str()) != Some("rs") {
-            continue;
-        }
-        let name = path.file_name().and_then(|s| s.to_str()).unwrap_or("");
-        if dir == root && matches!(name, "app.rs" | "build.rs" | "store.rs") {
-            continue;
-        }
-        if let Ok(text) = fs::read_to_string(&path) {
-            out.push('\n');
-            out.push_str(&strip_rust_for_host(&text, host));
-        }
-    }
-}
-
-pub(crate) fn collect_c_sources(dir: &Path, root: &Path, out: &mut String) {
-    let Ok(entries) = fs::read_dir(dir) else {
-        return;
-    };
-    let mut paths: Vec<_> = entries.flatten().map(|e| e.path()).collect();
-    paths.sort();
-    for path in paths {
-        if path.is_dir() {
-            let name = path.file_name().and_then(|s| s.to_str()).unwrap_or("");
-            if dir != root || name == "src" {
-                if !matches!(name, "target" | ".exact" | "node_modules" | ".git") {
-                    collect_c_sources(&path, root, out);
-                }
-            }
-            continue;
-        }
-        let ext = path.extension().and_then(|s| s.to_str()).unwrap_or("");
-        if !matches!(ext, "c" | "h" | "cc" | "cpp" | "hpp") {
-            continue;
-        }
-        let name = path.file_name().and_then(|s| s.to_str()).unwrap_or("");
-        if dir == root
-            && matches!(
-                name,
-                "app.c" | "app.cpp" | "exact_types.h" | "exact_types.hpp"
-            )
-        {
-            continue;
-        }
-        if let Ok(text) = fs::read_to_string(&path) {
-            out.push('\n');
-            out.push_str(&strip_comments_and_strings_for(&text, false));
-        }
-    }
-}
-
-pub(crate) fn strip_alien_comments_and_strings(source: &str) -> String {
-    let bytes = source.as_bytes();
-    let mut out = String::with_capacity(source.len());
-    let mut i = 0;
-    while i < bytes.len() {
-        if bytes[i] == b';' {
-            while i < bytes.len() && bytes[i] != b'\n' {
-                i += 1;
-            }
-            continue;
-        }
-        if bytes[i] == b'"' {
-            i += 1;
-            while i < bytes.len() {
-                if bytes[i] == b'\\' && i + 1 < bytes.len() {
-                    i += 2;
-                } else if bytes[i] == b'"' {
-                    i += 1;
-                    break;
-                } else {
-                    i += 1;
-                }
-            }
-            out.push(' ');
-            continue;
-        }
-        let ch = source[i..].chars().next().unwrap_or(' ');
-        out.push(ch);
-        i += ch.len_utf8();
-    }
-    out
-}
-
-pub(crate) fn collect_alien_sources(app: &Path, out: &mut String) {
-    let Ok(entries) = fs::read_dir(app) else {
-        return;
-    };
-    let mut paths: Vec<_> = entries.flatten().map(|e| e.path()).collect();
-    paths.sort();
-    for path in paths {
-        if !path.is_file() || path.extension().and_then(|s| s.to_str()) != Some("aln") {
-            continue;
-        }
-        if path.file_name().and_then(|s| s.to_str()) == Some("app.aln") {
-            continue;
-        }
-        if let Ok(text) = fs::read_to_string(&path) {
-            out.push('\n');
-            out.push_str(&strip_alien_comments_and_strings(&text));
-        }
-    }
-}
-
-pub(crate) fn collect_sibling_sources(app: &Path, ext: &str, skip_name: &str, out: &mut String) {
-    let Ok(entries) = fs::read_dir(app) else {
-        return;
-    };
-    let mut paths: Vec<_> = entries.flatten().map(|e| e.path()).collect();
-    paths.sort();
-    for path in paths {
-        if !path.is_file() || path.extension().and_then(|s| s.to_str()) != Some(ext) {
-            continue;
-        }
-        let name = path.file_name().and_then(|s| s.to_str()).unwrap_or("");
-        if name == skip_name {
-            continue;
-        }
-        if let Ok(text) = fs::read_to_string(&path) {
-            out.push('\n');
-            out.push_str(&strip_comments_and_strings_for(&text, true));
-        }
-    }
-}
-
-pub(crate) fn collect_manifest_extra_sources(app: &Path, section: &str, out: &mut String) {
-    let Ok(raw) = fs::read_to_string(app.join("app.json")) else {
-        return;
-    };
-    let Ok(manifest) = serde_json::from_str::<serde_json::Value>(&raw) else {
-        return;
-    };
-    let Some(sources) = manifest
-        .get("code")
-        .and_then(|c| c.get(section))
-        .and_then(|s| s.get("sources"))
-        .and_then(|v| v.as_array())
-    else {
-        return;
-    };
-    for entry in sources {
-        if let Some(rel) = entry.as_str() {
-            let path = app.join(rel);
-            if path.is_file() {
-                if let Ok(text) = fs::read_to_string(&path) {
-                    out.push('\n');
-                    out.push_str(&strip_comments_and_strings_for(&text, true));
-                }
-            }
-        }
-    }
-}
-
-fn compiled_code_text_for(app: &Path, host: Option<Host>) -> Option<String> {
-    let entries = detect_all(app).ok()?;
-    if entries.is_empty() {
-        return None;
-    }
-    let mut code = String::new();
-    let mut has_rust = false;
-    let mut has_c = false;
-    let mut has_alien = false;
-    let mut has_swift = false;
-    let mut has_kotlin = false;
-    for (lang, entry) in entries {
-        let nested_block = !matches!(lang, Language::C | Language::Cpp);
-        if let Ok(raw) = fs::read_to_string(&entry) {
-            code.push('\n');
-            if lang == Language::Rust {
-                code.push_str(&strip_rust_for_host(&raw, host));
-            } else if lang == Language::Alien {
-                code.push_str(&strip_alien_comments_and_strings(&raw));
-            } else {
-                code.push_str(&strip_comments_and_strings_for(&raw, nested_block));
-            }
-        }
-        match lang {
-            Language::Rust => has_rust = true,
-            Language::C | Language::Cpp => has_c = true,
-            Language::Alien => has_alien = true,
-            Language::Swift => has_swift = true,
-            Language::Kotlin => has_kotlin = true,
-            _ => {}
-        }
-    }
-    if has_rust {
-        collect_rust_sources_for(app, app, host, &mut code);
-    }
-    if has_c {
-        collect_c_sources(app, app, &mut code);
-    }
-    if has_alien {
-        collect_alien_sources(app, &mut code);
-    }
-    if has_swift {
-        collect_sibling_sources(app, "swift", "app.swift", &mut code);
-        collect_manifest_extra_sources(app, "swift", &mut code);
-    }
-    if has_kotlin {
-        collect_sibling_sources(app, "kt", "app.kt", &mut code);
-        collect_manifest_extra_sources(app, "kotlin", &mut code);
-    }
-    Some(code)
-}
-
-fn uses_http_code(code: &str) -> bool {
-    has_any(
-        code,
-        &[
+fn uses_http_code(code: &[CodeText]) -> bool {
+    Names {
+        any: &[
             "exact_app::http",
             "http::get(",
             "http::post(",
@@ -686,7 +220,11 @@ fn uses_http_code(code: &str) -> bool {
             "exact_http_send(",
             "exact_http_send_with_drop(",
             "exact_http_spawn(",
-            "exact_transfer_forget(",
+            "exact_http_open(",
+            "exact_http_read(",
+            "exact_http_body_chunk(",
+            "exact_http_cancel(",
+            "exact_transfer_",
             "exact::http::",
             "EXACT_SEND",
             "EXACT_HTTP_OPEN",
@@ -735,15 +273,19 @@ fn uses_http_code(code: &str) -> bool {
             "(http-save-file",
             "(transfer-",
         ],
-    )
+        cpp: &["http", "transfers"],
+        zig: &["http", "transfers"],
+        flat: &["http_", "transfer_"],
+    }
+    .in_code(code)
 }
 
-fn uses_sockets_code(code: &str) -> bool {
-    has_any(
-        code,
-        &[
+fn uses_sockets_code(code: &[CodeText]) -> bool {
+    Names {
+        any: &[
             "exact_app::socket",
             "socket::connect(",
+            "exact_ws_",
             "Socket.connect(",
             "Socket.open(",
             "EXACT_WS_CONNECT",
@@ -758,13 +300,16 @@ fn uses_sockets_code(code: &str) -> bool {
             "(ws-recv",
             "(ws-close",
         ],
-    )
+        cpp: &["socket"],
+        zig: &["ws"],
+        flat: &["ws_"],
+    }
+    .in_code(code)
 }
 
-fn uses_background_transfer_code(code: &str) -> bool {
-    has_any(
-        code,
-        &[
+fn uses_background_transfer_code(code: &[CodeText]) -> bool {
+    Names {
+        any: &[
             "http::background_download(",
             "http::background_upload(",
             "http::background_transfers(",
@@ -779,6 +324,7 @@ fn uses_background_transfer_code(code: &str) -> bool {
             "cancel_background_transfer(",
             "forget_background_transfer(",
             "transfer_events(",
+            "exact_transfer_",
             "HTTP.backgroundDownload(",
             "HTTP.backgroundUpload(",
             "HTTP.backgroundTransfers(",
@@ -811,51 +357,16 @@ fn uses_background_transfer_code(code: &str) -> bool {
             "(transfer-unsubscribe",
             "(transfer-call",
         ],
-    )
+        cpp: &["transfers", "http::background_", "http::transfer_events"],
+        zig: &["transfers"],
+        flat: &["transfer_"],
+    }
+    .in_code(code)
 }
 
-fn uses_tcp_udp_code(code: &str) -> bool {
-    has_any(
-        code,
-        &[
-            "std::net::TcpListener",
-            "std::net::TcpStream",
-            "std::net::UdpSocket",
-            "TcpListener::",
-            "TcpStream::",
-            "UdpSocket::",
-            "AF_INET",
-            "AF_INET6",
-            "SOCK_STREAM",
-            "SOCK_DGRAM",
-            "ServerSocket",
-            "DatagramSocket",
-            "java.net.Socket",
-            "SocketChannel",
-            "DatagramChannel",
-            "NWListener",
-            "NWConnection",
-        ],
-    )
-}
-
-fn has_ws_local_network_grant(manifest: &serde_json::Value) -> bool {
-    manifest["grants"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .any(|line| {
-            line.as_str().is_some_and(|s| {
-                let mut parts = s.split_whitespace();
-                parts.next() == Some("net.websocket") && parts.next() == Some("local-network")
-            })
-        })
-}
-
-fn uses_timers_code(code: &str) -> bool {
-    has_any(
-        code,
-        &[
+fn uses_timers_code(code: &[CodeText]) -> bool {
+    Names {
+        any: &[
             "exact_app::sleep",
             "exact_app::interval",
             "exact_app::timeout",
@@ -891,13 +402,25 @@ fn uses_timers_code(code: &str) -> bool {
             "(sleep ",
             "(clock-now",
         ],
-    )
+        cpp: &[
+            "sleep",
+            "sleep_ms",
+            "timeout",
+            "timeout_ms",
+            "now_ms",
+            "mono_ns",
+            "Instant",
+            "random_bytes",
+        ],
+        zig: &["timers", "nowMs", "monoNs", "randomBytes"],
+        flat: &["timer_", "clock_", "random_"],
+    }
+    .in_code(code)
 }
 
-fn uses_life_code(code: &str) -> bool {
-    has_any(
-        code,
-        &[
+fn uses_life_code(code: &[CodeText]) -> bool {
+    Names {
+        any: &[
             "exact_app::life",
             "life::",
             "life()",
@@ -919,13 +442,16 @@ fn uses_life_code(code: &str) -> bool {
             "(life-begin-task",
             "(life-end-task",
         ],
-    )
+        cpp: &["life"],
+        zig: &["life"],
+        flat: &["life_"],
+    }
+    .in_code(code)
 }
 
-fn uses_secrets_code(code: &str) -> bool {
-    has_any(
-        code,
-        &[
+fn uses_secrets_code(code: &[CodeText]) -> bool {
+    Names {
+        any: &[
             "exact_app::secrets",
             "secrets::",
             "Secrets.",
@@ -941,13 +467,16 @@ fn uses_secrets_code(code: &str) -> bool {
             "(secret-delete",
             "(secret-call",
         ],
-    )
+        cpp: &["secrets"],
+        zig: &["secrets"],
+        flat: &["secret_"],
+    }
+    .in_code(code)
 }
 
-fn uses_files_code(code: &str) -> bool {
-    has_any(
-        code,
-        &[
+fn uses_files_code(code: &[CodeText]) -> bool {
+    Names {
+        any: &[
             "exact_app::files",
             "files::",
             "exact_app::blocking",
@@ -967,13 +496,16 @@ fn uses_files_code(code: &str) -> bool {
             "(file-watch-",
             "(file-call",
         ],
-    )
+        cpp: &["files"],
+        zig: &["files"],
+        flat: &["file_"],
+    }
+    .in_code(code)
 }
 
-fn uses_background_api(code: &str) -> bool {
-    has_any(
-        code,
-        &[
+fn uses_background_api(code: &[CodeText]) -> bool {
+    Names {
+        any: &[
             "exact_app::background",
             "background::",
             "Background.",
@@ -990,14 +522,19 @@ fn uses_background_api(code: &str) -> bool {
             "(bg-unregister",
             "(bg-call",
         ],
-    )
+        cpp: &["background"],
+        zig: &["background"],
+        flat: &["bg_"],
+    }
+    .in_code(code)
 }
 
-fn uses_packages_code(code: &str) -> bool {
-    has_any(
-        code,
-        &[
+fn uses_packages_code(code: &[CodeText]) -> bool {
+    Names {
+        any: &[
             "exact_packages::",
+            "exact_packages.",
+            "exact.packages.",
             "exact_app::packages",
             "packages::call(",
             "packages::subscribe(",
@@ -1010,19 +547,21 @@ fn uses_packages_code(code: &str) -> bool {
             "ExactPackages.",
             "Packages.call(",
             "Packages.subscribe(",
-            "exact.packages.",
             "WORK_PACKAGE_CALL",
             "WORK_PACKAGE_SUBSCRIBE",
             "(import exact_packages",
             "(pkg-",
         ],
-    )
+        cpp: &["packages"],
+        zig: &["packages"],
+        flat: &["pkg_"],
+    }
+    .in_code(code)
 }
 
-fn uses_platform_code(code: &str) -> bool {
-    has_any(
-        code,
-        &[
+fn uses_platform_code(code: &[CodeText]) -> bool {
+    Names {
+        any: &[
             "exact_app::platform",
             "platform::main_thread(",
             "exact_platform_main_thread(",
@@ -1032,13 +571,16 @@ fn uses_platform_code(code: &str) -> bool {
             "(platform-main",
             "(def exact-main",
         ],
-    )
+        cpp: &["platform"],
+        zig: &["platform"],
+        flat: &["platform_"],
+    }
+    .in_code(code)
 }
 
-fn uses_streams_code(code: &str) -> bool {
-    has_any(
-        code,
-        &[
+fn uses_streams_code(code: &[CodeText]) -> bool {
+    Names {
+        any: &[
             "Stream<",
             "EveryStream<",
             "exact_app::stream",
@@ -1052,13 +594,16 @@ fn uses_streams_code(code: &str) -> bool {
             "(stream-keep-open",
             "-stream-send",
         ],
-    )
+        cpp: &["Stream", "EveryStream"],
+        zig: &["stream"],
+        flat: &["stream_"],
+    }
+    .in_code(code)
 }
 
-fn uses_refresh_code(code: &str) -> bool {
-    has_any(
-        code,
-        &[
+fn uses_refresh_code(code: &[CodeText]) -> bool {
+    Names {
+        any: &[
             "exact_app::refresh",
             "exact_app::refresh_all",
             "exact_app::refresh_many",
@@ -1071,6 +616,8 @@ fn uses_refresh_code(code: &str) -> bool {
             "refreshMany(",
             "refresher(",
             "Refresher",
+            "exact_on_wake(",
+            "exact_refresher_",
             "exact_refresh(",
             "exact_refresh_all(",
             "exact_refresh_many(",
@@ -1080,13 +627,29 @@ fn uses_refresh_code(code: &str) -> bool {
             "(refresh-many",
             "(refresh-all",
         ],
-    )
+        cpp: &[
+            "refresh",
+            "refresh_all",
+            "refresh_many",
+            "refresher",
+            "Refresher",
+            "on_wake",
+        ],
+        zig: &[
+            "refresh",
+            "refreshMany",
+            "refreshAll",
+            "Refresher",
+            "onWake",
+        ],
+        flat: &["refresh", "on_wake_"],
+    }
+    .in_code(code)
 }
 
-fn schedules_background_tasks(code: &str) -> bool {
-    has_any(
-        code,
-        &[
+fn schedules_background_tasks(code: &[CodeText]) -> bool {
+    Names {
+        any: &[
             "background::register(",
             "background::request(",
             "Background.register(",
@@ -1094,12 +657,17 @@ fn schedules_background_tasks(code: &str) -> bool {
             "EXACT_BG_REGISTER",
             "EXACT_BG_REQUEST",
             "exact_bg_send(",
+            "exact_bg_register(",
             "BG_REGISTER",
             "BG_REQUEST",
             "(bg-register",
             "(bg-request",
         ],
-    )
+        cpp: &["background::register_task", "background::request"],
+        zig: &["background.register", "background.request"],
+        flat: &["bg_register", "bg_request"],
+    }
+    .in_code(code)
 }
 
 fn exports_manifest_background_handler(app: &Path, manifest: &serde_json::Value) -> bool {
@@ -1119,10 +687,9 @@ fn exports_manifest_background_handler(app: &Path, manifest: &serde_json::Value)
     })
 }
 
-fn uses_biometric_unlock(code: &str) -> bool {
-    has_any(
-        code,
-        &[
+fn uses_biometric_unlock(code: &[CodeText]) -> bool {
+    Names {
+        any: &[
             "UnlockPolicy::UserPresence",
             "UnlockPolicy::BiometryAny",
             "UnlockPolicy::BiometryCurrentSet",
@@ -1139,23 +706,41 @@ fn uses_biometric_unlock(code: &str) -> bool {
             "EXACT_SECRET_UNLOCK_BIOMETRY_ANY",
             "EXACT_SECRET_UNLOCK_BIOMETRY_CURRENT_SET",
         ],
-    )
+        cpp: &[],
+        zig: &[],
+        flat: &[],
+    }
+    .in_code(code)
 }
 
-fn uses_keychain_access_group(code: &str) -> bool {
-    has_any(
-        code,
-        &[
+fn uses_keychain_access_group(code: &[CodeText]) -> bool {
+    Names {
+        any: &[
             ".access_group(",
             "accessGroup:",
             "accessGroup =",
             "EXACT_SECRET_ACCESS_GROUP",
         ],
-    )
+        cpp: &[],
+        zig: &[],
+        flat: &[],
+    }
+    .in_code(code)
 }
 
-fn uses_shared_app_group_dir(code: &str) -> bool {
-    has_any(code, &["files::dirs(", "Files.dirs(", "EXACT_FILE_DIRS"]) && code.contains(".shared")
+fn uses_shared_app_group_dir(code: &[CodeText]) -> bool {
+    code.iter().any(|code| {
+        let reads_dirs = [
+            "files::dirs(",
+            "Files.dirs(",
+            "EXACT_FILE_DIRS",
+            "files.dirs(",
+        ]
+        .iter()
+        .any(|name| has_code_pattern(&code.text, name));
+        let shared = code.text.contains(".shared") || code.text.contains("EXACT_FILE_DIRS_SHARED");
+        reads_dirs && shared
+    })
 }
 
 fn has_background_grant(manifest: &serde_json::Value) -> bool {
@@ -1185,49 +770,27 @@ fn has_non_empty_string(manifest: &serde_json::Value, pointer: &str) -> bool {
 /// Detects Step 5a host services needed by compiled app code in `app` with `manifest`.
 /// Returns all `false` when no compiled app code exists or when it uses no host services (P9).
 pub fn services_need(app: &Path, manifest: &serde_json::Value) -> ServicesNeed {
-    services_need_for(app, manifest, None)
-}
-
-/// Like [`services_need`], excluding inactive `#[cfg(target_arch = "wasm32")]` /
-/// `#[cfg(not(target_arch = "wasm32"))]` branches for `host`.
-pub fn services_need_for(
-    app: &Path,
-    manifest: &serde_json::Value,
-    host: Option<Host>,
-) -> ServicesNeed {
-    let Some(code) = compiled_code_text_for(app, host) else {
+    let code = compiled_code(app);
+    if code.is_empty() {
         return ServicesNeed::default();
-    };
-    let background = uses_background_api(&code)
-        || (host != Some(Host::Web) && exports_manifest_background_handler(app, manifest));
+    }
+    let background =
+        uses_background_api(&code) || exports_manifest_background_handler(app, manifest);
+    let packages = uses_packages_code(&code)
+        || !crate::codegen_packages::scan_compiled_package_refs(app).is_empty();
     ServicesNeed {
         timers: uses_timers_code(&code),
         life: uses_life_code(&code),
         secrets: uses_secrets_code(&code),
         files: uses_files_code(&code),
         background,
-        packages: uses_packages_code(&code),
+        packages,
         platform: uses_platform_code(&code),
         streams: uses_streams_code(&code),
         refresh: uses_refresh_code(&code),
         sockets: uses_sockets_code(&code),
         transfers: uses_background_transfer_code(&code),
     }
-}
-
-/// Returns `(skip_secrets, skip_background)` for web builds when compiled app code uses
-/// `secrets` or `background` strictly inside `#[cfg(not(target_arch = "wasm32"))]` branches.
-pub fn web_skips_native_grants(app: &Path) -> (bool, bool) {
-    let Some(native_code) = compiled_code_text_for(app, Some(Host::Hostless)) else {
-        return (false, false);
-    };
-    let Some(web_code) = compiled_code_text_for(app, Some(Host::Web)) else {
-        return (false, false);
-    };
-    (
-        uses_secrets_code(&native_code) && !uses_secrets_code(&web_code),
-        uses_background_api(&native_code) && !uses_background_api(&web_code),
-    )
 }
 
 /// Checks that `app.json` declares every grant and host setting required by the services used in
@@ -1237,23 +800,13 @@ pub fn check_service_grants(
     manifest: &serde_json::Value,
     host: Option<Host>,
 ) -> Result<(), String> {
-    let Some(code) = compiled_code_text_for(app, host) else {
-        return Ok(());
-    };
+    let code = compiled_code(app);
 
     if uses_http_code(&code) && !sends(manifest) {
         return Err(
             "Compiled app code uses HTTP requests, which require a `net.fetch` grant in app.json (for example, `\"grants\": [\"net.fetch https://api.example.com\"]`)."
                 .into(),
         );
-    }
-
-    if host == Some(Host::Web) && uses_background_transfer_code(&code) {
-        return Err(capabilities::host_refusal("web_background_transfer").into());
-    }
-
-    if host == Some(Host::Web) && uses_tcp_udp_code(&code) {
-        return Err(capabilities::host_refusal("web_tcp_udp").into());
     }
 
     if uses_sockets_code(&code) {
@@ -1263,16 +816,10 @@ pub fn check_service_grants(
                     .into(),
             );
         }
-        if host == Some(Host::Web) && has_ws_local_network_grant(manifest) {
-            return Err(capabilities::host_refusal("web_ws_local_network").into());
-        }
     }
 
     let uses_secrets = uses_secrets_code(&code);
     if uses_secrets {
-        if host == Some(Host::Web) {
-            return Err(capabilities::host_refusal("web_secrets").into());
-        }
         if !keeps_secrets(manifest) {
             return Err(
                 "Compiled app code uses secrets or hardware keys, which require a `secret.keep` grant in app.json (for example, `\"grants\": [\"secret.keep api.token\"]`)."
@@ -1316,9 +863,6 @@ pub fn check_service_grants(
 
     let uses_bg = uses_background_api(&code);
     if uses_bg {
-        if host == Some(Host::Web) {
-            return Err(capabilities::host_refusal("web_background").into());
-        }
         if !has_background_grant(manifest) {
             return Err(
                 "Compiled app code uses background work, which requires the `\"background.sync\"` grant in app.json."
@@ -1334,10 +878,6 @@ pub fn check_service_grants(
                     .into(),
             );
         }
-    }
-
-    if uses_platform_code(&code) && host == Some(Host::Web) {
-        return Err(capabilities::host_refusal("web_platform").into());
     }
 
     Ok(())

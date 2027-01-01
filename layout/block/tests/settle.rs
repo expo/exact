@@ -3,6 +3,8 @@
 #![forbid(unsafe_code)]
 #[path = "settle/added_columns.rs"]
 mod added_columns;
+#[path = "settle/cells.rs"]
+mod cells;
 #[path = "settle/declined.rs"]
 mod declined;
 #[path = "settle/framed.rs"]
@@ -11,6 +13,8 @@ mod framed;
 mod into_flow;
 #[path = "settle/kept.rs"]
 mod kept;
+#[path = "settle/own_lines.rs"]
+mod own_lines;
 use crate::common::{block, px, registry, sized, space};
 use exact_layout::*;
 

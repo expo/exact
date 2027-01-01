@@ -7,6 +7,7 @@ mod c;
 pub mod capabilities;
 mod cargo_toml;
 pub mod code_config;
+mod code_text;
 pub use apple::{apple_target, apple_triple, xcrun_sdk_path, AppleTarget};
 pub use code_config::drawing_only_module;
 pub mod codegen;
@@ -104,9 +105,7 @@ pub use kotlin::{
 };
 pub use kotlin_maven::{cmp_maven_version, kotlin_manifest_placeholders};
 pub use laser::{find_laser, laser_types_source, REQUIRED_LASER_COMMIT, REQUIRED_LASER_SHORT};
-pub use services::{
-    check_service_grants, services_need, services_need_for, web_skips_native_grants, ServicesNeed,
-};
+pub use services::{check_service_grants, services_need, ServicesNeed};
 pub use swift::swift_types_source;
 pub use zig::{find_zig, zig_types_source, REQUIRED_ZIG_VERSION};
 

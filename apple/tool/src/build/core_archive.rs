@@ -182,6 +182,7 @@ fn rustflags(plan: &CoreArchivePlan, linkage: Linkage) -> Vec<&'static str> {
     }
     catalogue_flags(&mut flags, &plan.catalogue, plan.images);
     // AppKit module packs need these callbacks even without a per-plan links file.
+    flags.extend(plan.app_services.cfgs().flat_map(|name| ["--cfg", name]));
     flags.extend(cfgs([
         (
             plan.ibex_carrier && plan.uikit.delivery_check,
@@ -195,16 +196,6 @@ fn rustflags(plan: &CoreArchivePlan, linkage: Linkage) -> Vec<&'static str> {
         (plan.app_code, "exact_app_library"),
         (plan.app_direct, "exact_app_direct"),
         (plan.app_http, "exact_app_http"),
-        (plan.app_services.timers, "exact_app_timers"),
-        (plan.app_services.life, "exact_app_life"),
-        (plan.app_services.secrets, "exact_app_library_secrets"),
-        (plan.app_services.files, "exact_app_files"),
-        (plan.app_services.background, "exact_app_background"),
-        (plan.app_services.packages, "exact_app_packages"),
-        (plan.app_services.platform, "exact_app_platform"),
-        (plan.app_services.streams, "exact_app_streams"),
-        (plan.app_services.refresh, "exact_app_refresh"),
-        (plan.app_services.sockets, "exact_app_sockets"),
         (plan.module_emissions, "exact_module_emissions"),
         (plan.uikit.push_wakes, "exact_push_wakes"),
         (plan.app_upload, "exact_app_upload"),
@@ -503,6 +494,7 @@ pub(super) fn ios_dynamic_recipe(
         (true, "exact_pointer_titles"),
         (true, "exact_access_options"),
         (true, "exact_list_rotors"),
+        (true, "exact_mac_combobox"),
         (true, "exact_glass_unions"),
         (true, "exact_window_rotors"),
         (true, "exact_accessibility_actions"),
@@ -1188,7 +1180,8 @@ pub(super) fn plan_cfgs(plan: &CoreArchivePlan) -> impl Iterator<Item = &'static
         (mac && plan.mac_paragraph_menus, "exact_mac_paragraph_menus"),
         (mac && plan.mac_focus, "exact_mac_focus"),
         (mac && plan.mac_characters, "exact_mac_characters"),
-        (mac && plan.mac_combobox, "exact_mac_combobox"),
+        // UIKit and AppKit share the sparse ComboReference table.
+        (plan.mac_combobox, "exact_mac_combobox"),
         (mac && plan.mac_access_sets, "exact_access_sets"),
         (
             mac && plan.mac_sidebar_sections,

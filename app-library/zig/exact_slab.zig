@@ -114,6 +114,7 @@ pub fn writeValue(w: *ValWriter, val: anytype) !void {
                 return;
             }
             if (p.size == .slice) {
+                if (p.child == u8) return w.textVal(val);
                 try w.listHeader(@intCast(val.len));
                 for (val) |item| try writeValue(w, item);
                 return;

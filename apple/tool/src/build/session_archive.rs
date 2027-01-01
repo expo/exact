@@ -63,6 +63,7 @@ pub(super) struct SessionArchive {
     pub pointer_titles: bool,
     pub access_options: bool,
     pub list_rotors: bool,
+    pub combobox: bool,
     pub glass_unions: bool,
     pub window_rotors: bool,
     pub route_motion: bool,
@@ -195,6 +196,7 @@ impl SessionArchive {
             pointer_titles: crate::selection::pointer_titles(plan),
             access_options: exact_core_plan::access_options(plan),
             list_rotors: exact_core_plan::list_rotors(plan),
+            combobox: crate::selection::combobox(plan),
             glass_unions: exact_core_plan::glass_unions(plan),
             window_rotors: exact_core_plan::window_rotors(plan),
             route_motion: exact_core_plan::page_motion::has_page_motion(plan),
@@ -353,6 +355,7 @@ impl SessionArchive {
             (self.pointer_titles, "-titles", "exact_pointer_titles"),
             (self.access_options, "-access", "exact_access_options"),
             (self.list_rotors, "-list-rotors", "exact_list_rotors"),
+            (self.combobox, "-combobox", "exact_mac_combobox"),
             (self.glass_unions, "-glass-unions", "exact_glass_unions"),
             (self.window_rotors, "-window-rotors", "exact_window_rotors"),
             (self.route_motion, "-route-motion", "exact_route_motion"),
@@ -411,20 +414,6 @@ impl SessionArchive {
             (self.delivery_check, "-delivery", "exact_delivery_check"),
             (self.update_script, "-update-script", "exact_update_script"),
             (self.app_code, "-app-code", "exact_app_library"),
-            (self.app_services.timers, "-timers", "exact_app_timers"),
-            (self.app_services.life, "-life", "exact_app_life"),
-            (
-                self.app_services.secrets,
-                "-lib-secrets",
-                "exact_app_library_secrets",
-            ),
-            (self.app_services.files, "-files", "exact_app_files"),
-            (self.app_services.background, "-bg", "exact_app_background"),
-            (self.app_services.packages, "-pkgs", "exact_app_packages"),
-            (self.app_services.platform, "-plat", "exact_app_platform"),
-            (self.app_services.streams, "-streams", "exact_app_streams"),
-            (self.app_services.refresh, "-refresh", "exact_app_refresh"),
-            (self.app_services.sockets, "-sockets", "exact_app_sockets"),
             (self.app_direct, "-app-direct", "exact_app_direct"),
             (self.app_http, "-http", "exact_app_http"),
             (self.app_upload, "-upload", "exact_app_upload"),
@@ -487,6 +476,8 @@ impl SessionArchive {
                 flags.extend(["--cfg", flag]);
             }
         }
+        dir.push_str(&self.app_services.folder_suffix());
+        flags.extend(self.app_services.cfgs().flat_map(|name| ["--cfg", name]));
         let package = format!("exact-apple-{}", piece.replace('_', "-"));
         let mut args = rust_archive_in(target, &dir, &package);
         if !features.is_empty() {

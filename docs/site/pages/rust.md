@@ -333,7 +333,7 @@ tx.close(1000, "done").await?;
 
 - **Backpressure and ordered close:** `rx.recv().await?` grants receive credits on demand so a slow reader pauses reads from the socket without unbounded buffering and drains every queued message before observing the peer's close frame. `close(code, reason)` flushes queued outbound frames, sends an [RFC 6455](https://datatracker.ietf.org/doc/html/rfc6455) close frame, waits for the peer's close frame, and reports the peer's code, reason, and `clean: true` only when that handshake completes.
 - **Refused handshakes and error kinds:** when a server refuses the upgrade (such as `401` or `503`), `socket::Error` carries `ErrorKind::HttpStatus`, `.status()`, and `.headers()` / `.header(name)` alongside the shared network `ErrorKind` variants.
-- **Browser limits on the web:** browser WebSockets refuse custom handshake headers (pass credentials via subprotocols, cookies, or query parameters), handle ping/pong frames internally without exposing application pings, and refuse `net.websocket local-network`.
+- **Browser limits on the web:** browser WebSockets refuse custom handshake headers (pass credentials via subprotocols, cookies, or query parameters), handle ping/pong frames internally without exposing application pings, and ignore `net.websocket local-network`.
 
 ### Keep chat connected
 
@@ -347,7 +347,7 @@ To receive alerts, choose **More** and then **Alerts**. The press lets the host 
 
 Type `hold` in the server terminal before sending to see the pending row, then `release`. Try `drop` to lose a reply after the server saves the message, `repeat` for repeated frames, or `flap` for successive disconnects. Type `quit` to stop the server.
 
-The demo uses loopback. For an Android emulator, run `adb -s <serial> reverse tcp:18442 tcp:18442` first. A Mac build without the Keychain entitlement asks for sign-in on each launch. Use HTTPS and WSS for a remote service. Guard native secret and background calls with `#[cfg(not(target_arch = "wasm32"))]`. On the web the app keeps the token in memory, sends it in the first socket frame and asks you to sign in again on reload.
+The demo uses loopback. For an Android emulator, run `adb -s <serial> reverse tcp:18442 tcp:18442` first. A Mac build without the Keychain entitlement asks for sign-in on each launch. Use HTTPS and WSS for a remote service. On the web the app keeps the token in memory, sends it in the first socket frame and asks you to sign in again on reload.
 
 The release comparison in `app-library/chat-bench` prints a `PHONE` line per operation. Its README describes the file layout, socket traffic, first-frame estimate and upload receipt.
 

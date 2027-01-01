@@ -9,6 +9,7 @@ impl SwiftHooks {
         self.focus_pairs = reloadable || plan.reads_focus_pairs();
         self.custom_controls = reloadable || selection::custom_controls(plan);
         self.control_focus = reloadable || selection::keyboard_controls(plan, false);
+        self.toolbar_keys = self.control_focus && (reloadable || selection::page_toolbars(plan));
         self.grid_keys =
             self.control_focus && (reloadable || selection::may_have_role(plan, &["grid"]));
         self.press_activation =
@@ -31,7 +32,26 @@ impl SwiftHooks {
         *header += selection::FOCUS_HEADER;
         files.swift(true, "scene/FocusGroup");
         files.swift(true, "keyboard/ControlFocus");
-        files.swift(self.grid_keys, "keyboard/GridKeys");
+        files.swift(self.grid_keys || self.toolbar_keys, "keyboard/GridKeys");
+        files.swift(self.toolbar_keys, "keyboard/ToolbarKeys");
+        if self.toolbar_keys && self.visual_effects {
+            files.swift(true, "keyboard/ToolbarGates");
+        } else if self.grid_keys || self.toolbar_keys {
+            swift.push_str("func changedToolbarEntries(_ scene: Snapshot, _ revision: Revision) -> [UInt32] { [] }\n");
+        }
+        if self.grid_keys && !self.toolbar_keys {
+            swift.push_str(
+                r#"extension SceneRole { var pageToolbar: Bool { false } }
+extension UIControl {
+  var canActivateToolbarItem: Bool { false }
+  func activateToolbarItem() {}
+}
+extension FocusGroup {
+  func toolbarArrow(_ scene: Snapshot, _ key: String?, _ at: Around, _ runsLeft: () -> Bool) -> FocusStop? { nil }
+}
+"#,
+            );
+        }
         if !(self.shortcuts || self.accessibility_actions || self.paragraph_selection) {
             files.swift(true, "keyboard/CommandTarget");
         }
@@ -53,7 +73,7 @@ impl SwiftHooks {
 }
 "#,
             );
-            if self.grid_keys {
+            if self.grid_keys || self.toolbar_keys {
                 swift.push_str(
                     r#"extension SceneContent {
   override var keyCommands: [UIKeyCommand]? { host?.gridCommands ?? super.keyCommands }
@@ -85,7 +105,7 @@ impl SwiftHooks {
     pub(in crate::build) fn link_update_check(
         &self,
         plan: &exact_plan::Plan,
-        shared: bool,
+        own: &crate::build::core_product::Selected,
         header: &mut String,
         registry: &mut String,
     ) -> Result<(), String> {
@@ -95,7 +115,8 @@ impl SwiftHooks {
         // Staging runs off main. Even a deferred session can measure UIKit controls.
         header.push_str("size_t exact_apple_check_update(const uint8_t *, size_t, const uint8_t *, size_t, uint8_t *, size_t);\n");
         let mut kinds = Vec::new();
-        if self.canvas || shared {
+        // A dynamic core links every reader. Its placeholder plan cannot select them.
+        if !own.is_dynamic_core() && (self.canvas || !own.is_core()) {
             kinds = exact_core_link::kinds(plan)?;
             kinds.extend(crate::selection::registry_kinds(plan));
         }
@@ -148,9 +169,6 @@ impl SwiftHooks {
                 exact_scene::state::DISPLAYNONE
             );
         }
-        // A fullscreen route takes the host out of the window. These still work above it.
-        let covered = self.window_host
-            && (self.menu_commands || self.find_button || self.undo_button || self.pad_buttons);
         let collection = self.local_collection || self.account_view;
         let quick_actions = self.icon_rows || self.icon_items;
         swift_sources! { out;
@@ -197,9 +215,10 @@ impl SwiftHooks {
                     (false, false) => "false",
                 },
                 " }\nextension ScreenController { fileprivate var shortcutWindow: UIWindow? { viewIfLoaded?.window",
-                swift(covered, " ?? soleSession?.modals.presentedWindow", ""),
+                // A full-screen route detaches the presenter. Keep the window ID used to register the chord.
+                swift(self.window_host, " ?? soleSession?.modals.presentedWindow", ""),
                 " } }\n@MainActor private func shortcutEditor(_ host: SessionView) -> UITextInput? { ",
-                swift(self.field, swift(covered,
+                swift(self.field, swift(self.window_host,
                     "KeyboardHost.firstResponder(in: host.window ?? host.modals.presentedWindow ?? host) as? UITextInput",
                     "KeyboardHost.firstResponder(in: host.window ?? host) as? UITextInput"), "nil"),
                 " }\n"
@@ -499,6 +518,9 @@ func withTabHints(_ host: SessionView, _ scene: Snapshot, _ update: ((UInt32) ->
             ];
             self.checks_script() =>
                 [include_str!("../../../delivery/swift/ScriptCheck.swift")];
+            self.development && delivery_view => [
+                "@MainActor func runsDeliveredPlan(_ view: SessionView) -> Bool { DeliveryHost.attached(to: view)?.runsStaged == true }\n"
+            ];
             self.delivery != DeliveryHooks::None && !shared_delivery => [DELIVERY_HOOKS];
             self.delivery == DeliveryHooks::Origin && !self.account_windows => [ORIGIN_DELIVERY_HOOKS];
             self.delivery == DeliveryHooks::Origin && self.account_windows => [SCENE_DELIVERY_HOOKS];
@@ -702,6 +724,7 @@ func withTabHints(_ host: SessionView, _ scene: Snapshot, _ update: ((UInt32) ->
             self.background_calls,
             ibex_http,
             library_http,
+            library_sockets,
             self.app_code_loaded,
             delivery_plan,
             library_services,
@@ -896,14 +919,19 @@ fn delivery_checks_the_plan_before_starting_each_standalone_session() {
         hooks.emit(&mut links);
         let session = links.contains("func deliverySessionRefusal(");
         assert_eq!(links.contains("func deliveryAdmitsStage("), session);
+        assert_eq!(
+            links.contains("func runsDeliveredPlan("),
+            hooks.development && hooks.delivery == DeliveryHooks::View
+        );
         let mut header = String::new();
         let mut registry = String::new();
         hooks
-            .link_update_check(&plan, true, &mut header, &mut registry)
+            .link_update_check(&plan, &Default::default(), &mut header, &mut registry)
             .unwrap();
         assert_eq!(header.contains("exact_apple_check_update("), session);
         assert_eq!(registry.contains("exact_apple_check_update("), session);
         assert_eq!(registry.contains("func deliveryStageRefusal("), session);
+        assert_eq!(registry.contains("node.Text"), session);
         session
     };
     let view = || SwiftHooks {
@@ -911,6 +939,10 @@ fn delivery_checks_the_plan_before_starting_each_standalone_session() {
         ..SwiftHooks::default()
     };
     assert!(checks(view()));
+    assert!(checks(SwiftHooks {
+        development: true,
+        ..view()
+    }));
     assert!(checks(SwiftHooks {
         switch_control: true,
         ..view()
