@@ -275,7 +275,7 @@ class AndroidLibraries:
                 plain = {"dex/classes.dex": dex(["ExactAppEntry", no_components])}
                 self.preview_module(root, meta, modules | legacy | plain)
             with self.subTest(components="both"), self.assertRaisesRegex(
-                    ValueError, r"older.*module_components.*Rebuild.*python3 .*mobile_worker\.py android"):
+                    ValueError, r"module_components.*older.*rebuild.*python3 .*mobile_worker\.py android"):
                 self.preview_module(root, meta, modules | legacy)
             with self.subTest(files="modules only"), self.assertRaisesRegex(ValueError, "case conflict"):
                 files = dict.fromkeys(["librender.so", "libRender.so"], release.digest(b"render"))

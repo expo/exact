@@ -562,6 +562,20 @@ fn merge_jni(
         .collect();
     let mut seen: BTreeMap<(String, String), (String, String)> = BTreeMap::new();
     for art in artifacts {
+        let names = |abi: &str| -> BTreeSet<&str> {
+            let libs = art.jni_libs.get(abi).into_iter().flatten();
+            libs.filter_map(|lib| Path::new(lib).file_name()?.to_str())
+                .collect()
+        };
+        let all: BTreeSet<_> = wanted_abis.iter().flat_map(|abi| names(abi)).collect();
+        for abi in &wanted_abis {
+            if let Some(library) = all.difference(&names(abi)).next() {
+                bail!(
+                    "{} has no {library} for {abi}, so loading it would fail on such a device. Leave {abi} out of `host.android.abis`, or choose a version with this library.",
+                    art.coordinate
+                );
+            }
+        }
         for abi in &wanted_abis {
             let Some(libs) = art.jni_libs.get(*abi) else {
                 continue;

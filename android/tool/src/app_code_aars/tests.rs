@@ -1164,3 +1164,30 @@ fn apk_checks_the_module_marker_before_kotlin_components_and_providers() {
         .unwrap_err()
         .contains("module components"));
 }
+
+#[test]
+fn seeded_a_kotlin_library_has_its_native_code_for_every_chosen_abi() {
+    let temp = tempfile::tempdir().unwrap();
+    let library = temp.path().join("libkit.so");
+    std::fs::write(&library, b"arm").unwrap();
+    let merge = |folders: &[&str], abis: &str| {
+        let mut dep = mk_dep("com.example:kit:1.0", temp.path());
+        let libs = vec![library.display().to_string()];
+        dep.jni_libs = folders
+            .iter()
+            .map(|abi| (abi.to_string(), libs.clone()))
+            .collect();
+        merge_jni(&[dep], temp.path(), abis, &mut Default::default())
+    };
+    for (folders, abis, missing) in [
+        (&["arm64-v8a"][..], "arm64-v8a,armeabi-v7a", "armeabi-v7a"),
+        (&["armeabi-v7a"], "armeabi-v7a, arm64-v8a", "arm64-v8a"),
+    ] {
+        let refusal = merge(folders, abis).unwrap_err();
+        let reason = format!("com.example:kit:1.0 has no libkit.so for {missing}");
+        assert!(refusal.contains(&reason), "{refusal}");
+    }
+    assert!(!temp.path().join("lib").exists());
+    merge(&["armeabi-v7a", "x86"], "armeabi-v7a").unwrap();
+    assert!(temp.path().join("lib/armeabi-v7a/libkit.so").is_file());
+}

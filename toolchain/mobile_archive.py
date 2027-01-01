@@ -99,10 +99,10 @@ def check_module_marker(z, names, classes, services, kotlin):
     if markers == {expected}:
         return
     if len(markers) == 1 and kotlin.get("components") and "module_components" not in kotlin:
-        raise ValueError("An older version of Exact built this Play input without the module_components digest "
-                         "in ExactKotlinAars.json. Rebuild from the current checkout with "
-                         "`python3 toolchain/mobile_worker.py android APP --version V --build-number N "
-                         "--out NEW_DIR --icon ICON.png`, then approve the new input.")
+        raise ValueError("Android provider DEX disagrees with module receipts. ExactKotlinAars.json has no "
+                         "module_components digest. If an older version of Exact built this Play input, rebuild it "
+                         "from the current checkout with `python3 toolchain/mobile_worker.py android APP --version V "
+                         "--build-number N --out NEW_DIR --icon ICON.png`, then approve the new input.")
     raise ValueError("Android provider DEX disagrees with module receipts")
 
 
