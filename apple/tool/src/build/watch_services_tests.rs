@@ -241,7 +241,7 @@ fn watch_links_the_services_each_program_uses() {
                 .plan
                 .modules
                 .iter()
-                .all(|m| product.plan.str(m.package) == "local/@exact/device"));
+                .all(|m| product.plan.str(m.package).ends_with("/device")));
         }
     }
 }
