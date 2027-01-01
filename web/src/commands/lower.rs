@@ -97,9 +97,9 @@ pub(crate) fn lower(
             ))
         }
         (exact_plan::OPEN_HERE, args) => {
-            // The page around an embed is someone else's, and it can hold work in progress.
-            if plan.facts.route_options.embedded {
-                return Err("An embed cannot replace the page that holds it. Remove `target` from `openURL`, or show a link to the address.".into());
+            // The page around the app is someone else's, and it can hold work in progress.
+            if plan.facts.route_options.hosted {
+                return Err("An app built with `--embed` or `--fragment` cannot replace the page that holds it. Remove `target` from `openURL`, or show a link to the address.".into());
             }
             let key = pick(args.len() == 2, key);
             let comma = pick(!key.is_empty(), ",");

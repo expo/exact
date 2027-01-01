@@ -74,7 +74,7 @@ Use `openURL(url)` to open a new tab or `share(title=, text=, url=)` to ask the 
 
 ### Open a hosted checkout in this tab
 
-`openURL(url, target="_self")` opens the address in the current tab, as a link does. It opens no window, so it needs no active gesture and can follow the answer to a request.
+`openURL(url, target="_self")` opens the address in the current tab. It opens no window, so it needs no active gesture and can follow the answer to a request.
 
 ```contract
 type Checkout = { url: string }
@@ -111,10 +111,11 @@ component App:
 
 - `follow` does not run for a request that `cancel` ended, for one that a second Continue replaced, or after the component that declares `order` has left the screen. In an app with routes, declare the mutation in a component that only the checkout page shows.
 - The address passes the same checks as for a new tab. Any `https://` host passes, so let your server choose the address.
+- An address of your own site loads from the server, also where the app has a route for it. To move inside the app, set its router, as in `nav = push(nav, "/cart")`.
 - With an `id`, that element's `change` receives `"failed"` if the address is refused and `"opened"` if the browser took it. `"opened"` does not say that the page loaded or that anybody paid.
-- Every other host opens the address as `openURL` without `target` does. There, iOS and macOS answer the `id`. Android and Windows refuse a call with one, and Linux opens the address without an answer.
+- Every other host opens the address as `openURL` without `target` does. Only iOS and macOS answer an `id` there, so leave it out in an app that you share with Android, Windows or Linux.
 - `target` takes `"_self"` or `"_blank"`, written out. `"_blank"` is the default.
-- A build with `--embed` refuses `target="_self"`, because the page around the app belongs to another site and can hold unsaved work.
+- A build with `--embed` or `--fragment` refuses `target="_self"`, because the page around the app is not the app's own and can hold unsaved work.
 
 ### Trusted browser sources
 

@@ -29,20 +29,24 @@ fn only_a_page_that_moves_itself_carries_the_script() {
 }
 
 #[test]
-fn an_embed_leaves_the_page_around_it() {
+fn an_app_inside_another_page_leaves_that_page() {
     let app = app("openURL(url, target=\"_self\")");
-    let build = crate::Build {
+    let build = |fragment| crate::Build {
         app: app.path().into(),
         out: app.path().join("out"),
         development: false,
-        fragment: None,
+        fragment,
     };
-    let built = crate::build_embed(&build, &crate::EmbedBuild::default());
-    let why = serde_json::to_string(&built).unwrap();
-    assert!(
-        built.exit_code != 0 && why.contains("An embed cannot replace the page"),
-        "{why}"
-    );
+    for built in [
+        crate::build_embed(&build(None), &crate::EmbedBuild::default()),
+        crate::build(&build(Some("root".into()))),
+    ] {
+        let why = serde_json::to_string(&built).unwrap();
+        assert!(
+            built.exit_code != 0 && why.contains("cannot replace the page that holds it"),
+            "{why}"
+        );
+    }
 }
 
 #[test]

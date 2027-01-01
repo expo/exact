@@ -29,7 +29,7 @@ component App:
   action next:
     count = count + 1
   view:
-    column:
+    column navigationKey=\`\${top(nav).id}\` navigate=visit:
       button "Next" press=next
       text \`\${count}\` testId="count"
       if top(nav).name == "home":
@@ -61,10 +61,11 @@ component Cart:
 `;
 const bad = ['javascript:alert(1)', 'java\nscript:alert(1)', 'data:text/html,hi', 'checkout', '//pay.example.com/1',
   'https://user:word@pay.example.com/1', 'ht\ttps://pay.example.com/1'];
-// The browser stays on the page when an address answers 204.
-const addresses = [...bad, 'https://pay.example.com/empty', '/cart'];
+// The browser stays on the page when an address answers 204. The app has a page for the last
+// address, and the one before it belongs to the server.
+const addresses = [...bad, 'https://pay.example.com/empty', '/pay/start', '/cart'];
 
-const {publish} = publishedPages('chromium');
+const {publish, published: pages} = publishedPages('chromium');
 let sites;
 // The engines share the two builds.
 const published = () => sites ??= [[], ['--dev']].map(flags =>
@@ -81,6 +82,29 @@ for (const engine of ['chromium', 'firefox', 'webkit']) {
   }, 120000);
 }
 
+// In a release this page has no route session.
+pages('an address opens from a page whose route never changes', 'open-here-still', `routes nav:
+  home "/" render=build
+  cart "/cart" render=build
+  notfound render=build
+component App:
+  state count = 0
+  action next:
+    count = count + 1
+  action open:
+    openURL("/cart", target="_self")
+  view:
+    column:
+      button "Next" press=next
+      button "Open" press=open
+      text \`\${count}\` testId="count"
+`, '/', async page => {
+  await press(page, 'Next');
+  await press(page, 'Open');
+  await page.waitForURL('**/cart');
+  expect(await page.getByTestId('count').textContent()).toBe('0');
+});
+
 async function visit(browser, site) {
   const table = await Bun.file(join(site, 'routes.json')).json();
   // Each journey has a browser context of its own, and may not open another page in it.
@@ -88,6 +112,7 @@ async function visit(browser, site) {
     const context = await browser.newContext(), errors = [], asked = [], paid = [];
     await context.route('https://app.test/**', route => {
       const {pathname} = new URL(route.request().url());
+      if (pathname === '/pay/start') return route.fulfill({contentType: 'text/html', body: '<h1>Start</h1>'});
       return route.fulfill({path: join(site, /\.\w+$/.test(pathname) ? pathname : documentFor(table, pathname).document)});
     });
     await context.route('https://api.example.com/**', route => { asked.push(route); });
@@ -164,7 +189,18 @@ async function visit(browser, site) {
       await press(page, `Open ${bad.length}`);
       await heard('opened');
       await press(page, `Open ${bad.length + 1}`);
-      await page.waitForURL('https://app.test/cart');
+      await page.getByRole('heading', {name: 'Start'}).waitFor();
+    }),
+    journey('/', async ({page}) => {
+      await press(page, 'Next');
+      await press(page, `Open ${bad.length + 2}`);
+      await page.getByRole('button', {name: 'Continue'}).waitFor();
+      // A new document starts over, and a link of the app keeps its state.
+      expect(await page.getByTestId('count').textContent()).toBe('0');
+      await press(page, 'Next');
+      await page.getByRole('link', {name: 'Home'}).click();
+      await page.getByRole('link', {name: 'Cart'}).waitFor();
+      expect(await page.getByTestId('count').textContent()).toBe('1');
     }),
   ]);
 }

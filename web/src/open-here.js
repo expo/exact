@@ -3,8 +3,13 @@ function openHere([raw/*answer{*/,id/*}else{*//*}answer*/]/*answer{*/,key/*}else
   /*answer{*/let value='opened';
   /*}else{*//*}answer*/try{
     /*address*/
-    location.assign(url.href);
-  }catch{
+    /*routed{*/// The server answers this address, also where the app has a route for it. A page
+    // without a route session takes no navigation over.
+    const session=typeof publishing==='number';
+    if(session)publishing++;
+    try{location.assign(url.href);}finally{if(session)publishing--;}
+    /*}else{*/location.assign(url.href);
+  /*}routed*/}catch{
     /*answer{*/value='failed';
     /*}else{*//*}answer*/console.warn('openURL did nothing. Pass a whole http or https URL.');
   }

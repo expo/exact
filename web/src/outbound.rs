@@ -103,6 +103,7 @@ pub(crate) fn script(plan: &Plan) -> String {
     if selection.open_here {
         let source = with_address(include_str!("open-here.js"));
         let source = select_template(&source, "answer", selection.open_here_answer);
+        let source = select_template(&source, "routed", plan.router.is_some());
         files += &crate::events::compact_script(&source);
     }
     let sends = crate::commands::sends_share(plan);
