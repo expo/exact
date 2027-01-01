@@ -398,11 +398,23 @@ impl<const SELECT: u32> Sites<SELECT> {
             side(sides, exact_scene::Site::new(node, site.declaration));
         }
         #[cfg(all(exact_native, any(exact_host_appkit, target_os = "ios")))]
-        if presentation.grouped_edges != 0 {
-            let mut record = exact_scene::Site::new(node, site.declaration);
-            record.grouped_edges =
-                helpers::grouped_edges(presentation.grouped_edges, computed_style.as_deref());
-            side(sides, record);
+        {
+            let edges = presentation.grouped_edges;
+            // A plain radio row need not link the presentation reader. The
+            // development host still needs its requirement at the point of fallback.
+            #[cfg(exact_preview_clock)]
+            let edges = if row.properties.string(StringProperty::SemanticTag)
+                == Some("segmented-control")
+            {
+                edges | (1 << 16)
+            } else {
+                edges
+            };
+            if edges != 0 {
+                let mut record = exact_scene::Site::new(node, site.declaration);
+                record.grouped_edges = helpers::grouped_edges(edges, computed_style.as_deref());
+                side(sides, record);
+            }
         }
         #[cfg(exact_geometry_observers)]
         input::observations::project(&self.plan, site.declaration, core, row, node, sides);
