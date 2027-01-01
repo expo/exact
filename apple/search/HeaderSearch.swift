@@ -38,7 +38,7 @@ final class SearchEvents: NSObject, UISearchBarDelegate, UISearchControllerDeleg
   var disabledObservation: NSKeyValueObservation?
   weak var editor: UISearchTextField?
   private weak var bar: UISearchBar?
-  private var lineObservation: NSKeyValueObservation?
+  private var fittedLine: (font: UIFont, resize: NSKeyValueObservation)?
 
   var nativeTraits: (keyboard: UIKeyboardType, correction: UITextAutocorrectionType)?
   fileprivate var origin: SearchListOrigin?
@@ -52,13 +52,21 @@ final class SearchEvents: NSObject, UISearchBarDelegate, UISearchControllerDeleg
   // Removing a mark can commit a draft without a search bar text change.
   private var composition: CFRunLoopObserver?
 
+  private func setHeight(
+    _ height: CGFloat, on field: UISearchTextField, from base: NSParagraphStyle
+  ) {
+    let style = base.mutableCopy() as! NSMutableParagraphStyle
+    style.minimumLineHeight = height
+    setFieldParagraph(field as UITextField, style)
+  }
+
   func fitLine(resized: Bool = false) {
     guard let bar, let field = editor, field === bar.searchTextField,
       field.markedTextRange == nil, let font = field.font
     else { return }
     let empty = !field.hasText
     let ink = field.fieldInk(font, empty: empty)
-    guard ink.height > 0 || lineObservation != nil else { return }
+    guard ink.height > 0 || fittedLine != nil else { return }
     let height = empty ? 0 : ink.height
     let base = field.defaultTextAttributes[.paragraphStyle] as? NSParagraphStyle ?? .default
     // UIKit rewrites token attachments as plain characters when the paragraph changes.
@@ -74,37 +82,42 @@ final class SearchEvents: NSObject, UISearchBarDelegate, UISearchControllerDeleg
       }
     }
     if changed {
-      let style = base.mutableCopy() as! NSMutableParagraphStyle
-      style.minimumLineHeight = height
-      setFieldParagraph(field as UITextField, style)
-    } else if !resized && height > 0 && lineObservation != nil
+      setHeight(height, on: field, from: base)
+    } else if !resized && height > 0 && fittedLine?.font == font
       && field.contentVerticalAlignment == .fill
     {
       return
     }
     guard ink.height > 0 else {
-      lineObservation = nil
+      fittedLine = nil
       field.contentVerticalAlignment = .center
       bar.searchTextPositionAdjustment.vertical = 0
       return
     }
-    if lineObservation == nil {
-      lineObservation = field.layer.observe(\.bounds, options: [.old, .new]) {
+    if fittedLine?.font != font {
+      let resize = field.layer.observe(\.bounds, options: [.old, .new]) {
         [weak self] _, change in
         guard change.oldValue?.height != change.newValue?.height else { return }
         MainActor.assumeIsolated { self?.fitLine(resized: true) }
       }
+      fittedLine = (font, resize)
     }
 
     // Fill gives the query the full editor to scroll in. The compact toolbar also clips
     // the hint. Align the empty caret lower so we can move the hint's drawing area up.
     let shift = ceil(ink.height - font.lineHeight)
     let compact = field.bounds.height < font.lineHeight + 2 * shift
-    field.contentVerticalAlignment = .center
-    let origin = field.caretRect(for: field.endOfDocument).minY
-    field.contentVerticalAlignment = empty ? (compact ? .bottom : .center) : .fill
-    let delta = origin - field.caretRect(for: field.endOfDocument).minY
-    bar.searchTextPositionAdjustment.vertical = delta - field.lineRise(height, font)
+    var delta: CGFloat = 0
+    if field.contentVerticalAlignment != .center { field.contentVerticalAlignment = .center }
+    if !empty || compact {
+      let origin = field.caretRect(for: field.endOfDocument).minY
+      field.contentVerticalAlignment = empty ? .bottom : .fill
+      delta = origin - field.caretRect(for: field.endOfDocument).minY
+    }
+    let offset = delta - field.lineRise(height, font)
+    if bar.searchTextPositionAdjustment.vertical != offset {
+      bar.searchTextPositionAdjustment.vertical = offset
+    }
 
     guard empty, let hint = field.attributedPlaceholder else { return }
     // UIKit centers the hint independently. Balance the space above and below its baseline.
@@ -148,9 +161,17 @@ final class SearchEvents: NSObject, UISearchBarDelegate, UISearchControllerDeleg
       retireSuggestions(host, editor)
       host.forgetMarkedRange(editor)
     }
-    if lineObservation != nil {
+    if fittedLine != nil {
+      fittedLine = nil
       bar?.searchTextPositionAdjustment.vertical = 0
-      lineObservation = nil
+      // UIKit can return this editor when search moves back from the toolbar.
+      editor?.contentVerticalAlignment = .center
+      if let editor, editor.markedTextRange == nil,
+        let base = editor.defaultTextAttributes[.paragraphStyle] as? NSParagraphStyle,
+        base.minimumLineHeight != 0
+      {
+        setHeight(0, on: editor, from: base)
+      }
     }
     bar = nil
     disabledObservation = nil
