@@ -5,16 +5,19 @@ use crate::a11y_merge::{
 };
 use crate::button_spinner::{narrow_progress, spinner_as_image};
 use crate::components_styles::free_names;
+use crate::repeats::Repeats;
 use contract_syntax::{Attr, BinOp, Component, Expanded, Expr, File, Node, Span, VisitSpans};
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 
 /// Whether an element in the view takes its name or its description from other elements.
-pub(crate) fn has_reference(nodes: &[Node], describes: bool) -> bool {
-    Node::walk(nodes).any(|node| {
-        matches!(node, Node::Element { attrs, .. } if attr(attrs, "aria-labelledby").is_some()
-            || describes && attr(attrs, "aria-describedby").is_some())
-    })
+pub(crate) fn has_reference(full: &Expanded, describes: bool) -> bool {
+    crate::repeats::held(full).any(|node| refers(node, describes))
+}
+
+fn refers(node: &Node, describes: bool) -> bool {
+    matches!(node, Node::Element { attrs, .. } if attr(attrs, "aria-labelledby").is_some()
+        || describes && attr(attrs, "aria-describedby").is_some())
 }
 
 /// Whether the host reads a description from `aria-description` alone.
@@ -26,7 +29,7 @@ impl crate::Lowerer<'_> {
     pub(super) fn scene_view<'n>(&self, nodes: &'n [Node]) -> Cow<'n, [Node]> {
         let describes = describes(self.cx.shortcut_platform);
         let mut view = Cow::Borrowed(nodes);
-        if self.cx.native_scene && has_reference(nodes, describes) {
+        if self.cx.native_scene && Node::walk(nodes).any(|node| refers(node, describes)) {
             bind(
                 view.to_mut(),
                 0,
@@ -50,7 +53,7 @@ impl crate::Lowerer<'_> {
         full: &Expanded,
     ) -> BTreeSet<String> {
         let describes = describes(self.cx.shortcut_platform);
-        if kept.is_empty() || !self.cx.native_scene || !has_reference(&full.root.view, describes) {
+        if kept.is_empty() || !self.cx.native_scene || !has_reference(full, describes) {
             return BTreeSet::new();
         }
         Calls::read(called, kept, full, describes).apart
@@ -62,7 +65,7 @@ impl crate::Lowerer<'_> {
 /// expanded. The page has one call of such a component expanded, which shows the IDs that the body
 /// writes, but not those that the other calls pass.
 pub(crate) fn is_hidden(file: &File, full: &Expanded, describes: bool) -> bool {
-    if full.unexpanded.is_empty() || !has_reference(&full.root.view, describes) {
+    if full.unexpanded.is_empty() || !has_reference(full, describes) {
         return false;
     }
     let called = reached(file, &full.unexpanded);
@@ -706,11 +709,11 @@ fn words(mut text: Expr, span: Span) -> Expr {
     for space in ["\t", "\r", "\n", "\x0c"] {
         text = Expr::Call(
             "replaceAll".into(),
-            vec![text, string(space), string(" ")],
+            vec![text, string(space), string(" ")].into(),
             span,
         );
     }
-    let list = Expr::Call("split".into(), vec![text, string(" ")], span);
+    let list = Expr::Call("split".into(), vec![text, string(" ")].into(), span);
     let word = "$word".to_string();
     let nonempty = Expr::Arrow {
         params: vec![word.clone()],
@@ -722,13 +725,14 @@ fn words(mut text: Expr, span: Span) -> Expr {
         )),
         span,
     };
-    let filtered = Expr::Call("filter".into(), vec![list, nonempty], span);
-    Expr::Call("join".into(), vec![filtered, string(" ")], span)
+    let filtered = Expr::Call("filter".into(), vec![list, nonempty].into(), span);
+    Expr::Call("join".into(), vec![filtered, string(" ")].into(), span)
 }
 
 /// `lower-repeated-id` warns once at each declaration of an ambiguous name or description ID.
-pub(crate) fn repeated(expanded: &Expanded, out: &mut Vec<crate::LowerError>) {
-    if !has_reference(&expanded.root.view, true) {
+pub(crate) fn repeated(expanded: &Expanded, repeats: &Repeats, out: &mut Vec<crate::LowerError>) {
+    let mut nodes = repeats.walk(&expanded.root.view);
+    if !nodes.any(|node| refers(node, true)) {
         return;
     }
     let (mut view, mut links) = (expanded.root.view.clone(), Vec::new());

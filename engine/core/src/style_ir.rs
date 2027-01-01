@@ -610,7 +610,7 @@ impl ComputedStyle {
     #[cfg(any(exact_native, exact_platform_paint))]
     pub(crate) fn repaint(&self, old: &Self, kind: crate::layout_seam::LayoutKind) -> bool {
         use crate::layout_seam::LayoutKind;
-        if self.platform_ink_changed(old) {
+        if self.platform_ink_changed(old) || self.border_width != old.border_width {
             return true;
         }
         if !cfg!(exact_native) {
@@ -904,7 +904,7 @@ impl ComputedStyle {
                 self.inherits &= !(1 << 9);
             }
             (P::LINE_HEIGHT, v) => {
-                self.text.start.set_leading(v)?;
+                self.text.set_leading(v)?;
                 self.inherits &= !64;
             }
             (P::WEIGHT, StyleValue::Keyword(k)) => {

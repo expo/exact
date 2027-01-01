@@ -1054,9 +1054,14 @@ open class ExactActivity : IconActivity() {
         }
         if (EXACT_LOCAL_CALLS) localCalls?.drainCalls(h, owner, { sessionHandle }, ::nowMs, Native.inFlightSeq(h) != 0L) { drainOwner() }
         val reqs = Native.takeHttpRequests(h)
-        if (reqs != null) {
-            httpCoordinator.tracker.noteInitialHttp()
-            for (r in HttpTransport.decodeRequestsFrame(reqs)) dispatchHttp(r)
+        val hasNewRequests = when {
+            reqs == null -> false
+            PICTURE_CACHE -> dispatchPictureFrame(reqs)
+            else -> {
+                httpCoordinator.tracker.noteInitialHttp()
+                for (r in HttpTransport.decodeRequestsFrame(reqs)) dispatchHttp(r)
+                true
+            }
         }
         val intents = try {
             Native.takeWindowIntents(h)
@@ -1099,7 +1104,7 @@ open class ExactActivity : IconActivity() {
         if (APP_CODE_DEV && delta != null && isPrimaryWindow) keptPage?.write(h)
         deadlineWake.syncOnOwner(h)
         if (WIDGET_VALUES && !activityResumed) saveWidgetValues(this, h)
-        val settled = httpCoordinator.tracker.isSettled(hasNewRequests = reqs != null)
+        val settled = httpCoordinator.tracker.isSettled(hasNewRequests)
         if (delta != null) {
             val headerBuf = ByteBuffer.wrap(delta).order(ByteOrder.LITTLE_ENDIAN)
             val rev = if (delta.size >= 13) headerBuf.long else 0L

@@ -1279,7 +1279,9 @@ impl LayoutJob {
             return asked_by;
         }
         let position = self.tree.style(node).position;
-        let positioned = matches!(position, Position::Absolute | Position::Fixed);
+        // A `display: contents` box is no box to place.
+        let positioned = matches!(position, Position::Absolute | Position::Fixed)
+            && self.tree.style(node).display != Display::Contents;
         let (mut inside, mut above) = (node, self.tree.parent(node)?);
         while positioned && !contains_positioned(&self.tree, above, inside, position) {
             slices.charge().await;
@@ -1291,8 +1293,10 @@ impl LayoutJob {
         Some(above)
     }
 
-    /// For `boxes` that go between lines and a flex container or grid: forgets what the inline ones
-    /// answered, as an edit in a span does not reach its answers. Looks into `display: contents`.
+    /// For `boxes` that go between lines and a flex container or grid, or whose parent becomes a
+    /// span or ends being one: forgets who asked them, as another box may from now on, and what the
+    /// inline ones answered, as an edit in a span does not reach its answers. Looks into
+    /// `display: contents`, but not into spans: lines laid out again ask the boxes in them anew.
     pub(super) fn forget_spans(&mut self, mut boxes: Vec<NodeKey>) {
         while let Some(key) = boxes.pop() {
             let display = self.tree.style(key).display;
@@ -1300,8 +1304,8 @@ impl LayoutJob {
                 boxes.extend_from_slice(self.tree.children(key));
             } else if display == Display::Inline {
                 self.touch_local_with_undo(key);
-                self.forget_parent_run(key);
             }
+            self.forget_parent_run(key);
         }
     }
 

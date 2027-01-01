@@ -9,6 +9,7 @@ use exact_toolchain_api::{plan_host_target, HostEnvironment, ReleasePlatform, Ta
 use exact_windows_api as api;
 use serde_json::json;
 use std::{
+    cell::RefCell,
     collections::BTreeSet,
     fs, io,
     path::{Path, PathBuf},
@@ -365,7 +366,19 @@ pub(super) fn compile_with(
     testing: bool,
     portable: bool,
 ) -> Result<Package, String> {
-    let compiled = contract::CompileSession::new()
+    let mut session = contract::CompileSession::new();
+    compile_in(&mut session, root, dev, testing, portable)
+}
+
+/// As [`compile_with`], in a session that lasts from one save to the next.
+fn compile_in(
+    session: &mut contract::CompileSession,
+    root: &Path,
+    dev: bool,
+    testing: bool,
+    portable: bool,
+) -> Result<Package, String> {
+    let compiled = session
         .compile_path_ported_for_target(&root.join("app.contract"), "windows")
         .map_err(|errors| contract::format_compile_errors(&errors))?;
     let contract::PortCompiled::Ordinary(mut plan, map) = compiled else {
@@ -383,6 +396,9 @@ pub(super) fn compile_with(
     let app_code = stage::check_app_code(root, exact_library_build::Host::Windows, &plan)?;
     let mut app = api::describe(root, dev)?;
     if let Some(code) = app_code.as_ref().filter(|c| c.used) {
+        if portable && root.join("app.swift").is_file() {
+            return Err("app.swift needs the Swift runtime DLLs beside the program. Choose a folder for --out so the release includes them.".into());
+        }
         app.app_code = Some(
             api::AppCode::new(code.sends_http, code.owned.clone())
                 .with_services(code.service_names()),
@@ -598,11 +614,12 @@ fn publish(
     }
     let mut old = None;
     if dest.exists() {
+        let swift = dest.join(api::APP_CODE_FILE).is_file() && dest.join("swiftCore.dll").is_file();
         let ours = |entry: &fs::DirEntry| {
             let name = entry.file_name();
             let file = entry.file_type().is_ok_and(|kind| kind.is_file());
             let known = name == PACKAGE || name == program;
-            file && (known || is_library(name.as_encoded_bytes()))
+            file && (known || is_library(name.as_encoded_bytes(), swift))
         };
         let entries: Result<Vec<_>, _> = fs::read_dir(dest).and_then(|all| all.collect());
         let entries = entries.map_err(|e| format!("{}: {e}", dest.display()))?;
@@ -652,9 +669,47 @@ fn publish(
     })
 }
 
-/// Whether `file` is the library of a module, which lies beside the program.
-fn is_library(file: &[u8]) -> bool {
+/// Only a Swift build owns these runtime files. Other DLLs may belong to the user.
+fn is_library(file: &[u8], swift: bool) -> bool {
     if file == b"surface.dll" || file == api::APP_CODE_FILE.as_bytes() {
+        return true;
+    }
+    if swift
+        && [
+            "swiftCore",
+            "swiftCRT",
+            "swiftDispatch",
+            "swiftObservation",
+            "swiftSynchronization",
+            "swiftSwiftOnoneSupport",
+            "swiftWinSDK",
+            "swift_Concurrency",
+            "swift_RegexParser",
+            "swiftRegexBuilder",
+            "swift_StringProcessing",
+            "swiftDistributed",
+            "swiftCoreFoundation",
+            "swiftCxx",
+            "swiftCxxStdlib",
+            "swift_Differentiation",
+            "dispatch",
+            "BlocksRuntime",
+            "Foundation",
+            "FoundationNetworking",
+            "FoundationXML",
+            "FoundationEssentials",
+            "FoundationInternationalization",
+            "_FoundationICU",
+            "MSVCP140",
+            "VCRUNTIME140",
+            "VCRUNTIME140_1",
+        ]
+        .iter()
+        .any(|name| {
+            file.strip_suffix(b".dll")
+                .is_some_and(|stem| stem.eq_ignore_ascii_case(name.as_bytes()))
+        })
+    {
         return true;
     }
     let name = file.strip_prefix(desktop::PREFIX.as_bytes());
@@ -688,7 +743,9 @@ fn is_archive(bytes: &[u8], folder: &str) -> bool {
     };
     let mut files = list().unwrap_or_default();
     let one = files.windows(2).all(|pair| pair[0].0 == pair[1].0);
-    files.retain(|(_, file)| !file.is_empty() && !is_library(file));
+    let has = |name: &[u8]| files.iter().any(|(_, file)| *file == name);
+    let swift = has(api::APP_CODE_FILE.as_bytes()) && has(b"swiftCore.dll");
+    files.retain(|(_, file)| !file.is_empty() && !is_library(file, swift));
     files.sort_by_key(|(_, file)| *file != PACKAGE.as_bytes());
     matches!(files[..], [(home, package), (_, program)]
         if one && named(home, folder) && package == PACKAGE.as_bytes()
@@ -945,8 +1002,9 @@ fn develop(request: &Request) -> Result<(u64, Option<PathBuf>), String> {
     }
     platform()?;
     let root = &request.cwd;
+    let session = RefCell::new(contract::CompileSession::new());
     let compile = || {
-        let package = compile(root, true)?;
+        let package = compile_in(&mut session.borrow_mut(), root, true, false, false)?;
         let tool = package.tool(false)?;
         let output = root.join("target/exact-windows/dev");
         let dir = fs::create_dir_all(&output)
@@ -1061,7 +1119,7 @@ mod tests {
         assert_eq!(meter(&exe).unwrap()["product_path"], json!(exe));
         assert_eq!(
             meter(dir.path()).unwrap()["product_path"],
-            json!(dir.path().join("Meter/Meter.exe"))
+            json!(dir.path().join("Meter").join("Meter.exe"))
         );
         fs::write(&exe, b"original").unwrap();
         assert!(meter(&exe).unwrap_err().contains("unused"));
@@ -1371,6 +1429,23 @@ export function ask(token: string): string {
         assert!(holds_app(&with("Été/exact_module_meter.dll")));
         assert!(!holds_app(&with("Mail/exact_module_meter.dll")));
         assert!(!holds_app(&with("Été/meter.dll")));
+        assert!(!holds_app(&with("Été/swiftCore.dll")));
+        let swift = [
+            "Été/app.exact",
+            "Été/Été.exe",
+            "Été/exact_app_code.dll",
+            "Été/swiftCore.dll",
+            "Été/dispatch.dll",
+        ];
+        assert!(holds_app(&swift));
+        for runtime in ["Été/swiftRegexBuilder.dll", "Été/swift_Differentiation.dll"] {
+            let mut more = swift;
+            more[4] = runtime;
+            assert!(holds_app(&more), "{runtime}");
+        }
+        let mut foreign = swift;
+        foreign[4] = "Été/swiftNotes.dll";
+        assert!(!holds_app(&foreign));
         assert!(!holds_app(&with("Été/exact_module_meter/other.dll")));
         // `é` in code page 437, `メモ` in 932, and a quotation mark that became an apostrophe.
         assert!(named(b"Caf\x82", "Café") && named(b"\x83\x81\x83\x82", "メモ"));

@@ -199,6 +199,7 @@ pub(crate) struct Motion {
     cancel_press: bool,
     /// The names of the drag timelines.
     pub(crate) drags: BTreeSet<String>,
+    pub(crate) knee_range: bool,
     swipe_haptic: bool,
     retune: bool,
 }
@@ -504,6 +505,7 @@ impl Motion {
             }
         }
         motion.drags = contract::drags::dragged(plan);
+        motion.knee_range = !motion.drags.is_empty() && contract::drags::uses_knee_range(plan);
         for r in contract::drags::refusals(plan) {
             let site = format!("node:{}", r.node.0);
             let refusal = diagnostic::refusal(diagnostic::STATIC, r.message, r.hint);
@@ -544,13 +546,18 @@ impl Motion {
                 !plan.disabled_fieldsets().is_empty(),
             );
             for (choice, selected) in [
+                // Inside choices of `drag` and `rules`.
+                ("kneeRange", motion.knee_range),
                 // Inside a choice of `surface`.
                 ("drag", !motion.drags.is_empty()),
                 // Inside choices of `rules`.
                 ("knee", motion.cancel_press),
                 ("haptic", motion.swipe_haptic),
                 // Inside choices of `surface` and `percent`.
-                ("rules", motion.cancel_press || motion.swipe_haptic),
+                (
+                    "rules",
+                    motion.cancel_press || motion.swipe_haptic || motion.knee_range,
+                ),
                 ("liveKnee", motion.retune && motion.percent_knee),
                 ("retune", motion.retune),
                 ("surface", motion.surface),
@@ -880,7 +887,7 @@ fn locate_motion_wasm(_app: &Path, motion: &Motion) -> Result<Vec<u8>, String> {
 
 /// Runtime helper guarding dynamic motion CSS values against declaration/URL/escape injection
 /// (`LLP 1191` D2.4, `LLP 1241` D4).
-pub(crate) const DYNAMIC_STYLE_HELPER_JS: &str = "function $mcss(p,v,u){if(v==null||v==='')return '';const s=u&&typeof v==='number'?v+u:String(v);if(s.length>256||/[\\\\;{}<>]|[\\x00-\\x1f\\x7f]|url\\s*\\(|image-set\\s*\\(|@import|expression\\s*\\(|javascript:|data:|\\/\\*/i.test(s))return '';return p+':'+s+';';}";
+pub(crate) const DYNAMIC_STYLE_HELPER_JS: &str = "function $mcss(p,v,u){if(v==null||v==='')return '';if(typeof v==='number'&&(!Number.isFinite(v)||v<0&&p==='height'))throw Error('Invalid '+p);const s=u&&typeof v==='number'?v+u:String(v);if(s.length>256||/[\\\\;{}<>]|[\\x00-\\x1f\\x7f]|url\\s*\\(|image-set\\s*\\(|@import|expression\\s*\\(|javascript:|data:|\\/\\*/i.test(s))return '';return p+':'+s+';';}";
 
 /// The gesture module and the engine it fetches as it starts.
 pub(crate) fn addresses(plan: &Plan) -> Option<(String, String)> {

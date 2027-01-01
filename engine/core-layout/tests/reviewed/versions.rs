@@ -16,6 +16,8 @@ use std::collections::BTreeMap;
 
 const CHOOSES: (StylePropId, StyleValue) = (StylePropId::VIEW_THAT_FITS, StyleValue::Keyword(1));
 
+type Declared = (StylePropId, StyleValue);
+
 fn width(units: i32) -> (StylePropId, StyleValue) {
     (StylePropId::WIDTH, px(units))
 }
@@ -558,6 +560,126 @@ fn a_box_as_wide_as_its_first_version_settles() {
     }
 }
 
+/// The work of a new page and of a resize to `wide`. In a row that centers it, a box with the style
+/// `title` has a first version with an inset, which holds a box of `content` and one 60 wide.
+fn work_in_the_middle(wide: i32, title: &[Declared], content: &[Declared]) -> [usize; 2] {
+    let mut s = session_with_inset();
+    let ids = s.turn(|t| {
+        let root = t.layout_node("", None, LayoutKind::Container, window(wide), site(&[]))?;
+        let mut add = |parent, style: &[_]| {
+            t.layout_node("", Some(parent), LayoutKind::Container, NONE, site(style))
+        };
+        let center = (StylePropId::JUSTIFY, StyleValue::Keyword(3));
+        let flex = (StylePropId::DISPLAY, StyleValue::Display(Display::Flex));
+        let row = add(root, &[flex, center])?;
+        let chooses = add(row, title)?;
+        let first = add(chooses, &[(StylePropId::PAD_LEFT, INSET)])?;
+        add(first, content)?;
+        add(first, &[width(60), height(10)])?;
+        Ok([root, first, add(chooses, &[height(5)])?])
+    });
+    let root = ids.unwrap()[0];
+    let new = s.layout_counters().solver_work;
+    s.turn(|t| t.constrain_root(root, window(wide + 10)))
+        .unwrap();
+    s.turn(|t| t.constrain_root(root, window(wide))).unwrap();
+    [new, s.layout_counters().solver_work].map(|work| work as usize)
+}
+
+/// The box moves by half of its padding, which grows in steps of 15, 7.5, 3.75 and so on, to 30.
+#[test]
+fn a_box_in_the_middle_settles_in_a_few_layouts() {
+    for title in [&[][..], &[CHOOSES]] {
+        let [once, _] = work_in_the_middle(300, title, &[height(10)]);
+        for work in work_in_the_middle(130, title, &[height(10)]) {
+            assert!(work <= 6 * once, "{work} against {once} without an inset");
+        }
+    }
+}
+
+/// The inset of the content changes the steps of the one around it, until both are at their end.
+/// Taking an end from such steps would only add a layout.
+#[test]
+fn insets_that_change_each_other_settle_without_another_layout() {
+    let content = [height(10), width(60), (StylePropId::PAD_LEFT, INSET)];
+    let [once, _] = work_in_the_middle(300, &[], &content);
+    let [work, _] = work_in_the_middle(80, &[], &content);
+    assert!(work <= 5 * once, "{work} against {once} without an inset");
+}
+
+/// The margin moves the box out of its inset, and without the inset it is back. The same two rounds
+/// follow each other until the limit, so they are laid out once.
+#[test]
+fn a_box_that_goes_to_and_fro_settles_in_a_few_layouts() {
+    let works = |safe: i32| {
+        let mut s = session_with_inset();
+        let mut env = LayoutEnv {
+            safe_area: [0., 0., 0., safe as f32],
+            viewport: [200., 400.],
+            ..Default::default()
+        };
+        s.turn(|t| t.set_layout_env(env)).unwrap();
+        let ids = s.turn(|t| {
+            let root = t.layout_node("", None, LayoutKind::Container, window(200), site(&[]))?;
+            let margin = [(StylePropId::MARGIN_LEFT, INSET), height(10)];
+            let id = t.layout_node("", Some(root), LayoutKind::Container, NONE, site(&margin))?;
+            Ok([root, id])
+        });
+        let [root, id] = ids.unwrap();
+        let new = s.layout_counters().solver_work;
+        env.viewport[0] = 210.;
+        s.turn(|t| {
+            t.set_layout_env(env)?;
+            t.constrain_root(root, window(210))
+        })
+        .unwrap();
+        assert_eq!(rect(&s, id).x, safe * 64);
+        [new, s.layout_counters().solver_work]
+    };
+    let ([new_once, kept_once], [new, kept]) = (works(0), works(50));
+    assert!(new <= 6 * new_once && kept <= 11 * kept_once);
+}
+
+/// The first version grows to its inset, is too wide with it, is hidden and measured without it, and
+/// grows again. That ends when it is as wide as before. A kept page begins with the hidden version and
+/// a new one without insets, so an end must be found as early in both.
+#[test]
+fn a_version_that_grows_too_wide_settles_in_a_kept_page_too() {
+    let mut s = session_with_inset();
+    let ids = s.turn(|t| {
+        let root = t.layout_node("", None, LayoutKind::Container, window(240), site(&[]))?;
+        let mut add = |parent, style: &[_]| {
+            t.layout_node("", Some(parent), LayoutKind::Container, NONE, site(style))
+        };
+        let center = (StylePropId::JUSTIFY, StyleValue::Keyword(3));
+        let flex = (StylePropId::DISPLAY, StyleValue::Display(Display::Flex));
+        let row = add(root, &[flex, center])?;
+        let chooses = add(row, &[CHOOSES])?;
+        let first = add(chooses, &[(StylePropId::PAD_LEFT, INSET)])?;
+        add(first, &[width(150), height(10)])?;
+        let ids = [root, first, add(chooses, &[height(10)])?];
+        add(
+            row,
+            &[width(44), (StylePropId::MIN_WIDTH, px(44)), height(10)],
+        )?;
+        Ok(ids)
+    });
+    let ids = ids.unwrap();
+    assert_eq!(shown(&s, ids), LAST);
+    let new = s.layout_counters().solver_work;
+    s.turn(|t| {
+        t.set_layout_env(LayoutEnv {
+            safe_area: [50., 20., 0., 50.],
+            viewport: [200., 400.],
+            ..Default::default()
+        })
+    })
+    .unwrap();
+    assert_eq!(shown(&s, ids), LAST);
+    let kept = s.layout_counters().solver_work;
+    assert!(kept <= new, "{kept} against {new} for a new page");
+}
+
 /// The row runs from the right, so the padding of the first version takes the box further into the
 /// safe area, by 8 in each round. It is too wide only in the last round but one before the limit.
 #[test]
@@ -745,6 +867,237 @@ fn a_limit_of_a_version_does_not_follow_the_box() {
             let case = (own, property, value, wide);
             assert_eq!(shown(&s, ids), version, "{case:?}");
         }
+    }
+}
+
+/// A panel in a column is as high as its small version. Its own height does not tell when what is
+/// around it leaves more room.
+#[test]
+fn a_box_as_high_as_its_version_sees_new_room_around_it() {
+    let vertical = (StylePropId::VIEW_THAT_FITS, StyleValue::Keyword(2));
+    let column = [
+        (
+            StylePropId::DISPLAY,
+            StyleValue::Display(exact_core::style_ir::Display::Flex),
+        ),
+        (
+            StylePropId::FLEX_DIRECTION,
+            StyleValue::FlexDirection(exact_core::style_ir::FlexDirection::Column),
+        ),
+    ];
+    let of = |more: &[Declared]| [&column[..], more].concat();
+    let padding = (StylePropId::PAD_BOTTOM, px(40));
+    let small = [20, 0, 20];
+    for (edited, new, seen) in [
+        (1, of(&[height(100)]), [50, 50, 0]),
+        (1, of(&[height(140), padding]), [50, 50, 0]),
+        (5, vec![height(5)], [50, 50, 0]),
+        (6, vec![height(20)], small),
+        (3, vec![height(25)], [25, 25, 0]),
+    ] {
+        let (mut s, ids) = blocks(&[
+            (0, LayoutKind::Container, &of(&[height(100), padding])),
+            (
+                1,
+                LayoutKind::Container,
+                &[vertical, (StylePropId::MIN_HEIGHT, px(0))],
+            ),
+            (2, LayoutKind::Container, &[height(50)]),
+            (2, LayoutKind::Container, &[height(20)]),
+            (1, LayoutKind::Container, &[height(35)]),
+            (5, LayoutKind::Container, &[height(10)]),
+            (0, LayoutKind::Container, &[height(20)]),
+            (7, LayoutKind::Container, &[height(10)]),
+        ]);
+        let heights = |s: &CoreSession| [2, 3, 4].map(|i| rect(s, ids[i]).height / 64);
+        assert_eq!(heights(&s), small);
+        s.turn(|t| t.set_layout_style(ids[edited], site(&new)))
+            .unwrap();
+        assert_eq!(heights(&s), seen, "box {edited}, {new:?}");
+        // The same again and an edit elsewhere start no new choice.
+        for (id, style) in [(ids[edited], site(&new)), (ids[8], site(&[height(5)]))] {
+            s.turn(|t| t.set_layout_style(id, style)).unwrap();
+            assert_eq!(heights(&s), seen);
+            let work = s.layout_counters().solver_work;
+            assert!(work < 20, "box {edited}: {work}");
+        }
+    }
+}
+
+/// Flex boxes alone stand between the box and a header. An edit of the header moves the frame around
+/// the box, and a height of its own keeps the room in that frame.
+#[test]
+fn a_box_in_a_frame_of_its_own_height_ignores_an_edit_outside_it() {
+    let vertical = (StylePropId::VIEW_THAT_FITS, StyleValue::Keyword(2));
+    let column = [
+        (
+            StylePropId::DISPLAY,
+            StyleValue::Display(exact_core::style_ir::Display::Flex),
+        ),
+        (
+            StylePropId::FLEX_DIRECTION,
+            StyleValue::FlexDirection(exact_core::style_ir::FlexDirection::Column),
+        ),
+    ];
+    let of = |more: &[Declared]| [&column[..], more].concat();
+    let padding = (StylePropId::PAD_BOTTOM, px(10));
+    let whole = (StylePropId::BOX_SIZING, StyleValue::Keyword(1));
+    for frame in [vec![height(40), padding], vec![height(50), padding, whole]] {
+        let (mut s, ids) = blocks(&[
+            (0, LayoutKind::Container, &of(&[height(200)])),
+            (1, LayoutKind::Container, &[height(20)]),
+            (1, LayoutKind::Container, &of(&frame)),
+            (
+                3,
+                LayoutKind::Container,
+                &[vertical, (StylePropId::MIN_HEIGHT, px(0))],
+            ),
+            (4, LayoutKind::Container, &[height(50)]),
+            (4, LayoutKind::Container, &[height(20)]),
+        ]);
+        let heights = |s: &CoreSession| [4, 5, 6].map(|i| rect(s, ids[i]).height / 64);
+        assert_eq!(heights(&s), [20, 0, 20]);
+        for tall in [30, 10] {
+            s.turn(|t| t.set_layout_style(ids[2], site(&[height(tall)])))
+                .unwrap();
+            assert_eq!(heights(&s), [20, 0, 20]);
+            let work = s.layout_counters().solver_work;
+            assert!(work < 20, "{frame:?}: {work}");
+        }
+    }
+}
+
+/// The box shrinks beside one that is as high as the column, so each version offers it another
+/// height. It needs every layout that a choice may take, also when it starts again.
+#[test]
+fn a_box_that_starts_again_ends_as_on_a_new_page() {
+    let vertical = (StylePropId::VIEW_THAT_FITS, StyleValue::Keyword(2));
+    let column = |tall| {
+        [
+            (
+                StylePropId::DISPLAY,
+                StyleValue::Display(exact_core::style_ir::Display::Flex),
+            ),
+            (
+                StylePropId::FLEX_DIRECTION,
+                StyleValue::FlexDirection(exact_core::style_ir::FlexDirection::Column),
+            ),
+            height(tall),
+        ]
+    };
+    let page = |tall| {
+        blocks(&[
+            (0, LayoutKind::Container, &column(tall)),
+            (
+                1,
+                LayoutKind::Container,
+                &[vertical, (StylePropId::MIN_HEIGHT, px(0))],
+            ),
+            (2, LayoutKind::Container, &[height(60)]),
+            (2, LayoutKind::Container, &[height(20)]),
+            (2, LayoutKind::Container, &[]),
+            (2, LayoutKind::Container, &[height(5)]),
+            (
+                1,
+                LayoutKind::Container,
+                &[(StylePropId::HEIGHT, StyleValue::Percent(10000))],
+            ),
+        ])
+    };
+    let rects =
+        |(s, ids): &(CoreSession, Vec<_>)| ids.iter().map(|&id| rect(s, id)).collect::<Vec<_>>();
+    let mut kept = page(200);
+    for tall in [220, 200, 100, 200] {
+        let id = kept.1[1];
+        kept.0
+            .turn(|t| t.set_layout_style(id, site(&column(tall))))
+            .unwrap();
+        assert_eq!(rects(&kept), rects(&page(tall)), "{tall}");
+    }
+}
+
+/// The first two versions take turns while the box shrinks, and it takes more than eight layouts
+/// until the second one stays.
+#[test]
+fn a_box_that_shrinks_ends_at_the_version_that_a_new_page_has() {
+    let column = [
+        (
+            StylePropId::DISPLAY,
+            StyleValue::Display(exact_core::style_ir::Display::Flex),
+        ),
+        (
+            StylePropId::FLEX_DIRECTION,
+            StyleValue::FlexDirection(exact_core::style_ir::FlexDirection::Column),
+        ),
+        height(60),
+    ];
+    let chooses = [
+        (StylePropId::VIEW_THAT_FITS, StyleValue::Keyword(2)),
+        (StylePropId::MIN_HEIGHT, px(0)),
+    ];
+    let page = |second| {
+        blocks(&[
+            (0, LayoutKind::Container, &column),
+            (1, LayoutKind::Container, &[height(40)]),
+            (1, LayoutKind::Container, &chooses),
+            (3, LayoutKind::Container, &[height(20)]),
+            (3, LayoutKind::Container, &[height(second)]),
+            (3, LayoutKind::Container, &[height(5)]),
+            (1, LayoutKind::Container, &[height(5)]),
+        ])
+    };
+    let heights =
+        |(s, ids): &(CoreSession, Vec<SlotId>)| [4, 5, 6].map(|i| rect(s, ids[i]).height / 64);
+    let mut kept = page(60);
+    assert_eq!(heights(&kept), [0, 0, 5]);
+    let id = kept.1[5];
+    kept.0
+        .turn(|t| t.set_layout_style(id, site(&[height(10)])))
+        .unwrap();
+    assert_eq!(heights(&kept), [0, 10, 0]);
+    assert_eq!(heights(&kept), heights(&page(10)));
+}
+
+/// Two boxes share a row. When the wide first version of one leaves, the other has room for its own.
+#[test]
+fn a_version_that_leaves_makes_room_in_the_box_beside_it() {
+    let row = (
+        StylePropId::DISPLAY,
+        StyleValue::Display(exact_core::style_ir::Display::Flex),
+    );
+    let (mut s, ids) = blocks(&[
+        (0, LayoutKind::Container, &[row]),
+        (1, LayoutKind::Container, &[CHOOSES]),
+        (2, LayoutKind::Container, &[width(60), height(10)]),
+        (2, LayoutKind::Container, &[height(5)]),
+        (1, LayoutKind::Container, &[CHOOSES]),
+        (5, LayoutKind::Container, &[width(200), height(10)]),
+        (5, LayoutKind::Container, &[width(40), height(5)]),
+        (5, LayoutKind::Container, &[height(5)]),
+    ]);
+    assert_eq!(rect(&s, ids[3]).height, 0);
+    s.turn(|t| t.remove(ids[6])).unwrap();
+    assert_eq!(rect(&s, ids[3]), in_px(0, 0, 60, 10));
+}
+
+/// The box is as high as the version that it shows, and higher while it measures the edited one. The
+/// other hidden version has not changed.
+#[test]
+fn an_edit_in_one_hidden_version_keeps_what_another_measured() {
+    let vertical = (StylePropId::VIEW_THAT_FITS, StyleValue::Keyword(2));
+    for edited in [3, 4] {
+        let (mut s, ids) = blocks(&[
+            (0, LayoutKind::Container, &[vertical]),
+            (1, LayoutKind::Container, &[height(20)]),
+            (1, LayoutKind::Container, &[height(30)]),
+            (1, LayoutKind::Container, &[height(40)]),
+            (1, LayoutKind::Container, &[height(5)]),
+        ]);
+        let heights = |s: &CoreSession| [1, 2, 3, 4, 5].map(|i| rect(s, ids[i]).height / 64);
+        assert_eq!(heights(&s), [20, 20, 0, 0, 0]);
+        s.turn(|t| t.set_layout_style(ids[edited], site(&[height(50)])))
+            .unwrap();
+        assert_eq!(heights(&s), [20, 20, 0, 0, 0], "version {edited}");
     }
 }
 

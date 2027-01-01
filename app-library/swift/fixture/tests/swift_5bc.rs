@@ -1,7 +1,7 @@
 //! Protocol and runtime tests for Swift 5b (WebSockets, streaming HTTP, uploads, transfers)
 //! and 5c (device packages, @MainActor Platform.mainThread cancellation, streams + backpressure +
 //! sendBlocking deadlock guard + zero-copy Bytes, and refresh) (LLP 1279 steps 5b, 5c).
-#![cfg(target_vendor = "apple")]
+#![cfg(exact_swift_fixture)]
 
 use exact_library_abi as abi;
 use exact_library_carrier::{
@@ -125,32 +125,20 @@ fn swift_5b_websocket_http_stream_upload_file_and_transfer() {
                 );
             }
             ServiceOp::WsRead { credits, .. } => {
-                read_granted += credits;
+                assert_eq!(credits, None);
+                read_granted += 1;
             }
             _ => panic!("unexpected ws op"),
         }
     }
     assert_eq!(seqs.len(), 2);
-    assert!(read_granted >= 1);
+    assert_eq!(read_granted, 1);
     replies.push_ws(
         opening,
         socket,
         WsEventWire::Message {
-            kind: abi::ws_kind::TEXT,
-            payload: Some(Table::new(b"m1")),
-        },
-    );
-    // Reader demands next message credit.
-    let ServiceOp::WsRead { credits, .. } = ops.recv_timeout(LONG).unwrap() else {
-        panic!("expected second WsRead");
-    };
-    assert!(credits >= 1);
-    replies.push_ws(
-        opening,
-        socket,
-        WsEventWire::Message {
-            kind: abi::ws_kind::TEXT,
-            payload: Some(Table::new(b"m2")),
+            kind: 0,
+            payload: Some(Table::new(b"\x01\x02\0\0\0m1\x01\x02\0\0\0m2")),
         },
     );
     let ServiceOp::WsClose { code, reason, .. } = ops.recv_timeout(LONG).unwrap() else {

@@ -492,7 +492,8 @@ impl TurnLog {
             .unwrap_or_default()
             .to_vec();
         #[cfg(not(exact_core_no_std))]
-        if self.frames.is_some() {
+        // A fixed text plan has neither slots nor resources to write.
+        if !cfg!(exact_text_root) && self.frames.is_some() {
             return self.with_held(_plan, kept);
         }
         kept
@@ -634,6 +635,14 @@ pub(super) struct Measured {
     pub(super) pressed: Option<(u32, Option<SlotId>)>,
 }
 
+#[cfg(exact_native)]
+#[derive(Default)]
+pub(super) struct KeyReceiver {
+    // A wake or scroll report may drain several keys before UIKit runs their callbacks.
+    #[cfg(all(exact_key_routes, not(any(exact_host_appkit, exact_android_canvas))))]
+    pub(super) decisions: Vec<NativeDecision>,
+}
+
 /// Scene publication, node numbering, projection cache, route entries, and native chrome state.
 pub(super) struct PublicationState<const SELECT: u32> {
     pub(super) scene: Scene,
@@ -673,7 +682,7 @@ pub(super) struct PublicationState<const SELECT: u32> {
     #[cfg(exact_native)]
     pub(super) native_decision: NativeDecision,
     #[cfg(exact_native)]
-    pub(super) key_receiver_installed: bool,
+    pub(super) key_receiver: Option<KeyReceiver>,
     /// Whether the host's scroll reports come from a gesture or its deceleration.
     #[cfg(exact_native)]
     pub(super) scroll_live: bool,
@@ -751,7 +760,7 @@ impl<const SELECT: u32> PublicationState<SELECT> {
             #[cfg(exact_native)]
             native_decision: NativeDecision::default(),
             #[cfg(exact_native)]
-            key_receiver_installed: false,
+            key_receiver: None,
             #[cfg(exact_native)]
             scroll_live: false,
             #[cfg(exact_native)]

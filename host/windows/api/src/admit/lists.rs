@@ -165,6 +165,10 @@ pub(super) const EVENTS: &[EventKind] = {
     &[
         Press,
         Key,
+        Keycapture,
+        Focusin,
+        Focusout,
+        Resize,
         Navigate,
         Reachstart,
         Reachend,
@@ -315,4 +319,5 @@ pub(super) const STANDARD: &[&str] = &[
     "the size of a hint",
     "toggle on a dialog with popover",
     "a rectangle in the source of a popover",
+    "a switch in a grouped row",
 ];

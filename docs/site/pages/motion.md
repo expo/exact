@@ -286,6 +286,7 @@ The web, Android, Linux, Windows and standalone iOS and macOS apps run it. `exac
 - It does not wait for an animation without an end, for a motion that was already under way, or for another element.
 - If nothing plays, `advance` runs right after the action. That is so when no value changes, when no element or more than one has the `id`, after `motion(transition="none")`, and for a motion that Reduce Motion leaves out.
 - If a later action turns the motion around or replaces it, `advance` never runs. Above, that is a press of Undo before the card is gone.
+- If a later action gives a running `animation` new timing, `advance` runs at its new end. If that has passed, it runs right away.
 - If the action opens a page that has an element with the `id`, it waits for that one and not for the one on the page it came from.
 - `then=` can give the action values, as in `then=advance(card.id)`. They are the values at the time of the call.
 - An action cannot name itself. To repeat a motion, use `keyframes` with `infinite`.
@@ -379,6 +380,8 @@ component Timer:
 
 ## Play a sequence with `keyframes`
 
+Declare every animation name a choice can return. For example, if a helper builds an animation from `on ? "breathe" : "pulse"`, declare both `keyframes breathe` and `keyframes pulse`. To switch the animation off, use `"none"`. A percentage in `transform-origin` measures from the left and top of the box. With just `transform-origin="25%"`, the vertical origin is halfway down.
+
 A `keyframes` block lists steps: `from`, `to`, a percentage, or a list such as `0%, 100%`, each followed by styles and an optional `animation-timing-function`. `animation` plays it with the CSS shorthand, such as `pulse 1.6s ease-in-out 200ms 3 alternate both`. A bound choice with `"none"` starts and stops it.
 
 ```contract
@@ -396,7 +399,7 @@ component Save:
       text "Saving" animation=(saving ? "breathe 1.6s ease-in-out infinite" : "none")
 ```
 
-You can also choose between blocks, in a `derive` or in the argument of a function. Each name in the choice needs its own `keyframes`, or is `none`.
+You can also choose between blocks, in a `derive` or in the argument of a function. Each name in the choice needs its own `keyframes`, or is `none`. You can choose the duration separately or read it from state, even when you use the result in a template.
 
 ```contract
 keyframes breathe:
@@ -404,20 +407,36 @@ keyframes breathe:
 keyframes nudge:
   50% translate="6px 0"
 
-fn looped(name: string) -> string = `${name} 1.6s ease-in-out infinite`
+fn timed(name: string, duration: string) -> string = `${name} ${duration}`
 
 component Status:
   state late = false
-  derive motion = looped(late ? "nudge" : "breathe")
+  state fast = false
+  derive motion = timed(late ? "nudge" : "breathe", fast ? "800ms" : "1.6s")
+  action speed:
+    fast = !fast
   action toggle:
     late = !late
   view:
     column padding=16 gap=12:
       button "Change" press=toggle
-      text (late ? "Running late" : "Saving") animation=motion
+      button "Change speed" press=speed
+      text (late ? "Running late" : "Saving") animation=`${motion} ease-in-out infinite`
 ```
 
 `exact check` refuses such a choice when it contains a name without `keyframes` (`lower-animation-name`). A name from state or data is read while the app runs, and one without `keyframes` plays nothing. In a longhand, write each choice as CSS does: `animation-direction=(back ? "reverse" : "normal")`, and a time with its unit.
+
+To fade a box to its platform colour, put the colour name on the box and leave the last stop out. A keyframe takes a CSS colour or a `light-dark()` pair. On macOS, animate the fill with `background-color`. Keep `color` on the text itself. If a stop sets `color`, `exact check macos` points to each `animation` or `-exact-exit-animation` that can play it. Choose text that contrasts with the fill in both appearances throughout the animation.
+
+```contract
+keyframes settle:
+  from background-color="light-dark(#ffdf91, #684711)"
+
+component App:
+  view:
+    box background-color="Canvas" padding=12 animation="settle 900ms ease-out":
+      text "Saved" color="CanvasText"
+```
 
 A `translate` in a keyframe takes pixels and percentages of the box. For a distance that follows the window, bind a state to the box’s `translate`.
 
@@ -446,7 +465,7 @@ component App:
 - Android plays `opacity`, `visibility`, `translate`, `scale`, `rotate`, `transform` and `background-color` tracks. Use [visibility stops](#hide-a-panel-after-it-has-closed) on a box around an SVG drawing to hide the whole drawing. A `light-dark()` colour follows the scheme of its box, also while it plays. A box that a `gesture` or `transformDragFor` moves plays no `animation`, and `exact check android` warns at it, except with `--strict`. An animation on a covered page starts when the page shows. An endless one stops drawing while its page is covered or the app is hidden, and its clock goes on. A box that keyframes hold at zero opacity takes no press, and TalkBack skips it. Video and native views take no `opacity` from keyframes.
 - The web prints CSS `@keyframes` that the browser runs, so a page with only constant animations can ship no JavaScript. iOS animates `opacity`, `translate`, `scale`, `rotate`, `transform` and `background-color` tracks.
 - iOS and macOS also play a `visibility` track, [on its own or beside `opacity`](#hide-a-panel-after-it-has-closed). Those keyframes cannot set any other property.
-- macOS plays `opacity`, `translate`, `scale`, `transform` and planar `rotate` tracks. Scale keyframes use the center of the layer, and a view with a static scale of zero stays hidden. A view can move off its center if it changes size while `scale` keyframes play. A `scale` or layout transition can also move it off if the keyframes or the view's own `scale` give a factor for each axis. Keyframes that already play on a view go on during its `rotate` transition, and the part of the turn that is left adds to the angle of `rotate` keyframes.
+- macOS plays `background-color`, `opacity`, `translate`, `scale`, `transform` and planar `rotate` tracks. Scale keyframes use the center of the layer, and a view with a static scale of zero stays hidden. A view can move off its center if it changes size while `scale` keyframes play. A `scale` or layout transition can also move it off if the keyframes or the view's own `scale` give a factor for each axis. Keyframes that already play on a view go on during its `rotate` transition, and the part of the turn that is left adds to the angle of `rotate` keyframes.
 - Linux plays `opacity`, `translate`, `scale`, `rotate`, `transform`, `visibility` and `background-color` tracks, and refuses an `animation` or `-exact-exit-animation` whose `keyframes` have any other.
 - Windows plays `opacity`, `translate`, `scale`, `rotate`, `transform`, `visibility` and `background-color` tracks. It refuses `keyframes` with any other property, `opacity` keyframes on an `iframe` and an `animation` on a text field.
 
@@ -677,7 +696,10 @@ component App:
 ```
 
 - The value is a name and an axis, `x` or `y`. Without an axis it is `y`. The timeline reads how far the element has moved on screen, during the drag and while it springs back. No action runs until the swipe commits.
-- Write `animation-range` as two lengths. A drag to the left or up is negative, so its range descends. A drag has no length to take a percentage of, and the check refuses one.
+- For a fixed distance, write `animation-range` as two lengths. A drag to the left or up is negative, so its range descends.
+- To follow a swipe from rest to its commit distance, use `animation-range="knee 0% knee 100%"` for the right or `animation-range="knee 0% knee -100%"` for the left. Use `knee 0% knee 20%` to finish in the first fifth. Moving the card with a `translate` transition while it is at rest leaves the swipe at 0%.
+- Write the whole range as a literal or choose between literals. Every value of `animation-timeline` for a `knee` range must name a swipe. The check refuses a choice between a swipe and `auto` or `none`. It cannot check for `knee` in a string assembled at runtime on another timeline. A drag has no total length, so the check refuses bare percentages.
+- With `knee=25%` on a 400-point card, the right mark reaches half opacity at 50 points and full opacity at 100. If the card narrows to 300 points while held at 80, the mark stays at 80% and releasing there commits nothing. The next swipe reaches full opacity and commits at 75 points.
 - Put the style on the element that moves along the named axis. On iOS, if a separate handle uses `transformDragFor="photo"`, put the timeline on the ancestor with `id="photo"`. Otherwise give the element its own `gesture`. A `swipe` moves along `x`, `detents(translate, ...)` along `y` and `photo-transform` along both. The check refuses the style on any other element, such as one that only takes a `tap` or `long-press`, on a drag handle for another element and beside `scroll-timeline`.
 - Animate an element inside or outside the dragged one, not the dragged one itself, because its gesture already sets its `translate`, `scale`, `rotate` and `opacity`. To fade the whole card, put its look and the animation on a `box` inside it.
 - Give a drag timeline a different name from any `scroll-timeline` or `view-timeline`. The check refuses a shared name anywhere in the app.
@@ -1051,7 +1073,7 @@ component App:
         text "Hint" animation="appear 300ms ease-out both" -exact-exit-animation="leave 2s linear both"
 ```
 
-- An entrance that plays once in the normal direction picks up the current value of each property the exit animates. On Android, iOS and macOS these are opacity, `translate`, `scale` and `rotate`. iOS also picks up background color. On macOS, leave `-exact-animation-start-time` off the entrance. On iOS and macOS a `transform` list and an entrance driven by a timeline start from their first keyframe. On Android and macOS a negative delay starts the return partway through the entrance. The box moves from its displayed value to the next stop in the time left. If a drag controls the entrance, Android returns to the current position of the drag. On Linux and Windows an entrance that has an `-exact-animation-start-time` or follows a drag keeps its own keyframes. Other properties, such as a background color that only the entrance changes, keep their authored keyframes.
+- An entrance that plays once in the normal direction picks up the current value of each property the exit animates. On Android, iOS and macOS these are opacity, `translate`, `scale` and `rotate`. iOS and macOS also pick up background color. On macOS, leave `-exact-animation-start-time` off the entrance. On iOS and macOS a `transform` list and an entrance driven by a timeline start from their first keyframe. On Android and macOS a negative delay starts the return partway through the entrance. The box moves from its displayed value to the next stop in the time left. If a drag controls the entrance, Android returns to the current position of the drag. On Linux and Windows an entrance that has an `-exact-animation-start-time` or follows a drag keeps its own keyframes. Other properties, such as a background color that only the entrance changes, keep their authored keyframes.
 - If several entrances animate one property, the last one that has started or fills its delay continues from the screen, as in CSS. If all of them wait without a fill, the property holds its value until the first one starts.
 - Each property the entrance leaves alone returns with its exit's easing, over the time that animation has played, up to one iteration. A delay counts if the exit holds an explicit first frame of that property during it. Remove `animation` in the example and a hint that faded for one second takes one second to come back.
 - The returning element is new. State inside it, such as typed text, starts again.
@@ -1227,6 +1249,27 @@ To let the distance follow the width of the element, write it as a percentage: w
 Omit `commit` to return to the starting position. On iOS, macOS, Android and the web, the element follows your finger or the mouse. With reduced motion on, it jumps directly to its target on release or cancellation. Turning on reduced motion during a return finishes it immediately. The threshold stays the same. A 40-point swipe calls neither handler and a 90-point swipe calls one. Linux restores the starting position on release regardless of `commit`.
 
 On iOS, macOS, Android, Linux and the web, a released `pan(...)` returns the element to its `translate`. To leave it where the finger or mouse let go, add the `dx` and `dy` of the [`PanEvent`](#tell-one-pan-from-another) to that position in `panrelease`.
+
+The element can change its look during the drag. This card darkens while it is held, and the swipe goes on:
+
+```contract
+component Card:
+  state held = false
+  state done = 0
+  action hold:
+    held = true
+  action release:
+    held = false
+  action finish:
+    done = done + 1
+  view:
+    column gap=12:
+      box width=280 height=80 background-color=(held ? "#c7d2fe" : "#e0e7ff") gesture="swipe(both, knee=64)" swipeleft=finish swiperight=finish pointerdown=hold pointerup=release pointercancel=release:
+        text "Swipe this card away"
+      text `${done} done`
+```
+
+On Linux, the drag ends and the element returns when an answer to a request arrives or when the app gives the element another `translate`, `scale` or width. A drag with a mouse or a finger can begin on the text of the element. A double click there selects a word.
 
 A drag that starts on a button moves the element without pressing the button. The button can be inside the element or around it. On iOS and the web, a finger or mouse that moves less than 10 pixels can still press the button, and the release action also runs once the drag has begun (after 4 pixels, or the clause's `slop`). On iOS, a short flick that sends the element 10 points or more away does not press it, and a `swipe(...)` that does not commit does. On Android, a finger that moves past the system's touch slop presses nothing. On macOS, neither does a mouse that moves more than 4 pixels. On Linux, a drag or a swipe takes the press as soon as it begins.
 
@@ -1497,7 +1540,7 @@ A pattern is `Version` 1.0 with at least one event. Event types are `HapticTrans
 | `host.macos.drag-timeline` | macOS | Give a box with a `swipe` gesture an `x` timeline, such as `-exact-drag-timeline="--grade x"`. |
 | `host.ios.drag-timeline` | iOS | Neither the element’s own `gesture` nor a descendant’s `transformDragFor` moves it along the axis of its `-exact-drag-timeline`, or the element also has `scroll-timeline`, `transformDragFor` or `heightDragFor`. |
 | `host.ios.drag-timeline-name`, `host.macos.drag-timeline-name` | iOS, macOS | A drag uses the same timeline name as a `scroll-timeline` or a `view-timeline`. Give each timeline its own name. |
-| `host.ios.drag-timeline-range`, `host.macos.drag-timeline-range` | iOS, macOS | An animation that follows a drag has no `animation-range` of two lengths, such as `0px 64px`. |
+| `host.ios.drag-timeline-range`, `host.macos.drag-timeline-range` | iOS, macOS | Use two lengths such as `0px 64px` for a drag, or two named percentages such as `knee 0% knee 100%` for a swipe. |
 | `host.ios.drag-timeline-self`, `host.macos.drag-timeline-self` | iOS, macOS | An element's animation follows its own drag. Put the animation on an element inside it, or outside it with `timeline-scope`. |
 | `value.style.transition` | iOS, macOS | A transition property or easing the host does not animate. |
 | `command.motion.then` | iOS and macOS apps with a `collection`, and iOS apps with a `canvas` drawer | `motion("card", then=advance)`. |
@@ -1513,7 +1556,7 @@ A pattern is `Version` 1.0 with at least one event. Event types are `HapticTrans
 | `prop.gesture.haptic` | Linux | Omit `haptic` or use `haptic=none`. |
 | `value.style.press_haptic` | Android, Linux | `-exact-press-haptic`. |
 | `style-binding.computed` | iOS, macOS, Android, Linux | A computed `animation` value on iOS, or a computed `touch-action` on macOS, Android or Linux. |
-| `host.macos.keyframe-animations` | macOS | An entry or exit animation uses an unsupported track, such as `background-color`. |
+| `host.macos.keyframe-animations` | macOS | An entry or exit animation uses an unsupported track, such as `border-color`. |
 | `host.macos.touch-action` | macOS | A combination such as `pan-y pinch-zoom` on an element with `pan` or on a `canvas`. Omit `pinch-zoom` to keep the directions. |
 
 An id appears in the finding's message or in its `actual` field. Linux reports some refusals as plain messages, such as "Linux turns a box about the z axis only. Remove the other axis from rotate".

@@ -587,6 +587,10 @@ private struct WindowRelease {
         out,
         r#"@MainActor
 func ensureSharedExactApp(_ delegate: AppDelegate, _ slot: inout UnsafeMutableRawPointer?) -> UnsafeMutableRawPointer? {{
+  #if LINKED_LIVE
+    // A shared app pins the bundled plan across HTTP revisions.
+    if argument("--live-revision") != nil {{ return nil }}
+  #endif
   if let existing = slot {{ return existing }}
   guard let data = try? {selected}loadBundledPlan() else {{ return nil }}
   let created = data.withUnsafeBytes {{ exact_app_create($0.bindMemory(to: UInt8.self).baseAddress, $0.count) }}
@@ -1289,6 +1293,10 @@ pub(crate) fn attach_text_selection(
             "selection",
             &["ParagraphStorage", "SelectableParagraph", file],
         );
+        sources.swift(
+            reloadable || super::super::text_language::underline_offset(plan),
+            "fonts/UnderlineReader",
+        );
         hooks.select_paragraph_reports(plan, reloadable, sources);
         let undo = reloadable || crate::selection::undo_button(plan);
         sources.swift(undo, "selection/ParagraphUndo");
@@ -1314,7 +1322,6 @@ pub(crate) fn attach_gradients(
     if reloadable || exact_core_link::plan_uses_gradient(plan) {
         sources.group("gradient", &["NativeGradient", "UIKitGradient"]);
         let named = hooks.platform_paint
-            && !hooks.uniform
             && (reloadable || exact_core_plan::uses_platform_gradient(plan, "ios"));
         sources.swift(named, "colours/GradientPaint");
     }

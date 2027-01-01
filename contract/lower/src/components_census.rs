@@ -55,6 +55,7 @@ pub struct ComponentCensus {
 /// Whole-plan opt-in framing admission census.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct FramingCensus {
+    pub(crate) detail: Option<Box<crate::components_costs::Detail>>,
     /// Per-component records (excluding the entry root component at index 0).
     pub components: Vec<ComponentCensus>,
     /// All final `component_defs` names emitted in the plan.
@@ -418,12 +419,23 @@ pub(crate) fn record_pruned(
     census: Option<&mut FramingCensus>,
     before: &std::collections::BTreeSet<String>,
     after: &std::collections::BTreeSet<String>,
-    reason: &'static str,
+    scrolled: &crate::components_slots::Scrolled<'_>,
 ) {
     let Some(c) = census else {
         return;
     };
     for name in before.difference(after) {
+        let rejected = |child: &str| {
+            !after.contains(child)
+                && c.components.iter().any(|row| {
+                    row.name == child && row.context_counts.contains_key("scroller_reads_children")
+                })
+        };
+        let reason = if scrolled.forwards_window(name, rejected) {
+            "virtual-list-forwarded-children"
+        } else {
+            "nested-dag-pruned"
+        };
         c.drop_candidate(name, reason);
     }
 }

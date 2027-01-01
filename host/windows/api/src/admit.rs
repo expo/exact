@@ -119,7 +119,7 @@ impl From<String> for Refusal {
 struct Report<'a> {
     plan: &'a Plan,
     refusals: Vec<Refusal>,
-    /// The page has a control that the plain program does not draw.
+    /// The page has a control or a style that the plain program does not draw.
     controls: bool,
     head: bool,
     /// Some box has a transform.
@@ -361,7 +361,8 @@ impl Report<'_> {
             }
         }
         self.pan(kind, node, site);
-        if hears(&[EventKind::Key]) && !self.hears_keys(kind, node) {
+        let keys = [EventKind::Key, EventKind::Keycapture];
+        if hears(&keys) && !self.hears_keys(kind, node) {
             self.refuse(UNFOCUSED.into(), Some(site));
         }
         if self.unlisted(kind, node) {
@@ -459,17 +460,6 @@ impl Report<'_> {
             {
                 continue;
             }
-            // Contract marks the group when a radio paints itself, and a list with
-            // `listStyle="none"`. Windows draws nothing of its own for either.
-            if binding.is_style(StyleId::Appearance)
-                && binding.direct_text(self.plan) == Some("none")
-                && (kind == NodeType::List
-                    || kind == NodeType::View
-                        && literal(self.plan, node, PropId::AccessibilityRole)
-                            == Some("radiogroup"))
-            {
-                continue;
-            }
             if binding.is_prop(PropId::Name)
                 && kind == NodeType::Control
                 && literal(self.plan, node, PropId::Type) == Some("radio")
@@ -507,6 +497,17 @@ impl Report<'_> {
                 if !exact_core_plan::is_own_spinbutton(self.plan, node) {
                     self.refuse(why, Some(site));
                 }
+                continue;
+            }
+            if let Some(why) =
+                exact_core_plan::swipes::delete_refusal(self.plan, &binding, "Windows")
+            {
+                self.refuse(why, Some(site));
+                continue;
+            }
+            // A grouped list names a size for the switch in a row. Only the Mac has a smaller one
+            // there, and Windows draws its one size.
+            if exact_core_plan::implicit_control_size(&binding) {
                 continue;
             }
             match MENU.iter().any(|p| binding.is_prop(*p)) {
@@ -566,7 +567,14 @@ impl Report<'_> {
                     }
                 }
                 Some(PropId::Decorations | PropId::DecorationStyles) => (),
-                Some(PropId::ButtonStyle) if on == NodeType::Control && b.direct_text(self.plan) == Some("bordered-prominent") => (),
+                Some(PropId::ButtonStyle)
+                    if on == NodeType::Control
+                        && exact_core_plan::binding_closed_values(self.plan, b, |v| {
+                            exact_schema::button_style(v.as_str()?).map(|_| ())
+                        }).is_some() =>
+                {
+                    self.controls = true;
+                }
                 Some(PropId::Refreshing) if cfg!(feature = "pull-refresh") => (),
                 Some(prop) if PROPS.contains(&prop) => (),
                 // A slider marks its suggestions. A text field cannot offer any.
@@ -631,7 +639,7 @@ const HINT: &str =
     "Windows shows a hint as text in a tooltip of the system. Put only `text` in the element that `interestfor` names, or show a picture and a control in a `dialog`.";
 
 const UNFOCUSED: &str =
-    "Windows sends `keydown` from the element that has the focus and to those around it. This element never has the focus. Put `keydown` on a field, a button or the root of the page, or give an element other than an `iframe` a `tabindex`.";
+    "Windows sends `keydown` and `keycapture` to the element that has the focus and to those around it. This element never has the focus. Put the action on a field, a button or the root of the page, or give an element other than an `iframe` a `tabindex`.";
 
 const FIELD_FOCUS: &str =
     "Windows sends `focus` and `blur` only from a text `input` or a `textarea`. Move them there.";
@@ -807,8 +815,6 @@ pub fn admit(plan: &Plan, app: &App) -> Result<Runner, Vec<Refusal>> {
                     REFRESH.into()
                 } else if handler.event == EventKind::Keyup {
                     "Windows does not deliver `keyup` yet. Use `keydown`.".into()
-                } else if handler.event == EventKind::Keycapture {
-                    "Windows does not deliver `keycapture` yet. Put `keydown` on the element that has the focus, or name the chord in the `aria-keyshortcuts` of a button.".into()
                 } else if matches!(handler.event, EventKind::Focus | EventKind::Blur) {
                     FIELD_FOCUS.into()
                 } else if matches!(handler.event, EventKind::Scrolldragstart | EventKind::Scrolldragend) {
@@ -828,14 +834,15 @@ pub fn admit(plan: &Plan, app: &App) -> Result<Runner, Vec<Refusal>> {
     let commands = [
         PropId::MenuPlacement,
         PropId::Popovertarget,
+        PropId::ContextPopover,
         PropId::Popover,
         PropId::AccessibilityKeyShortcuts,
         PropId::Interestfor,
     ];
     let mut bindings = plan.bindings.iter();
-    // Its keys leave out most characters that a person types.
-    let keys = plan.handlers.iter().any(|h| h.event == EventKind::Key);
-    let mut outside = keys;
+    // The plain program hears few of the characters that a person types, and no size.
+    let outer = [EventKind::Key, EventKind::Keycapture, EventKind::Resize];
+    let mut outside = plan.handlers.iter().any(|h| outer.contains(&h.event));
     outside |= cfg!(feature = "pull-refresh") && exact_core_link::plan_uses_refresh(plan);
     outside |= bindings.any(|b| commands.iter().any(|prop| b.is_prop(*prop)));
     outside |= plan.bindings.iter().any(|b| {
@@ -1152,7 +1159,8 @@ pub fn admit(plan: &Plan, app: &App) -> Result<Runner, Vec<Refusal>> {
     let controls = report.controls;
     // The plain program has no reader for font files.
     let fonts = !plan.faces.is_empty();
-    let page = video
+    let page = exact_core_plan::uses_text_selection(plan)
+        || video
         || surfaces
         || !plan.fetches.is_empty()
         || fields

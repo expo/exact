@@ -47,6 +47,8 @@ mod collection_bounds;
 mod color_alpha;
 mod color_scheme;
 mod color_spaces;
+mod compile_budget;
+mod component_costs;
 mod compose;
 mod computed_delay;
 mod concentric;
@@ -258,6 +260,7 @@ mod tips;
 mod top_layer_inheritance;
 mod transform_binding;
 mod transform_motion;
+mod transform_owners;
 mod transient_resources;
 mod trim;
 mod typescript;
@@ -293,6 +296,7 @@ mod properties;
 
 mod child_derive_costs;
 
+mod shared_calls;
 mod shared_derives;
 mod shared_shapes;
 mod shared_then;

@@ -77,7 +77,7 @@ fn policy(request: &Request) -> Outcome {
             ["exact", "push", "--check", "--profile", profile.as_str()],
         ))]);
     }
-    Outcome::new(
+    let mut out = Outcome::new(
         json!({
             "profile": profile.as_str(),
             "admitted": true,
@@ -88,7 +88,10 @@ fn policy(request: &Request) -> Outcome {
             "Local check ({}) completed with {verdict}. No update was published.",
             profile.as_str()
         ),
-    )
+    );
+    out.findings
+        .extend(crate::ops::signing::source_warning(&request.cwd));
+    out
 }
 
 /// Check iOS source, publish a Mac build or compare prepared releases (LLP 1209.002.000 D3).
@@ -113,9 +116,11 @@ pub fn push(request: &Request) -> Outcome {
             Err(error) => expressions::unchecked(refuse(error)),
         };
     }
+    // With prepared updates, `--keys` names the folder whose roots.json explains a later root.
+    let prepared = request.path("bootstrap").is_some() || request.path("set").is_some();
     let source = ["against", "keys", "commit", "sequence"]
         .iter()
-        .any(|arg| request.arg(arg).is_some());
+        .any(|arg| request.arg(arg).is_some() && !(prepared && *arg == "keys"));
     let configured = request.args.values().all(Option::is_none)
         && contract::delivery_file(&request.cwd).is_file()
         && contract::Manifest::read(&request.cwd)
@@ -310,6 +315,13 @@ fn compare(request: &Request, ios: Option<&dyn exact_delivery::prepare::PlanChec
                         revision: exact_delivery::encode_hex(blob.sha256),
                     })
                     .collect(),
+                findings: crate::ops::signing::root_warning(
+                    request,
+                    &[receipt.root],
+                    receipt.release.is_some(),
+                )
+                .into_iter()
+                .collect(),
                 ..Outcome::default()
             }
         }

@@ -26,7 +26,15 @@ use wrapper::build_wrapper_file;
 const MAX_ASSERT_TURNS: usize = 64;
 
 const NAV_VERBS: &[&str] = &[
-    "go", "back", "select", "replace", "push", "pop", "reset", "open",
+    "go",
+    "back",
+    "select",
+    "replace",
+    "replaceCovered",
+    "push",
+    "pop",
+    "reset",
+    "open",
 ];
 
 /// Pure hostless state-transition executor over `exact_core_eval` for compile-time
@@ -522,8 +530,11 @@ fn check_component_purity<'a>(
         Some(format!("resource `{}`", comp.resources[0].name))
     } else if !comp.mutations.is_empty() {
         Some(format!("mutation `{}`", comp.mutations[0].name))
-    } else if !comp.injects.is_empty() {
-        Some(format!("inject `{}`", comp.injects[0].name))
+    } else if let Some(p) = comp.injects.first() {
+        Some(match contract_syntax::inline::status_input(&p.name) {
+            Some(input) => format!("a status read of `{input}`"),
+            None => format!("inject `{}`", p.name),
+        })
     } else if !comp.tasks.is_empty() {
         Some(format!("task `{}`", comp.tasks[0].name))
     } else if !comp.sequences.is_empty() {

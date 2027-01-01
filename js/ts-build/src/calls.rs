@@ -11,6 +11,43 @@ pub fn watch_inputs(dir: &Path) -> BTreeSet<PathBuf> {
     watch_hoisted_inputs(dir, "app.ts")
 }
 
+/// The native watcher resolves both entries independently. Each keeps its own private stage.
+#[derive(Default)]
+pub struct WatchInputs {
+    app: snapshot::StageCache,
+    watch: Option<snapshot::StageCache>,
+}
+
+impl WatchInputs {
+    #[cfg(feature = "watch-counts")]
+    pub fn app_scan_hits(&self) -> usize {
+        self.app.hits
+    }
+
+    pub fn paths(&mut self, dir: &Path, watch_ios: bool) -> BTreeSet<PathBuf> {
+        let mut paths = BTreeSet::new();
+        let mut collect = |entry, cache: &mut snapshot::StageCache| {
+            let mut roots = snapshot::PackageRoots::default();
+            if let Ok(mut staged) =
+                snapshot::stage_cached(dir, entry, Some(&mut roots), Some(&mut paths), Some(cache))
+            {
+                let files = std::mem::take(&mut staged.digests);
+                cache.keep(staged, files);
+            }
+        };
+        if dir.join("app.ts").is_file() {
+            collect("app.ts", &mut self.app);
+        }
+        if watch_ios && dir.join("watchos.ts").is_file() {
+            collect(
+                "watchos.ts",
+                self.watch.get_or_insert_with(Default::default),
+            );
+        }
+        paths
+    }
+}
+
 /// Whether `app.ts` reaches `exact:secrets`, which only a host linked with a secret store
 /// loads. An entry that does not stage answers false and is reported by the build.
 pub fn imports_secrets(dir: &Path) -> bool {
@@ -59,7 +96,8 @@ fn build_mode(release: bool) -> BuildMode {
     }
 }
 
-/// Linux uses the portable product.
+/// For a Linux app without `dataActor`. Its carrier enforces native confinement and starts each
+/// call in a fresh realm (LLP 1192.001 D1).
 pub fn compile(
     dir: &Path,
     declarations: &str,
@@ -80,18 +118,8 @@ pub fn compile_with_direct(
     env: &PublicEnv,
     direct: Option<&direct::DirectSurface>,
 ) -> Result<Vec<u8>, String> {
-    app_bytecode_with_env(
-        dir,
-        declarations,
-        sources,
-        build_mode(release),
-        env,
-        Publication::Shared,
-        None,
-        direct,
-    )
-    .map(|(bytes, _)| bytes)
-    .map_err(String::from)
+    compile_app_with(dir, declarations, sources, release, env, &[], None, direct)
+        .map_err(String::from)
 }
 
 /// For a session without a host. Exact's own Ibex carrier runs the calls there, and it
@@ -167,7 +195,7 @@ pub fn compile_windows_with_direct(
         sources,
         build_mode(release),
         env,
-        Publication::Shared,
+        Publication::Stateless,
         None,
         direct,
     )?;
@@ -189,7 +217,7 @@ fn publication(sources: &[String], actor: &[String]) -> Result<Publication, Stri
     })
 }
 
-/// The iOS and macOS carriers can enforce native confinement.
+/// The native carriers enforce confinement.
 pub fn compile_app(
     dir: &Path,
     declarations: &str,
@@ -248,4 +276,34 @@ fn compile_app_with(
         direct,
     )
     .map(|(bytes, _)| bytes)
+}
+
+#[test]
+fn native_watch_keeps_a_stage_and_scans_for_each_entry() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().canonicalize().unwrap();
+    for (entry, source) in [("app.ts", "phone"), ("watchos.ts", "watch")] {
+        fs::write(root.join(entry), format!("import './{source}';")).unwrap();
+        fs::write(root.join(format!("{source}.ts")), "export const n = 1;").unwrap();
+    }
+    let mut inputs = WatchInputs::default();
+    let settled = std::time::SystemTime::now() + std::time::Duration::from_secs(60);
+    inputs.app.now = Some(settled);
+    inputs.watch.get_or_insert_with(Default::default).now = Some(settled);
+    let mut scan = || {
+        let paths = inputs.paths(&root, true);
+        assert!(paths.contains(&root.join("phone.ts")));
+        assert!(paths.contains(&root.join("watch.ts")));
+        [&mut inputs.app, inputs.watch.as_mut().unwrap()].map(|cache| {
+            (
+                std::mem::take(&mut cache.reads),
+                std::mem::take(&mut cache.misses),
+            )
+        })
+    };
+    assert_eq!(scan(), [(2, 2), (2, 2)]);
+    fs::write(root.join("phone.ts"), "export const n = 20;").unwrap();
+    assert_eq!(scan(), [(1, 1), (0, 0)]);
+    fs::write(root.join("watch.ts"), "export const n = 30;").unwrap();
+    assert_eq!(scan(), [(0, 0), (1, 1)]);
 }

@@ -102,13 +102,6 @@ pub(in crate::desktop) struct Receipt {
     pub deliveries: u64,
     #[cfg(feature = "world-trial")]
     pub canvas: Option<world::Key>,
-    pub(super) hold: Option<(Target, u64)>,
-}
-
-impl Receipt {
-    pub fn accepts(self, target: Target, origin: u64) -> bool {
-        origin == self.id || self.hold == Some((target, origin))
-    }
 }
 
 pub(in crate::desktop) struct Jump {
@@ -329,6 +322,7 @@ pub(in crate::desktop) enum Action {
     Truncation(Target),
     Moved(Ended),
     Height(Target, Box<height::Event>),
+    /// With the replies that the app had when the contact began.
     Gesture(Target, u64, exact_motion::gesture::GestureCommitKind),
     /// A key by name, and the lock keys that are on.
     #[cfg(all(feature = "canvas-trial", exact_canvas_draw))]
@@ -494,11 +488,11 @@ fn takes_files(surface: &Surface<'_>, target: Target) -> bool {
     })
 }
 
-/// Whether the element that shows as `kind` is a button, or a box with a press of its own.
+/// Whether the element that shows as `kind` is a button, or a box or a text with a press of its own.
 pub(super) fn takes_press(surface: &Surface<'_>, t: Target, kind: Option<Kind>) -> bool {
     match kind {
         Some(Kind::Button | Kind::Pressable) => true,
-        Some(Kind::Box) => {
+        Some(Kind::Box | Kind::Text) => {
             let meta = surface.view.companion.node(t.node);
             meta.is_some_and(|m| m.has_press)
         }
@@ -545,6 +539,8 @@ pub(in crate::desktop) struct Around {
     pub context: Option<Target>,
     /// From the innermost outward, each with whether its `hover` action takes a `PointerEvent`.
     pub hovers: Vec<(Target, bool)>,
+    /// Those that look different under the pointer or while pressed, or change another element then.
+    pub looks: Vec<Target>,
 }
 
 impl Around {
@@ -557,6 +553,6 @@ impl Around {
         if self.context.is_some() {
             return true;
         }
-        !self.hovers.is_empty()
+        !self.hovers.is_empty() || !self.looks.is_empty()
     }
 }

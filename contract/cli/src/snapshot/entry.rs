@@ -769,7 +769,7 @@ fn configuration(
     });
     wrapper.states.push(Binding {
         name: slot.into(),
-        expr: Expr::Call(name.clone(), args, at),
+        expr: Expr::Call(name.clone(), args.into(), at),
         span: at,
     });
     wrapper.provides.push(Binding {
@@ -1075,6 +1075,9 @@ pub(super) fn compile_file(
     }
     configuration(&file, widget, &mut wrapper)?;
     file.components.insert(0, wrapper);
+    if let Some((_, manifest)) = app {
+        crate::budget::attach(&mut file, &manifest.json);
+    }
     super::paragraphs::check(&file, widget.families)?;
     let strings = match app {
         Some((app, manifest)) => crate::strings::load_with_manifest(app, manifest)?,
@@ -1258,7 +1261,7 @@ fn preview(v: &Value, ty: &TypeExpr, file: &File, depth: usize) -> Result<Expr, 
                 if object.len() != shape.fields.len() {
                     return Err(bad());
                 }
-                Expr::Call(name.clone(), args, span)
+                Expr::Call(name.clone(), args.into(), span)
             }
         },
         TypeExpr::Id(entity, carrier, _) => Expr::ParseId {

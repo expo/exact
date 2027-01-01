@@ -48,6 +48,8 @@ pub(crate) struct Options {
     pub(crate) embedded: bool,
     /// The app is a part of another page, which can make the element around it inert.
     pub(crate) hosted: bool,
+    /// A stylesheet in the site's head can supply percentage scroll padding.
+    pub(crate) head_scroll_padding: bool,
     pub(crate) sheets: std::collections::BTreeSet<String>,
     /// The page carries the script that captures a page change, for any of the three below.
     pub(crate) slide: bool,
@@ -343,6 +345,7 @@ pub(crate) fn emit_guards(plan: &Plan, reached: &[u32]) -> Result<String, String
             // first visit only if the browser tab has no entry of an app yet.
             ("signals", refusals && reset),
             ("fences", reset),
+            ("cover", super::operations(plan).cover),
             // A reading of the browser has arrived once its row carries a sequence number.
             ("reads", crate::resource::sources::guards_read(plan)),
             ("part", keeps_part(plan)),

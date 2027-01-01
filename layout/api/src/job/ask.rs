@@ -270,6 +270,8 @@ impl<T: LayoutTree> Asking<'_, T> {
                     b.remaining > 0
                         && (!work.record_observations
                             || !self.state.may_resume(q.node, input)
+                            // What a saved list spares of a short one is less than a frame costs.
+                            || self.tree.children(q.node).len() < 8
                             || (q.solver == Solver::Grid
                                 && self.tree.style(q.node).display.is_grid_lanes()))
                 }) {
@@ -335,6 +337,11 @@ impl<T: LayoutTree> Asking<'_, T> {
     pub(crate) fn finish_frame(&mut self, w: &mut Work, mut answer: FrameAnswer) {
         w.clear_answer(&self.state.arena);
         let frame = w.stack.pop().unwrap();
+        debug_assert!(
+            self.state.any_general || self.tree.leaf_source(frame.node).is_some(),
+            "a resize would not know that the general solver laid out {:?}",
+            frame.node
+        );
         let cache = self.state.caches.cache_for(&self.state.arena, frame.node);
         let mut provisional = frame.provisional;
         let mut proof = None;

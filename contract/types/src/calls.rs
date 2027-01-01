@@ -17,6 +17,8 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 pub const BUILTIN_FLAT: &str = "builtin flat";
 /// `map`, as [`BUILTIN_FLAT`] is `flat`.
 pub const BUILTIN_MAP: &str = "builtin map";
+/// Generated string replacements must still run when the app defines `replaceAll`.
+pub const BUILTIN_REPLACE_ALL: &str = "builtin replaceAll";
 
 /// A value for an optional field: an option stays as it is, and any other value is wrapped.
 pub const BUILTIN_SOME: &str = "builtin some";
@@ -67,7 +69,7 @@ fn lift_results(value: &mut Expr) {
         _ => {
             let at = value.span();
             let inner = std::mem::replace(value, Expr::None(at));
-            *value = Expr::Call(BUILTIN_SOME.into(), vec![inner], at);
+            *value = Expr::Call(BUILTIN_SOME.into(), vec![inner].into(), at);
         }
     }
 }
@@ -77,6 +79,7 @@ pub fn resolve_stdlib(name: &str) -> Option<Stdlib> {
     match name {
         BUILTIN_FLAT => Some(Stdlib::Flat),
         BUILTIN_MAP => Some(Stdlib::Map),
+        BUILTIN_REPLACE_ALL => Some(Stdlib::ReplaceAll),
         _ => Stdlib::from_name(name),
     }
 }
@@ -844,16 +847,18 @@ impl<'a> Handlers<'a> {
         scope: &Scope,
         shapes: &Shapes,
         ct: &mut ComponentTypes,
-    ) {
+    ) -> bool {
         if self.siblings.is_empty() {
-            return;
+            return false;
         }
+        let mut changed = false;
         let mut supply = |index: usize| {
             if let Some(inputs) = self.siblings.get(&self.instances[index]) {
                 for &(sibling, i, arg) in inputs {
                     let ty = &mut ct.actions[sibling][i];
                     if sibling != ai && !ty.is_complete() {
                         if let Ok(t) = infer(arg, scope, shapes) {
+                            changed |= *ty != t;
                             *ty = t;
                         }
                     }
@@ -869,6 +874,7 @@ impl<'a> Handlers<'a> {
             }
             None::<()>
         });
+        changed
     }
 }
 

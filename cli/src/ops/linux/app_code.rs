@@ -9,6 +9,36 @@ use std::{
     path::{Path, PathBuf},
 };
 
+pub(super) fn copy_libraries(
+    dir: &Path,
+    lib: &Path,
+    surfaces: bool,
+    app_code: bool,
+) -> std::io::Result<()> {
+    use exact_module_schema::local::rust::desktop::PREFIX as MODULE;
+    for file in fs::read_dir(dir)? {
+        let file = file?;
+        let name = file.file_name();
+        let text = name.to_string_lossy();
+        // This private staging directory contains the runtime dependencies selected by the linker.
+        let runtime = app_code
+            && text.starts_with("lib")
+            && text.ends_with(".so")
+            && text != api::app_code::FILE
+            && file.file_type()?.is_file();
+        if runtime || text.starts_with(MODULE) {
+            fs::copy(dir.join(&name), lib.join(&name))?;
+        }
+    }
+    if surfaces {
+        fs::copy(dir.join(api::surfaces::FILE), lib.join(api::surfaces::FILE))?;
+    }
+    if app_code {
+        fs::copy(dir.join(api::app_code::FILE), lib.join(api::app_code::FILE))?;
+    }
+    Ok(())
+}
+
 pub(super) fn collection_inputs(
     root: &Path,
     map: &contract::SourceMap,
@@ -43,45 +73,13 @@ pub(super) fn app_code_host(
     let provider = bound.provider(plan);
     let http = bound.app_code.as_ref().is_some_and(|code| code.http);
     let push_window_parts = |f: &mut Vec<&'static str>| {
-        if api::iframe(plan) {
-            f.push("reader");
-        }
-        if api::opens_browser(plan) {
-            f.push("web-links");
-        }
-        if api::status_item(plan) {
-            f.push("tray");
-        }
-        if bound.surfaces.is_some() {
-            f.push("surfaces");
-        }
-        if api::videos::used(plan) {
-            f.push("videos");
-        }
-        if api::sounds::used(plan) {
-            f.push("sounds");
-        }
-        if api::clock(bound, plan) {
-            f.push("wall-clock");
-        }
+        let parts = super::parts(bound, plan);
+        // The window of an app with signed updates draws the `aside` in the page.
+        let drawn = |part: &&super::Part| signed && part.0 == api::SIDEBAR;
+        f.extend(parts.iter().filter(|part| !drawn(part)).map(super::feature));
+        // `parts` names menus and panels only beside live queries.
         if api::context_presenter(plan) {
             f.push("context-menus");
-        }
-        if exact_core_link::plan_uses_refresh(plan) {
-            f.push("gtk-refresh");
-        }
-        if api::popover_actions(plan) {
-            f.push("popover-commands");
-        }
-        if bound.draws_ranges(plan) {
-            f.push("field-decorations");
-        }
-        if !bound.streams.is_empty() {
-            f.push(if api::sockets(&bound.streams) {
-                "socket-streams"
-            } else {
-                "event-streams"
-            });
         }
         if let Some(code) = &bound.app_code {
             for svc in &code.services {
@@ -250,12 +248,6 @@ pub(super) fn app_code_host(
                     }
                     _ => unreachable!(),
                 };
-                if api::live::keeps_secrets(bound) {
-                    f.push("query-secrets");
-                }
-                if api::live::keeps_files(bound) {
-                    f.push("query-files");
-                }
                 f.push(if http { "app-code-http" } else { "app-code" });
                 push_window_parts(&mut f);
                 (
@@ -334,6 +326,24 @@ pub(super) fn systemd_timer_cleanup_scripts(root: &Path, app_id: &str) -> std::i
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn debian_keeps_the_swift_runtime_beside_the_app_library() {
+        let stage = tempfile::tempdir().unwrap();
+        let dest = tempfile::tempdir().unwrap();
+        let files = [
+            super::api::app_code::FILE,
+            "libswiftCore.so",
+            "libdispatch.so",
+        ];
+        for name in files {
+            std::fs::write(stage.path().join(name), name).unwrap();
+        }
+        super::copy_libraries(stage.path(), dest.path(), false, true).unwrap();
+        for name in files {
+            assert!(dest.path().join(name).is_file(), "{name}");
+        }
+    }
+
     use ring::signature::{Ed25519KeyPair, KeyPair};
     use sha2::{Digest, Sha256};
 

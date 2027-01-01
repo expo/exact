@@ -3,7 +3,7 @@
 use crate::build::SelectedPlan;
 use crate::links::{bindings, hooks, optional};
 use crate::links_window::{emit_window_links, emit_window_page};
-use exact_apple_tool::swift_sources;
+use exact_apple_tool::{build::text_language, swift_sources};
 use std::fmt::Write;
 
 pub(crate) const PICKER_VALUE: &str = include_str!("../../../apple/scene/PickerValue.swift");
@@ -497,7 +497,8 @@ struct MacExportCommand {
 @inline(__always) func readRoom(_: Snapshot, _: UInt32) -> RunRoom { RunRoom() }
 "#);
     if selected.archive_plan.text_line_ink {
-        header.push_str(exact_apple_tool::build::text_language::LINE_INK);
+        header.push_str(text_language::LINE_INK);
+        swift_sources!(swift; selected.underline_offset => [include_str!("../../../apple/fonts/UnderlinePosition.swift")] else text_language::AUTO_UNDERLINE);
     }
     swift_sources!(swift; selected.archive_plan.text_line_ink => [
         include_str!("../../../apple/fonts/TextLineInk.swift")
@@ -509,7 +510,7 @@ struct MacExportCommand {
 }
 "#);
     if selected.archive_plan.text_language {
-        header.push_str(exact_apple_tool::build::text_language::HEADER);
+        header.push_str(text_language::HEADER);
     }
     swift_sources!(swift; selected.archive_plan.text_language => [
         include_str!("../../../apple/fonts/TextLanguage.swift"),
@@ -597,7 +598,7 @@ extension SceneLinkTextView {
   var inlineBox: (NSView, NSRect)? { nil }
 }
 "#);
-    swift_sources!(swift; selected.tier2 && selected.inline_pills && selected.archive_plan.platform_paint && !selected.uniform => [
+    swift_sources!(swift; selected.tier2 && selected.inline_pills && !selected.uniform => [
         include_str!("../swift/GlyphBackgrounds.swift")
     ]);
     swift_sources!(swift; selected.links && selected.inline_paragraphs && selected.tier2 => [
@@ -644,6 +645,7 @@ extension SceneLinkTextView {
         &format!("let macosHasTextHighlights = {}\n", selected.text_decorations),
         include_str!("../swift/PaintedText.swift"),
         include_str!("../swift/PageSelection.swift"),
+        optional(selected.underline_offset, include_str!("../../../apple/fonts/UnderlineReader.swift")),
         include_str!("../swift/SelectableParagraph.swift")
     ] else include_str!("../swift/NoSelection.swift"));
     swift_sources!(swift; selected.gradient && selected.native_hints => [
@@ -729,7 +731,7 @@ struct MacPress {
                 exact_apple_tool::build::NO_VIEW_TIMELINE
             },
             include_str!("../swift/Timelines.swift"),
-            if selected.drag_timelines { include_str!("../swift/DragTimelines.swift") } else { r#"
+            if selected.swipes && selected.drag_timelines { include_str!("../swift/DragTimelines.swift") } else { r#"
 struct MacDragTargets {
   func reset() {}
   func remove(_: UInt32) {}
@@ -999,7 +1001,7 @@ struct MacVideoSeek {{
     );
     swift_sources!(swift; selected.surfaces => ["extension SessionView {\n", &surfaces, "}\n"]);
     if selected.worlds {
-        crate::links::emit_world_view(selected, swift);
+        crate::links_optional::emit_world_view(selected, swift);
         hooks! { swift, selected.surfaces;
             @MainActor "attachMacSurface(_ view: MacWorldView, _ host: SessionView, _ id: UInt32, _ snapshot: Snapshot)" => [r#"{
   guard let view = view as? SurfaceView else { return }

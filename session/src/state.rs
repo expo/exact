@@ -28,6 +28,12 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 pub(crate) use window::account_change;
 pub(crate) type Seen = Work<CapabilityInfo>;
+/// Navigation resets and login changes independently retire a session actor.
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) struct ActorEpoch {
+    navigation: u64,
+    account: u64,
+}
 pub(crate) const CALL: &str = "call";
 /// The release's answer route survives verification of the same release on reopen.
 pub(crate) struct Asked {
@@ -306,7 +312,7 @@ pub(crate) struct State<E: Engine> {
     /// When the next timer of the session actor is due.
     script_timer: Option<f64>,
     /// The unanswered calls of the session actor: the epoch each was asked in, and its source.
-    actor_calls: BTreeMap<Ticket, (u64, String)>,
+    actor_calls: BTreeMap<Ticket, (ActorEpoch, String)>,
     asking: Option<replies::Asking>,
     /// The session was rebuilt, so the functions of `app.ts` that run belong to its past.
     pub(crate) restarted: bool,
@@ -636,7 +642,10 @@ impl<E: Carries + crate::Resolved + crate::Provenance> State<E> {
                         .and_then(|()| self.test_matches(&path, &comparison)),
                 ));
             }
-            Op::TestBurst | Op::TestPointerMount { .. } | Op::TestDismissBrowser
+            Op::TestBurst
+            | Op::TestPointerMount { .. }
+            | Op::TestMenu { .. }
+            | Op::TestDismissBrowser
                 if self.require_test().is_err() =>
             {
                 return Ok(Answer::Verdict(Verdict::AppRefused));
@@ -656,6 +665,9 @@ impl<E: Carries + crate::Resolved + crate::Provenance> State<E> {
                     Ok(mount) => Answer::TestPointerMount(mount),
                     Err(verdict) => Answer::Verdict(verdict),
                 });
+            }
+            Op::TestMenu { node, at, scrolled } => {
+                return Ok(Answer::TestMenu(self.menu_reach(node, at, scrolled)));
             }
             Op::TestViewMount { node, event } => {
                 return Ok(Answer::TestViewMount(self.require_test().and_then(|()| {

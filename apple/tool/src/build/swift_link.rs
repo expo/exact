@@ -303,7 +303,9 @@ pub(super) fn text_companions(
             "fonts/ShownWords",
         );
         sources.swift(
-            reloadable || needs_ink_edges(plan, &mounts),
+            reloadable
+                || needs_ink_edges(plan, &mounts)
+                || super::text_language::underline_offset(plan),
             "fonts/LineHeight",
         );
         let numerals = reloadable || selection::numerals(plan);
@@ -655,7 +657,7 @@ pub(super) fn select_opt_in_hosts(
     sources.swift(hooks.progressive_blur, "glass/ProgressiveBlur");
     swift_hooks::window_hooks::attach_effect_hosts(&mut hooks, plan, canvas, reloadable, sources);
     let (animations, motion) = crate::admit::uikit_motion(plan, canvas)?;
-    hooks.motion = !canvas && (reloadable || motion);
+    hooks.motion = reloadable || motion;
     if hooks.motion {
         let tracks = ["KeyframeTracks", "MotionHost", "MotionKeyframes"];
         sources.group("motion", &tracks);
@@ -709,6 +711,7 @@ pub(super) fn select_opt_in_hosts(
     hooks.inset_clip = reloadable || exact_core_plan::inset::inset_clip(plan);
     hooks.text_size_limit = reloadable || exact_core_plan::text_size_limit(plan);
     hooks.text_line_ink = reloadable || exact_core_plan::decoration_ink(plan);
+    hooks.underline_offset = reloadable || super::text_language::underline_offset(plan);
     hooks.symbol_variants = reloadable || selection::symbol_variants(plan);
     hooks.middle_ellipsis = reloadable || selection::middle_ellipsis(plan);
     hooks.line_room = reloadable || selection::line_room(plan);
@@ -724,7 +727,7 @@ pub(super) fn select_opt_in_hosts(
         "text-size/TextSizeCategory",
     );
     sources.swift(hooks.text_size_limit, "text-size/TextSizeLimit");
-    sources.swift(hooks.text_line_ink, "fonts/TextLineInk");
+    super::text_language::link_ink(&hooks, sources);
     sources.swift(hooks.native_tab_bar, "tabs/TabBarHost");
     sources.swift(hooks.native_tab_bar, "tabs/TabBarLayout");
     sources.swift(hooks.native_tab_bar, "tabs/TabAccessory");
@@ -852,6 +855,7 @@ pub(super) fn host_defines(
     flags: &SwiftFlags,
 ) -> impl IntoIterator<Item = (bool, &'static str)> {
     [
+        (hooks.linked_live, "LINKED_LIVE"),
         (hooks.picture_cache.is_some(), "KEPT_PICTURES"),
         (hooks.scroll, "SCROLL"),
         (flags.accessibility_hidden, "ACCESSIBILITY_HIDDEN"),
@@ -1067,12 +1071,12 @@ pub(super) fn compile_and_link(
 ) -> Result<Option<Product>> {
     // A restored link copies the token along with the executable. Signing changes
     // the executable's bytes even when the link is unchanged.
-    if ctx.own.config.uikit.simulator_saves {
+    let hooks = &ctx.hooks;
+    if ctx.own.config.uikit.simulator_saves || hooks.linked_live && !ctx.own.module_host {
         let mut token = [0; 16];
         getrandom::fill(&mut token).map_err(|e| format!("read a link identifier: {e}"))?;
         fs::write(ctx.bundle.join(actor::EDIT_LINK), token)?;
     }
-    let hooks = &ctx.hooks;
     let Options {
         simulator,
         development,
@@ -1302,9 +1306,6 @@ pub(super) fn compile_and_link(
     if ctx.own.config.update_refusals && ctx.delivery_json.is_some() {
         args.extend(strings(&["-D", "EXACT_UPDATE_REFUSALS"]));
     }
-    if ctx.flags.field_change && per_app {
-        args.extend(strings(&["-D", "FIELD_CHANGE"]));
-    }
     // App Intents uses reflection to match a parameter to its stored field.
     let app_swift = has_app_swift(packages, false) || ctx.own.has_intent_parameters();
     let mut exported_hooks = Vec::new();
@@ -1343,10 +1344,10 @@ pub(super) fn compile_and_link(
     let captured = ctx
         .selected_inputs
         .filter(|_| per_app && ctx.origin.is_none());
-    args.extend(swift_defines([(
-        per_app && hooks.has_acceptance(),
-        "ACCEPTANCE",
-    )]));
+    args.extend(swift_defines([
+        (per_app && ctx.flags.field_change, "FIELD_CHANGE"),
+        (per_app && hooks.has_acceptance(), "ACCEPTANCE"),
+    ]));
     args.extend(swift_defines(captured_defines(captured)));
     sources.swift(ctx.observed || hooks.notes_acceptance, "swift/Observation");
     if ctx.own.simulator_checks(ctx.options) {

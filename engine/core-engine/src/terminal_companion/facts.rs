@@ -8,6 +8,11 @@ pub(super) fn text(columns: Columns<'_>, key: PropId) -> Option<String> {
     carried::column_text(columns?, key)?.try_string().ok()
 }
 
+pub(super) fn horizontal(columns: Columns<'_>) -> bool {
+    let way = columns.and_then(|set| carried::column_text(set, PropId::AccessibilityOrientation));
+    way.is_some_and(|way| way.with_str(|way| way == "horizontal"))
+}
+
 /// Optional settings carried alongside a control’s value.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct FieldPreferences {
@@ -315,6 +320,8 @@ pub struct TerminalNodeMeta {
     pub has_key: bool,
     /// A `keydown`, `keycapture` or `keyup` action, which turns off the keys of the group around it.
     pub supplies_keys: bool,
+    /// `aria-orientation="horizontal"`.
+    pub horizontal: bool,
     pub has_submit: bool,
     #[cfg(feature = "contact-input")]
     pub has_select: bool,
@@ -363,6 +370,9 @@ pub struct PointerHandlers {
     pub crosses: bool,
     /// It has a `contextmenu` action.
     pub menu: bool,
+    /// It has a `contextPopover`, which an empty name also sets.
+    #[cfg(feature = "shortcut-menu")]
+    pub opens: bool,
     /// It handles `pan`, which no condition has turned off.
     pub pan: bool,
     /// The directions of [`exact_core_plan::presentation::open_pans`], from which a drag of a
@@ -379,6 +389,14 @@ impl PointerHandlers {
 
     pub fn any(self) -> bool {
         self.listens() || self.pan
+    }
+
+    /// Whether a secondary click on it runs an action or opens a menu.
+    pub fn asks(self) -> bool {
+        #[cfg(feature = "shortcut-menu")]
+        return self.menu || self.opens;
+        #[cfg(not(feature = "shortcut-menu"))]
+        self.menu
     }
 
     /// Whether it handles one of the four pointer events.
@@ -580,10 +598,11 @@ pub struct MarkdownRun {
     pub continues: bool,
 }
 
-/// Only Windows paints native button captions from the companion (LLP 1258.003).
+/// Windows reads selectable labels and native button captions from the companion (LLP 1258.003).
 #[cfg(any(windows, test))]
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct CaptionFacts {
+    pub selectable: bool,
     pub column: bool,
     pub alignment: Option<u32>,
     pub wrap: Option<bool>,
@@ -602,6 +621,7 @@ impl CaptionFacts {
             return Self::default();
         }
         Self {
+            selectable: false,
             column: kind == Kind::Button && style.flex_direction == FlexDirection::Column,
             alignment: style
                 .written(P::TEXT_ALIGN)
@@ -901,11 +921,13 @@ pub(super) fn carried_metadata(
     }
     meta.controls = text(columns, PropId::AccessibilityControls);
     meta.active_descendant = text(columns, PropId::AccessibilityActiveDescendant);
+    meta.horizontal = horizontal(columns);
     meta.interest = text(columns, PropId::Interestfor);
     meta.described_by = text(columns, PropId::AccessibilityDescribedBy);
     #[cfg(feature = "shortcut-menu")]
     {
         meta.context_popover = text(columns, PropId::ContextPopover);
+        meta.pointer.opens = meta.context_popover.is_some();
         meta.auto_menu = row.properties.has_role_token("menu")
             && text(columns, PropId::Popover).as_deref() == Some("auto");
     }

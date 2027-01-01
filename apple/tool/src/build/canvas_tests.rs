@@ -747,17 +747,22 @@ fn canvas_focus_listener_selects_shown_input() {
     for (listener, cfg) in [
         ("accessibilityfocuschange=visit", "exact_access_focus"),
         ("focusin=enter", "exact_control_events"),
+        ("keydown=hear", "exact_key_routes"),
+        ("keycapture=hear", "exact_key_routes"),
     ] {
         let plan = contract::compile(&format!(
             r#"component App:
   state active = false
   action visit(within: bool):
     active = within
+  action hear(key: string):
+    preventDefault()
   action enter:
     active = true
   view:
     column {listener}:
       button "Open" press=enter
+      canvas surface=rectangle(2) width=12 height=12
       text (active ? "On" : "Off")
 "#
         ))
@@ -777,7 +782,17 @@ fn canvas_focus_listener_selects_shown_input() {
             false,
         );
         assert!(flags.contains(cfg), "{listener}");
-        assert!(!flags.contains("exact_key_routes"));
+        let mut hooks = crate::build::swift_hooks::SwiftHooks::default();
+        hooks.canvas = true;
+        hooks.field_keys = config.field_keys;
+        hooks.select_event_fields(&plan, false);
+        let mut header = String::new();
+        hooks.link_control_focus(&mut Vec::new(), &mut header, &mut String::new());
+        assert_eq!(
+            header.contains("exact_session_take_key_decision("),
+            cfg == "exact_key_routes"
+        );
+        assert_eq!(flags.contains("exact_key_routes"), config.field_keys);
         assert!(config.field_events);
     }
 }
@@ -1013,6 +1028,7 @@ fn canvas_keyboard_context_follows_the_plan_or_reload_capability() {
 fn canvas_links_the_pointer_readers_its_handlers_need() {
     let recipe = prebuilt::Recipe::new(ResidentKind::Canvas);
     for (handler, field, facts, samples) in [
+        ("pointerdowncapture", "e.offsetX", true, false),
         ("pointerdown", "e.offsetX", false, false),
         ("pointerdown", "e.width", true, false),
         ("pointermove", "e.width + e.samples.length", true, true),
@@ -1041,4 +1057,29 @@ fn canvas_links_the_pointer_readers_its_handlers_need() {
             assert_eq!(flags.contains(flag), needed, "{handler} {flag}");
         }
     }
+}
+
+#[test]
+fn an_app_that_draws_a_canvas_can_have_the_uniform_renderer() {
+    let app = root().join("apps/caltrain");
+    let mut manifest = contract::Manifest::read(&app).unwrap();
+    manifest.json["renderer"] = "uniform".into();
+    let action = BuildAction::LinkPath {
+        core: true,
+        out: None,
+    };
+    let options = Options::development(true);
+    let (own, _) =
+        account_origin::tests::admit_origin(&app, &manifest, action, options, false).unwrap();
+    assert!(own.config.uniform);
+    // The archive of such an app then has the lines of glyphs that the renderer draws.
+    let host = Host::Resident(ResidentKind::Canvas);
+    let text = |uniform| {
+        let config = Configuration {
+            uniform,
+            ..Default::default()
+        };
+        config.rust_flags(host, true).contains("exact_tier2_text")
+    };
+    assert_eq!([false, true].map(text), [false, true]);
 }

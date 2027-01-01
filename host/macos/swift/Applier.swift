@@ -1137,6 +1137,7 @@ extension SessionView {
     let pointerNone = effect?.interactive == 0
     if (!fresh || opacity != 1) && view.alphaValue != opacity { view.alphaValue = opacity }
 
+    configureBorderPattern(view, snapshot, id)
     defer { applyMacTextShadow(view, node, snapshot) }
     applyMacAccessSet(view, snapshot, id)
     let identifier = testIds[id]
@@ -1355,7 +1356,7 @@ extension SessionView {
     syncAppCaret(self)
   }
 
-  func refreshAppearances<IDs: Sequence>(in ids: IDs) where IDs.Element == UInt32 {
+  func refreshAppearances(in ids: some Collection<UInt32>) {
     guard let snapshot else { return }
     let ap = window?.appearance ?? appearance
     var fonts = MacUpdateFonts()
@@ -1379,43 +1380,14 @@ extension SessionView {
         if isMacScrollView(view) { applyAppBoxShadow(view, id, snapshot, self) }
       }
     }
+    refreshKeyframeFills(self, snapshot, ids)
   }
-}
-
-@MainActor func configureGradient<T>(_: T, _ view: AnyObject, _ scene: Snapshot, _ id: UInt32) {
-  NativeGradient.configure(view, scene, id)
 }
 
 func macTextAlignment(_ style: ExactSceneTextStyle?) -> NSTextAlignment {
   guard let raw = style?.alignment, raw != 0 else { return .natural }
   return textAlignment(raw - 1)
 }
-
-/// The AX API mapping of https://www.w3.org/TR/core-aam-1.2/; an unnamed region is no landmark.
-func mapAppKitRole(_ role: SceneRole, pressable: Bool, named: () -> Bool = { true }) -> MacAXRole {
-  if role == .region { return (.group, named() ? .init(rawValue: "AXLandmarkRegion") : nil) }
-  if macosHasImageRole && role == .image { return (.image, nil) }
-  if let mapped = axRoles[role] { return mapped }
-  return (pressable && role != .group && role != .dialog ? .button : .group, nil)
-}
-
-typealias MacAXRole = (NSAccessibility.Role, NSAccessibility.Subrole?)
-private func axGroup(_ raw: String) -> MacAXRole { (.group, .init(rawValue: raw)) }
-private let axRoles: [SceneRole: MacAXRole] = [
-  .button: (.button, nil), .heading: (headingRole(.staticText), nil), .text: (.staticText, nil),
-  .textbox: (.textField, nil), .searchbox: (.textField, .searchField), .list: (.list, nil),
-  .listbox: (.list, nil), .listitem: (.row, nil), .row: (.row, nil),
-  .treeitem: (.row, .outlineRow), .tree: (.outline, nil), .table: (.table, nil),
-  .grid: (.table, nil), .cell: (.cell, nil), .gridcell: (.cell, nil),
-  .columnheader: (.cell, nil), .rowheader: (.cell, nil), .checkbox: (.checkBox, nil),
-  .radio: (.radioButton, nil), .link: (.link, nil), .slider: (.slider, nil),
-  .meter: (.levelIndicator, .init(rawValue: "AXMeter")), .toolbar: (.toolbar, nil),
-  .main: axGroup("AXLandmarkMain"), .navigation: axGroup("AXLandmarkNavigation"),
-  .complementary: axGroup("AXLandmarkComplementary"), .search: axGroup("AXLandmarkSearch"),
-  .article: axGroup("AXDocumentArticle"), .note: axGroup("AXDocumentNote"),
-  .tooltip: axGroup("AXUserInterfaceTooltip"), .application: axGroup("AXWebApplication"),
-  .code: axGroup("AXCodeStyleGroup"), .log: axGroup("AXApplicationLog"),
-]
 
 @inline(__always) private func previewFont(_: some NSView) -> Float? { nil }
 
@@ -1463,12 +1435,8 @@ struct MacUpdateFonts {
 private func boxEdges<T>(_: T, _: UInt32) -> UInt32 { 0 }
 private func syncMacMeter<T>(_: T, _: Snapshot, _: NSAccessibility.Role) {}
 private func withMeters<T>(_ nodes: [UInt32], _: T) -> [UInt32] { nodes }
+private func configureBorderPattern<T>(_: T, _: Snapshot, _: UInt32) {}
 private func applyBoxEdges(_: some NSView, _: UInt32) {}
-
-@inline(__always) private func macButtonDrawsDisabled<T>(_: T, _: UInt32) -> Bool { false }
-@inline(__always) private func macButtonShape<T>(_: T, _: Snapshot, _: UInt32) {}
-@inline(__always) private func macButtonRole<T>(_: T, _: Snapshot, _: UInt32) {}
-@inline(__always) private func macButtonEnable<T>(_: T, _: Bool, _: inout Bool) {}
 
 @inline(__always) private func captureLabels(_: some NSView, _: Snapshot, _: Bool) -> (() -> Void)?
 {

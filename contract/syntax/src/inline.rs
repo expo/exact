@@ -18,6 +18,7 @@ use crate::notfound::{implicit_notfound, implicit_notfound_view, undrawn_notfoun
 use crate::parser::SyntaxError;
 use crate::scope::local_ids;
 use crate::Nodes;
+use ascribe::{ascribe_input, ascribe_use_args, untyped_leaf};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::rc::Rc;
 use use_node::Provided;
@@ -32,6 +33,7 @@ pub fn visible_prop<'a>(c: &'a Component, name: &str, locals: &[&str]) -> Option
 
 mod ahead;
 mod arms;
+mod ascribe;
 pub mod calls;
 mod counts;
 mod derives;
@@ -44,6 +46,10 @@ mod repeats_tests;
 pub mod routes;
 #[cfg(test)]
 mod routes_tests;
+mod shared_calls;
+pub(crate) mod status;
+#[cfg(test)]
+mod status_tests;
 mod subst;
 #[cfg(test)]
 mod tests;
@@ -52,15 +58,19 @@ pub mod visit_visible;
 mod vnext;
 
 pub use arms::settled;
-use arms::{inline_when, Expansion, Places};
+use arms::{inline_match, inline_when, Expansion, Places};
 pub use derives::resolved_derives;
 use owned::Gate;
-pub use owned::{draws_window_rows, inlines_shared_calls, or_shared, Refusal, COPIES};
+pub use owned::{
+    draws_window_rows, inlines_shared_calls, or_shared, switches_window_rows, Refusal, COPIES,
+};
 pub use rename::attribute_values;
 pub(crate) use rename::map_attr_value;
 use rename::map_positional;
 pub(crate) use rename::rename_nodes;
 pub(crate) use rename::renamed_values;
+pub use shared_calls::Shared;
+pub use status::status_input;
 pub use subst::subst_values;
 use subst::{renamed_locals, subst_expr, subst_stmts, Subst};
 pub use vnext::{guard_name, is_popover};
@@ -83,36 +93,8 @@ pub fn lifted(name: &str, n: u32) -> String {
     format!("{name}#{n}")
 }
 
-/// The sources a child may read itself: the device's facts, which hold no
-/// app data and open no request, the same for every instance.
-pub const DEVICE_FACTS: &[&str] = &["exactViewport", "exactPage", "exactTime"];
-
-/// Whether `r` reads a device fact, gated or not, as a child may declare.
-pub fn device_fact(r: &ResourceDecl) -> bool {
-    // A literal element id names the same mounted box in every use.
-    let shared = (DEVICE_FACTS.contains(&r.source.as_str()) && r.args.is_empty())
-        || match r.args.as_slice() {
-            [Expr::Str(..)] => matches!(r.source.as_str(), "exactGeometry" | "exactNativeChain"),
-            [Expr::Str(..), Expr::NamedArg(_, value, _)] => {
-                r.source == "exactGeometry" && matches!(**value, Expr::Number(..))
-            }
-            _ => false,
-        };
-    shared && r.placeholder.is_none() && r.each.is_none() && r.pages.is_none()
-}
-
-/// Whether `r` reads an ungated device fact, which every instance shares.
-/// A gated one is its instance's own: its gate reads the instance's props.
-pub fn reads_device(r: &ResourceDecl) -> bool {
-    device_fact(r) && r.gate.is_none()
-}
-
-/// The root's name for child `component`'s device-fact resource `name`:
-/// one for every instance, as the answer is. `@` cannot appear in an
-/// authored identifier.
-pub fn hoisted(component: &str, name: &str) -> String {
-    format!("{name}@{component}")
-}
+mod device;
+pub use device::{device_fact, hoisted, reads_device, DEVICE_FACTS};
 
 /// The root's view with every component use inlined.
 pub fn inline(file: &File) -> Result<Vec<Node>, SyntaxError> {
@@ -212,6 +194,7 @@ pub struct Expanded {
     pub thunks_left_out: bool,
     /// For each instance, at how many places it stands. Those past its end stand at one.
     times: Vec<usize>,
+    shared: shared_calls::Shared,
 }
 
 impl Expanded {
@@ -460,8 +443,16 @@ pub fn expand_selective_sites_with_guards(
     };
     let flags = (capture_callers, mode);
     // Inlining a prepared body would substitute caller actions into nested defaults.
-    let (mut expanded, root_errors) =
-        owned::expand_prepared(&called, flags, Some(compiled), sites, Root::App);
+    let (mut expanded, root_errors) = owned::expand_prepared(
+        &called,
+        flags,
+        Some(compiled),
+        sites,
+        Root::Selection(&checked.root.view),
+    );
+    if called.excess().is_some() {
+        return (expanded, called.components, root_errors);
+    }
     if !dead_empty_guards.is_empty() {
         for c in called.components.iter_mut().skip(1) {
             if compiled.contains(&c.name) {
@@ -503,7 +494,6 @@ pub fn expand_selective_sites_with_guards(
     }
     expanded.body_instances = body_instances;
     expanded.body_use_parents = body_use_parents;
-    ascribe_use_args(&mut expanded.root.view, file, &declarations);
     calls::hygiene(&mut expanded.root.actions, &records);
     errors.extend(body_errors);
     errors.extend(root_errors);
@@ -522,40 +512,6 @@ fn drop_undrawn_fills(nodes: &mut [Node], discarded: &BTreeSet<String>) {
     });
 }
 
-fn ascribe_use_args(nodes: &mut [Node], file: &File, declarations: &BTreeMap<&str, &Component>) {
-    Nodes::change_once(nodes, &mut |node| {
-        if let Node::Use { name, args, .. } = node {
-            if let Some(c) = declarations.get(name.as_str()) {
-                use_node::fill_prop_defaults(file, c, args);
-                for arg in args {
-                    let prop = c.props.iter().find(|p| p.name == arg.name);
-                    let Some(ty) = prop.and_then(|p| p.ty.as_ref()) else {
-                        continue;
-                    };
-                    let defaulted = file.prop_default(name, &arg.name).is_some();
-                    if !is_action(ty)
-                        && !matches!(arg.value, Expr::Typed(..))
-                        && (defaulted || untyped_leaf(&arg.value) || ty.contains_enum())
-                    {
-                        let span = arg.value.span();
-                        let v = std::mem::replace(&mut arg.value, Expr::None(span));
-                        arg.value = ascribe_input(v, ty, defaulted);
-                    }
-                }
-            }
-        }
-    });
-}
-
-/// Keep matching scalar literals visible to lowering.
-fn ascribe_input(value: Expr, ty: &TypeExpr, defaulted: bool) -> Expr {
-    if defaulted && value.all_results(&mut |e| e.is_literal_of(ty)) {
-        return value;
-    }
-    let span = value.span();
-    Expr::Typed(Box::new(value), ty.clone(), span)
-}
-
 /// Rename apart the parameters and binders of every action that calls
 /// another ([`calls::hygiene`]): the last step of [`expand_all`].
 pub fn hygiene(expanded: &mut Expanded, file: &File) {
@@ -570,17 +526,6 @@ fn record_constructors(file: &File) -> BTreeSet<String> {
         .filter(|name| !file.fns.iter().any(|f| &f.name == *name))
         .cloned()
         .collect()
-}
-
-/// Whether `e` holds a `none` or a `[]` outside an [`Expr::Typed`]: a leaf
-/// whose element type only a declaration can say.
-fn untyped_leaf(e: &Expr) -> bool {
-    match e {
-        Expr::None(_) => true,
-        Expr::List(items, _) if items.is_empty() => true,
-        Expr::Typed(..) | Expr::Arrow { .. } => false,
-        _ => e.operands().any(untyped_leaf),
-    }
 }
 
 /// `action`: a prop that names an action, never a value.
@@ -616,6 +561,8 @@ fn expand_with_sites(
 #[derive(Clone, Copy)]
 enum Root<'a> {
     App,
+    /// The checked view beside which this selection is built.
+    Selection(&'a [Node]),
     /// The body of a shared component, in a page with this router.
     Body(Option<&'a str>),
 }
@@ -675,7 +622,7 @@ fn expand_once<'a>(
         members: Default::default(),
         span: source.span,
     };
-    let app_root = matches!(root_kind, Root::App);
+    let app_root = !matches!(root_kind, Root::Body(_));
     let visit_visible = file.components.iter().find_map(visit_visible::asked);
     // Only the app owns the device facts shared by all instances.
     if app_root {
@@ -734,6 +681,10 @@ fn expand_once<'a>(
     let mut ctx = Ctx {
         file,
         view: &renamed,
+        checked: match root_kind {
+            Root::Selection(view) => Some(view),
+            _ => None,
+        },
         certain: false,
         string_inputs: BTreeMap::new(),
         clock_readers: std::cell::OnceCell::new(),
@@ -741,7 +692,7 @@ fn expand_once<'a>(
         app_root,
         hidden_router: match root_kind {
             Root::Body(router) => router.filter(|name| source.declares(name)),
-            Root::App => None,
+            Root::App | Root::Selection(_) => None,
         },
         component_index,
         resolved_derives_cache: HashMap::new(),
@@ -803,9 +754,12 @@ fn expand_once<'a>(
         parted_slots: std::cell::OnceCell::new(),
         sites: 0,
         count_at: usize::MAX,
+        progress_at: usize::MAX,
         copies: owned::Copies::default(),
         drawing: Vec::new(),
         times: Vec::new(),
+        calls: Default::default(),
+        shared: Default::default(),
         repeated: 0,
         repeats: false,
         thunks_left_out: false,
@@ -824,7 +778,10 @@ fn expand_once<'a>(
     ctx.begin_counts();
     let defaults = vnext::root_defaults(app_root, &mut root, &mut ctx);
     let default_names = defaults.keys().cloned().collect();
-    let mut subst = Subst::new(&defaults, &records).with_value_only(&default_names);
+    let requests = status::root(file, source);
+    let mut subst = Subst::new(&defaults, &records)
+        .with_value_only(&default_names)
+        .with_resources(&requests);
     use_node::root_providers(&mut ctx, &mut subst, app_root);
     root.view = inline_nodes(&renamed, &mut subst, &mut ctx);
     ctx.end_counts();
@@ -898,6 +855,7 @@ fn expand_once<'a>(
         repeats: ctx.repeats,
         thunks_left_out: ctx.thunks_left_out,
         times: ctx.times,
+        shared: ctx.shared,
     };
     (expanded, errors, misplaced)
 }
@@ -914,6 +872,9 @@ struct Ctx<'a> {
     file: &'a File,
     /// The view that this expands.
     view: &'a [Node],
+    /// In a selection, the checked siblings starting at the next output position. A call can
+    /// take a different number of positions, so this is only a candidate for reuse.
+    checked: Option<&'a [Node]>,
     /// See [`Expanded::certain`].
     certain: bool,
     /// First-declared component index by name for O(1) lookups during inlining.
@@ -1020,11 +981,14 @@ struct Ctx<'a> {
     sites: usize,
     /// The number of sites at which the next [`Ctx::count`] is due.
     count_at: usize,
+    progress_at: usize,
     copies: owned::Copies,
     /// The draws around the current site that a later one can repeat, outermost first.
     drawing: Vec<repeats::Drawing>,
     /// See [`Expanded::times`]. Instances past its end stand once.
     times: Vec<usize>,
+    calls: shared_calls::Calls<'a>,
+    shared: shared_calls::Shared,
     /// How many of `sites` hold the nodes of earlier ones.
     repeated: usize,
     /// See [`Expanded::repeats`].
@@ -1076,7 +1040,18 @@ struct Fill {
     path: Vec<String>,
 }
 
-impl Ctx<'_> {
+impl<'a> Ctx<'a> {
+    fn checked_children(&self, arm: usize) -> Option<&'a [Node]> {
+        self.checked.map(|view| {
+            view.first()
+                .and_then(|n| match n {
+                    Node::MatchArms { arms, .. } => arms.get(arm).map(|a| a.body.as_slice()),
+                    _ => n.child_lists().nth(arm),
+                })
+                .unwrap_or_default()
+        })
+    }
+
     fn retained(&self, name: &str, span: crate::Span, popover: bool) -> bool {
         self.compiled.is_some_and(|set| set.contains(name))
             && !self.unshared.contains(&span)
@@ -1145,35 +1120,30 @@ impl Ctx<'_> {
     }
 }
 
-#[inline(never)]
-fn inline_match(
-    subject: &Expr,
-    some: &(String, Nodes),
-    none: &[Node],
-    span: crate::Span,
+/// Descend the same edge in the checked view. Expanded calls and fills put their output
+/// directly among the caller's siblings, so they use [`inline_nodes`] instead.
+fn inline_children(
+    nodes: &[Node],
+    arm: usize,
     subst: &mut Subst<'_, Expr>,
     ctx: &mut Ctx<'_>,
-    out: &mut Vec<Node>,
-) {
-    let tag = ctx.tag();
-    let body = ctx.in_arm(tag, 0, Gate::Option, |ctx| {
-        inline_nodes(&some.1, subst, ctx)
-    });
-    let none = ctx.in_arm(tag, 1, Gate::Option, |ctx| inline_nodes(none, subst, ctx));
-    out.push(Node::Match {
-        tag,
-        subject: subst_expr(subject, subst),
-        some: (some.0.clone(), body.into()),
-        none: none.into(),
-        span,
-    });
+) -> Vec<Node> {
+    let outer = ctx.checked;
+    ctx.checked = ctx.checked_children(arm);
+    let out = inline_nodes(nodes, subst, ctx);
+    ctx.checked = outer;
+    out
 }
 
 /// Inline each of `nodes`. The stack holds this frame under every view site,
 /// so what makes a node is in functions of its own.
 fn inline_nodes(nodes: &[Node], subst: &mut Subst<'_, Expr>, ctx: &mut Ctx<'_>) -> Vec<Node> {
+    let checked = ctx.checked;
     let mut out = Vec::with_capacity(nodes.len());
     for n in nodes {
+        if let Some(view) = checked {
+            ctx.checked = Some(view.get(out.len()..).unwrap_or_default());
+        }
         let is_site = !matches!(
             n,
             Node::Use { .. } | Node::Children { .. } | Node::Slot { .. } | Node::Empty(_)
@@ -1190,8 +1160,9 @@ fn inline_nodes(nodes: &[Node], subst: &mut Subst<'_, Expr>, ctx: &mut Ctx<'_>) 
         }
         ctx.site_depth += usize::from(is_site);
         ctx.sites += usize::from(is_site);
-        if ctx.sites >= ctx.count_at {
-            ctx.count();
+        if ctx.sites >= ctx.count_at && ctx.count(n.span()) {
+            ctx.site_depth -= usize::from(is_site);
+            break;
         }
         match n {
             Node::Use {
@@ -1208,7 +1179,16 @@ fn inline_nodes(nodes: &[Node], subst: &mut Subst<'_, Expr>, ctx: &mut Ctx<'_>) 
                 } else {
                     let blocked = ctx.row_blocked;
                     ctx.row_blocked |= rows;
+                    let first = ctx.instances.len() + 1;
                     vnext::inline_compiled_use(name, args, children, *span, subst, ctx, &mut out);
+                    // The call itself stands once. Its retained loop represents
+                    // both checked copies of each instance in the rows.
+                    if rows && ctx.parts_fill(name) && first < ctx.instances.len() {
+                        ctx.times.resize(ctx.instances.len(), 1);
+                        for times in &mut ctx.times[first..] {
+                            *times *= 2;
+                        }
+                    }
                     ctx.row_blocked = blocked;
                 }
             }
@@ -1285,6 +1265,7 @@ fn inline_nodes(nodes: &[Node], subst: &mut Subst<'_, Expr>, ctx: &mut Ctx<'_>) 
         }
         ctx.site_depth -= usize::from(is_site);
     }
+    ctx.checked = checked;
     out
 }
 

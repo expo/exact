@@ -7,14 +7,14 @@ pub(crate) mod loops;
 pub(crate) mod sockets;
 
 use crate::carried::{failed, retired, Hostless, Issued, ModuleNotice, ModuleWorker};
-use crate::state::{Seen, State};
+use crate::state::{ActorEpoch, Seen, State};
 use crate::test_driver::NativeAnswers as Local;
 use crate::test_faults::{refused, Faults, KeptSecrets};
 use actor::{Actor, Exchange, Input, Turn};
 use exact_engine_api::{CallFailure, CallFailureKind, Kind, Reply, Ticket, Work};
 use exact_engine_carrier::{Answered, Asked, Heard};
 use exact_js_ibex::actor::http::FetchReply;
-use exact_js_ibex::actor::{ActorRead, ActorTicket};
+use exact_js_ibex::actor::{ActorOperation, ActorRead, ActorTicket};
 use exact_js_ibex::carrier::HostlessCarrier;
 use exact_js_ibex::{upload as js_upload, JsHttpTransport};
 use exact_service_http::{upload, CarrierError, HttpRequest, HttpResponse, HttpTransport};
@@ -227,7 +227,7 @@ impl Script {
                     Command::Resume(key, next) => settled(waiting.resume(key, next, hosts)),
                     Command::Actor(now_ms, input) => {
                         let actor = actor.get_or_insert_with(Actor::new);
-                        Step::Turned(actor.run(carrier.app(), (now_ms, input), local.as_deref()))
+                        Step::Turned(actor.run(carrier.app(), (now_ms, input), hosts))
                     }
                 });
             }
@@ -355,10 +355,8 @@ pub(crate) trait Door {
     fn publish(&mut self, ticket: Ticket, read: ActorRead) -> bool;
     /// A function reads the stream `source` for the call `ticket`.
     fn reads(&mut self, ticket: Ticket, source: String, args: Vec<u8>);
-    /// It grows with each reset of navigation, which ends the actor.
-    fn epoch(&self) -> u64;
-    /// It grows with each sign-in, sign-out, or account identity change.
-    fn account_epoch(&self) -> u64;
+    fn epoch(&self) -> ActorEpoch;
+    fn awaiting_account(&self) -> bool;
     fn now_ms(&self) -> f64;
     /// The reply to a request, or `None` while the session holds it.
     fn request(&mut self, work: Seen, id: u64, faults: Option<&Faults>) -> Option<Reply>;
@@ -377,7 +375,6 @@ pub(crate) fn run<E: crate::Carries + crate::Resolved + crate::Provenance>(
         if let Some(scripts) = &mut scripts {
             let restarted = std::mem::take(&mut state.restarted);
             scripts.end(|ticket| !restarted && state.live(ticket));
-            scripts.follow_navigation(state.epoch(), faults);
             scripts.advance(state, faults);
         }
         let Some(ready) = state.next_released() else {
@@ -434,7 +431,7 @@ fn thrown(reply: &Reply) -> Option<&str> {
 #[derive(Default)]
 struct Session {
     sources: Vec<String>,
-    epoch: u64,
+    epoch: ActorEpoch,
     /// The calls it has not answered, by key.
     calls: BTreeMap<u64, (Call, Option<ActorTicket>)>,
     /// Its requests whose replies the session holds, by number.
@@ -442,8 +439,21 @@ struct Session {
     /// When its next timer is due.
     timer: Option<f64>,
     sockets: Sockets,
+    /// Each stream that it opened, with the calls that can have opened it. The stream ends with
+    /// the last of them.
+    streams: Vec<(Vec<Call>, Loops)>,
     /// What the requests of a timer or a socket are reported under: the last call of this module.
     caller: Option<Cause>,
+}
+
+impl Session {
+    /// End the streams of the calls that are not `live`.
+    fn end_streams(&mut self, live: impl Fn(&Call) -> bool) {
+        self.streams.retain_mut(|(calls, _)| {
+            calls.retain(&live);
+            !calls.is_empty()
+        });
+    }
 }
 
 /// The calls of one session. Its commands or test steps answer the requests.
@@ -463,7 +473,7 @@ pub(crate) struct Scripts {
 }
 
 impl Scripts {
-    /// The functions that `actor` names share one module, which a reset of navigation ends.
+    /// The functions that `actor` names share one module for the life of the actor.
     pub fn new(script: Script, actor: Vec<String>, hear: ModuleNotice) -> Self {
         Self {
             parked: None,
@@ -517,6 +527,7 @@ impl Scripts {
             }
             live
         });
+        self.actor.end_streams(|call| live(call.ticket()));
         self.actor.calls.retain(|&key, (call, reader)| {
             if let Some(reader) = reader.take_if(|_| !live(call.ticket())) {
                 self.queue
@@ -540,9 +551,18 @@ impl Scripts {
 
     /// Run calls in order until one waits for a reply that the session holds.
     pub(crate) fn advance(&mut self, door: &mut dyn Door, faults: Option<&Faults>) {
+        self.follow_epoch(door.epoch(), faults);
+        // A login retires the actor before exactAccount supplies the new subject.
+        // Run the reset and independent functions without reopening the old subject's stream.
+        let awaiting_account =
+            !self.queue.is_empty() && !self.actor.calls.is_empty() && door.awaiting_account();
+        let mut waiting = VecDeque::new();
         let mut budget = exact_core_plan::TIMER_FIRE_LIMIT;
         while self.parked.is_none() {
             match self.queue.pop_front() {
+                Some(job @ Job::Actor(_, Input::Call { .. })) if awaiting_account => {
+                    waiting.push_back(job);
+                }
                 Some(Job::Function(call, source, args)) => {
                     self.script.call(call.key, &call.issued, source, args);
                     self.follow(call, door, faults);
@@ -554,14 +574,19 @@ impl Scripts {
                     };
                     let call = call.clone();
                     if budget == 0 {
-                        self.script.resume(key, Next::End);
                         let reply = loops::endless(&call.issued.target, faults);
+                        self.script.resume(key, Next::End);
                         self.finish(call, reply, faults);
                         continue;
                     }
                     budget -= 1;
                     self.script.resume(key, next);
                     self.follow(call, door, faults);
+                }
+                Some(Job::Actor(Some(cause), Input::Sample(..))) if budget == 0 => {
+                    let reply = loops::endless(&cause.call.issued.target, faults);
+                    self.settle(cause.call.key, reply, faults);
+                    self.reset_actor(faults);
                 }
                 Some(Job::Actor(cause, Input::Read(key, reader))) => {
                     if budget == 0 {
@@ -576,13 +601,30 @@ impl Scripts {
                         self.turn(cause, Input::Read(key, reader), door, faults);
                     }
                 }
-                Some(Job::Actor(cause, input)) => self.turn(cause, input, door, faults),
+                Some(Job::Actor(cause, input)) => {
+                    budget -= usize::from(matches!(input, Input::Sample(..)));
+                    self.turn(cause, input, door, faults);
+                }
                 None => {
                     let now = door.now_ms();
                     let mut loops = self.loops.iter_mut();
                     if let Some(job) = loops.find_map(|(&key, (_, streams))| {
                         Some(Job::Resume(key, streams.deliver(now, faults)?))
                     }) {
+                        self.queue.push_back(job);
+                        continue;
+                    }
+                    let mut streams = self.actor.streams.iter_mut();
+                    if let Some((call, Next::Actor(op, reply))) = streams.find_map(|(calls, s)| {
+                        let next = s.deliver(now, faults)?;
+                        Some((calls[0].clone(), next))
+                    }) {
+                        let cause = Cause {
+                            call,
+                            refused: reply.is_err(),
+                            any_refused: Arc::default(),
+                        };
+                        let job = Job::Actor(Some(cause), Input::Sample(op, reply));
                         self.queue.push_back(job);
                         continue;
                     }
@@ -598,14 +640,19 @@ impl Scripts {
                 }
             }
         }
+        if !waiting.is_empty() {
+            waiting.append(&mut self.queue);
+            self.queue = waiting;
+        }
     }
 
-    /// Reset the actor when navigation was reset.
-    pub(crate) fn follow_navigation(&mut self, epoch: u64, faults: Option<&Faults>) {
-        let same = std::mem::replace(&mut self.actor.epoch, epoch) == epoch;
-        if !same && !self.actor.sources.is_empty() {
-            self.reset_actor(faults);
+    fn follow_epoch(&mut self, epoch: ActorEpoch, faults: Option<&Faults>) -> bool {
+        if epoch == self.actor.epoch || self.actor.sources.is_empty() {
+            return false;
         }
+        self.actor.epoch = epoch;
+        self.reset_actor(faults);
+        true
     }
 
     /// The calls asked after this run on the new module.
@@ -616,6 +663,7 @@ impl Scripts {
 
     /// Drop the requests of the actor, and fail the calls it has not started.
     fn end_actor(&mut self, faults: Option<&Faults>) {
+        self.actor.streams.clear();
         self.actor.fetches.clear();
         self.actor.timer = None;
         self.actor.sockets = Sockets::default();
@@ -674,8 +722,13 @@ impl Scripts {
             let accepted = door.live(ticket) && door.publish(ticket, read);
             if accepted && !end && door.live(ticket) {
                 *slot = Some(reader.clone());
+                let reader_cause = Cause {
+                    call: call.clone(),
+                    refused: false,
+                    any_refused: Arc::default(),
+                };
                 self.queue
-                    .push_back(Job::Actor(cause.clone(), Input::Read(key, reader)));
+                    .push_back(Job::Actor(Some(reader_cause), Input::Read(key, reader)));
             } else {
                 if !end {
                     self.queue
@@ -685,6 +738,7 @@ impl Scripts {
                     self.settle(key, failed("dataActor", "Invalid iterator result"), faults);
                 } else {
                     self.actor.calls.remove(&key);
+                    self.actor.end_streams(|call| call.key != key);
                     self.cancelled.push(key);
                 }
             }
@@ -697,9 +751,7 @@ impl Scripts {
         }
         // A value can make a guard reset navigation. Retire this turn before taking
         // the replacement calls that the reset released.
-        let epoch = door.epoch();
-        if epoch != self.actor.epoch {
-            self.follow_navigation(epoch, faults);
+        if self.follow_epoch(door.epoch(), faults) {
             return;
         }
         if turn.ended && !reset {
@@ -713,6 +765,9 @@ impl Scripts {
         let Some(cause) = cause else {
             return;
         };
+        for (op, ask, keys) in turn.asks {
+            self.read(&cause, (op, ask, keys), door, faults);
+        }
         // Its modules answer after the calls that already wait, as on a device.
         for (operation, request) in turn.operations {
             let input = Input::Operation(operation, request);
@@ -728,6 +783,40 @@ impl Scripts {
                 ..cause.clone()
             };
             self.exchange(cause, exchange, door, faults);
+        }
+    }
+
+    /// Follow what the actor asks of a stream, in whichever turn it asks.
+    fn read(
+        &mut self,
+        cause: &Cause,
+        (op, ask, keys): (ActorOperation, Ask, Vec<u64>),
+        door: &mut dyn Door,
+        faults: Option<&Faults>,
+    ) {
+        let streams = &mut self.actor.streams;
+        let stream = match &ask {
+            Ask::Open { source, args, .. } => {
+                let calls = keys.iter().filter_map(|key| self.actor.calls.get(key));
+                let calls: Vec<_> = calls.map(|(call, _)| call.clone()).collect();
+                calls.first().map(Call::ticket).and_then(|ticket| {
+                    door.reads(ticket, source.clone(), args.clone());
+                    streams.push((calls, Loops::default()));
+                    streams.last_mut()
+                })
+            }
+            Ask::Next { stream, .. } | Ask::Close(stream) => {
+                streams.iter_mut().find(|(_, s)| s.reads(*stream))
+            }
+        };
+        if let Some((_, stream)) = stream {
+            stream.ask(ask, Some(op), door.now_ms(), faults);
+        } else if !matches!(ask, Ask::Close(_)) {
+            // Its reader is gone.
+            let why = "module operation cancelled".to_owned();
+            let failure = CallFailure::new(CallFailureKind::Unavailable, why);
+            let input = Input::Sample(op, Err(failure));
+            self.queue.push_back(Job::Actor(Some(cause.clone()), input));
         }
     }
 
@@ -772,11 +861,14 @@ impl Scripts {
     }
 
     fn finish(&mut self, call: Call, reply: Reply, faults: Option<&Faults>) {
-        let streams = self.loops.remove(&call.key);
-        if let (Some((_, streams)), Some(faults)) = (streams, faults) {
-            if streams.arranged(&reply) {
-                faults.lock().settled.insert(call.ticket(), true);
-            }
+        let own = self.loops.remove(&call.key).map(|(_, streams)| streams);
+        let shared = self.actor.streams.iter();
+        let mut shared = shared.filter(|(calls, _)| calls.iter().any(|c| c.key == call.key));
+        let arranged = own.is_some_and(|streams| streams.arranged(&reply))
+            || shared.any(|(_, streams)| streams.arranged(&reply));
+        self.actor.end_streams(|c| c.key != call.key);
+        if let Some(faults) = faults.filter(|_| arranged) {
+            faults.lock().settled.insert(call.ticket(), true);
         }
         if let (Reply::Called(result), Some(faults)) = (&reply, faults) {
             faults.lock().called(call.issued.target, result);
@@ -816,6 +908,17 @@ impl Scripts {
                     }
                 }
                 Step::Opens(path, reply) => open(&path, reply, faults),
+                Step::Replied(Reply::Called(Ok(_)))
+                    if self
+                        .loops
+                        .get(&call.key)
+                        .is_some_and(|(_, streams)| streams.shows) =>
+                {
+                    self.loops.remove(&call.key);
+                    door.publish(call.ticket(), ActorRead::End);
+                    self.cancelled.push(call.key);
+                    return;
+                }
                 Step::Replied(reply) => return self.finish(call, reply, faults),
                 Step::Paused(pause) => return self.pause(call, pause, door, faults),
                 Step::Turned(_) | Step::Fetched(_) => unreachable!("a function runs"),
@@ -838,7 +941,7 @@ impl Scripts {
             if let Ask::Open { source, args, .. } = &ask {
                 door.reads(ticket, source.clone(), args.clone());
             }
-            streams.ask(ask, door.now_ms(), faults);
+            streams.ask(ask, None, door.now_ms(), faults);
         }
         let Some(value) = value else {
             return;
@@ -882,7 +985,9 @@ impl Scripts {
         let parked = self.parked.as_ref().map(|(_, id, _)| *id);
         let requests = self.actor.fetches.keys().copied().chain(parked).collect();
         let actor = &self.actor;
-        let loops = self.loops.values().filter_map(|(_, streams)| streams.due());
+        let functions = self.loops.values().map(|(_, streams)| streams);
+        let shared = self.actor.streams.iter().map(|(_, streams)| streams);
+        let loops = functions.chain(shared).filter_map(Loops::due);
         // A function that waits in `fetch` keeps the timers, the sockets and the loops waiting too.
         let timer = loops
             .chain(actor.timer)

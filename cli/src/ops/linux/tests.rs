@@ -1,10 +1,14 @@
 mod actor;
 mod notebook;
+mod presenter;
+mod programs;
 mod ranges;
 mod refresh;
 mod reminders;
 mod sounds;
 mod videos;
+
+pub(super) use presenter::{drawing, open};
 
 use super::Path;
 
@@ -134,6 +138,7 @@ fn presenter_verification_and_handoff_keep_their_scopes() {
         World(Scene::ChronoBounce),
         World(Scene::VectorSwarm),
         World(Scene::PlantLife),
+        World(Scene::AnimatedPreview),
         Regions,
         Script,
         MotionWindow(Window::Script),
@@ -164,6 +169,8 @@ fn presenter_verification_and_handoff_keep_their_scopes() {
         Providers,
         Documents,
         MotionWindow(Window::Documents),
+        MotionWindow(Window::Account),
+        MotionWindow(Window::AccountScript),
     ];
     let ordinary = [
         Plain,
@@ -893,91 +900,15 @@ fn shown_with(source: &str, declared: &str, shown: &str) -> String {
     format!("{before}{declared}  view:\n{root}:\n{shown}{rest}")
 }
 
-/// Open a package as the program of its presenter does.
-pub(super) fn open(
-    app: &super::api::App,
-    plan: &exact_plan::Plan,
-    worker: &Path,
-) -> Result<(), String> {
-    use super::api::{self, DataWindow, MotionWindow as Window, Provider::*};
-    use sha2::{Digest, Sha256};
-    let bytes = api::encode(app, plan)?;
-    let provider = app.provider(plan);
-    match provider {
-        // Plain programs link no parser for gestures and none for a data provider.
-        Plain | Commands | Transfer => api::decode_desktop::<false, false>(&bytes).map(drop),
-        Motion | MotionWindow(Window::Commands) => {
-            api::decode_desktop::<true, false>(&bytes).map(drop)
-        }
-        ScriptHttp | DataTransfer(DataWindow::ScriptHttp) => {
-            api::script::decode_sending::<false>(&bytes, provider).map(drop)
-        }
-        ScriptActor => api::script::decode_actor(&bytes).map(drop),
-        AppCode | AppCodeHttp => api::app_code::decode_window::<true>(&bytes, provider).map(drop),
-        ScriptAppCode => {
-            api::app_code::decode_script_window::<true>(&bytes, provider, false).map(drop)
-        }
-        ScriptAppCodeHttp => {
-            api::app_code::decode_script_window::<true>(&bytes, provider, true).map(drop)
-        }
-        DataTransfer(DataWindow::Script) => {
-            api::script::decode_window::<false>(&bytes, provider).map(drop)
-        }
-        Local | Reads | Sends | LocalCommands | ReadsCommands | SendsCommands | DataTransfer(_) => {
-            api::decode_desktop::<false, true>(&bytes).map(drop)
-        }
-        MotionWindow(Window::Local | Window::Reads | Window::Sends) => {
-            api::decode_desktop::<true, true>(&bytes).map(drop)
-        }
-        Script | Documents => api::script::decode_window::<false>(&bytes, provider).map(drop),
-        MotionWindow(Window::Script | Window::Documents) => {
-            api::script::decode_window::<true>(&bytes, provider).map(drop)
-        }
-        MotionWindow(Window::ScriptHttp) => {
-            api::script::decode_sending::<true>(&bytes, provider).map(drop)
-        }
-        MotionWindow(Window::Origin) => api::origin::decode_moving(&bytes).map(drop),
-        Origin | OriginCommands => api::origin::decode(&bytes).map(drop),
-        OriginScript => api::origin::decode_script(&bytes).map(drop),
-        OriginScriptHttp => api::origin::decode_sending(&bytes).map(drop),
-        OriginScriptActor => api::origin::decode_actor(&bytes).map(drop),
-        Account | AccountCommands | AccountScript => api::account::decode(&bytes).map(drop),
-        Providers if matches!(app.payload, Some(api::Payload::Account(_))) => {
-            api::account::decode(&bytes).map(drop)
-        }
-        Providers => api::providers::decode(&bytes, Sha256::digest(&bytes).into()).map(drop),
-        Activities => api::activity::decode(&bytes).map(drop),
-        ActivityQueries => api::activity::decode_queries(&bytes, worker).map(drop),
-        DrawingActivities => {
-            let checksum = bytes.first_chunk().unwrap();
-            drawing().decode(&bytes, checksum, worker).map(drop)
-        }
-        Queries | TimedQueries | QueryCommands => {
-            api::live::decode(&bytes, worker, provider).map(drop)
-        }
-        Facts | TimedFacts | TimedCommands => api::delivery::decode_for(&bytes, provider).map(drop),
-        Live => api::delivery::decode_live(&bytes).map(drop),
-        Regions => api::regions::decode(&bytes).map(drop),
-        World(_) => api::decode(&bytes).map(drop),
-    }
-}
-
-fn drawing() -> super::api::activity::Drawing {
-    super::api::activity::Drawing {
-        drawers: vec![("chart".into(), 1)],
-        projector: None,
-        artwork: None,
-    }
-}
-
 /// The packager adds what an app needs to the protocol in its package. A presenter that compares
 /// the protocol in a way of its own refuses an app that the check accepts.
 #[test]
 fn seeded_every_presenter_opens_what_the_packager_accepts() {
     use super::api;
     /// The windows that draw an `aside` in the page.
-    const PAGED: [&str; 6] = [
+    const PAGED: [&str; 7] = [
         "account",
+        "animated-preview",
         "chronobounce",
         "drawing",
         "origin",
@@ -1114,6 +1045,12 @@ fn seeded_every_presenter_opens_what_the_packager_accepts() {
             "exact-linux-regions",
             read("apps/sdui-demo/app.contract"),
             "apps/sdui-demo",
+            "",
+        ),
+        (
+            "exact-linux-animated-preview",
+            read("game/trials/linux/preview/app.contract"),
+            "game/trials/linux/preview",
             "",
         ),
         (
@@ -1281,6 +1218,7 @@ fn seeded_every_presenter_opens_what_the_packager_accepts() {
             }
             open(&app, &plan, &worker).unwrap_or_else(|e| panic!("{runner}, {extra}: {e}"));
             let parts = super::parts(&app, &plan);
+            programs::check(app.provider(&plan).runner(), &parts);
             assert_eq!(
                 parts.contains(&(api::PICTURES, api::PICTURES_REPAIR)),
                 kept,
@@ -1338,6 +1276,8 @@ fn seeded_every_presenter_opens_what_the_packager_accepts() {
     let opened = opened.into_inner().unwrap();
     for wanted in [
         ("exact-linux-account", "translation"),
+        ("exact-linux-account-motion", "fade"),
+        ("exact-linux-account-script-motion", "fade"),
         ("exact-linux-activities", "sidebar"),
         ("exact-linux-activity-queries", "sidebar"),
         ("exact-linux-activities", "ranges"),
@@ -1348,6 +1288,7 @@ fn seeded_every_presenter_opens_what_the_packager_accepts() {
         ("exact-linux-commands", "popover action"),
         ("exact-linux-query-commands", "popover action"),
         ("exact-linux-script", "popover action"),
+        ("exact-linux-origin-commands", "popover action"),
         ("exact-linux-origin-commands", "panel"),
         ("exact-linux-queries", "panel"),
         ("exact-linux-query-commands", "panel"),
@@ -1469,31 +1410,4 @@ fn seeded_the_debian_package_has_the_rust_providers() {
     let mut lines = list.lines();
     let worker = lines.find(|line| line.ends_with(&format!("/example.meter/{worker}")));
     assert!(worker.unwrap().starts_with("-rwxr-xr-x"), "{list}");
-}
-
-#[test]
-fn only_an_app_that_opens_an_address_asks_for_a_presenter_with_web_links() {
-    let made = tempfile::tempdir().unwrap();
-    let root = made.path();
-    let manifest = r#"{"app":{"id":"org.example.help","name":"Help"}}"#;
-    std::fs::write(root.join("app.json"), manifest).unwrap();
-    for (action, wanted) in [
-        ("openURL(\"https://help.example/\")", true),
-        ("asked = true", false),
-    ] {
-        let source = format!("component App:\n  state asked = false\n  action help:\n    {action}\n  view:\n    button \"Help\" press=help aria-keyshortcuts=\"Control+H\"\n");
-        std::fs::write(root.join("app.contract"), source).unwrap();
-        let (app, plan, _) = super::compile(root, false, None).unwrap();
-        assert_eq!(
-            app.provider(&plan),
-            exact_linux_api::Provider::Commands,
-            "{action}"
-        );
-        let mut parts = super::parts(&app, &plan).into_iter();
-        assert_eq!(
-            parts.any(|(part, _)| part == exact_linux_api::LINKS),
-            wanted,
-            "{action}"
-        );
-    }
 }

@@ -24,7 +24,7 @@ Choose a section by ID prefix.
 - [Design files](#design-files): `forma-*`
 - [Data and sources](#data-and-sources): `data-*`, `source-*`, `call-*`
 - [Widgets, watch and terminal](#widgets-watch-and-terminal): `snapshot-*`, `watch-*`, `terminal-*`
-- [Previews, assertions and tools](#previews-assertions-and-tools): `preview-*`, `assert-*`, `tool-*`, `fmt-*`, `lean-*`, `migrate-*`
+- [Previews, assertions and tools](#previews-assertions-and-tools): `preview-*`, `assert-*`, `compile-*`, `tool-*`, `fmt-*`, `lean-*`, `migrate-*`
 
 ## Syntax A to K
 
@@ -6546,6 +6546,7 @@ A wheel needs a single-choice `select`. Remove `appearance="-exact-wheel"` to ke
 An inline wheel cannot use `…`. Remove `appearance="-exact-wheel"` to keep the usual control
 Choose between "-exact-thumbless" and "auto" for a slider's `appearance`.
 Each option on a wheel has one line. Remove `appearance="-exact-wheel"` to keep the usual control
+This row requires `segmented-control`, but …. For separate buttons, remove `requires`.
 Write `appearance="-exact-wheel"` for an iOS wheel or omit `appearance` for the menu
 `appearance="-exact-stepper"` is for an `input type="range"`, whose value is always a number from `min` to `max`
 `appearance="-exact-thumbless"` is for an `input type="range"`. Remove it here.
@@ -7670,7 +7671,7 @@ font source `…` must stay under the app directory
 ### `lower-font-runtime-bundled`
 
 ```text
-a runtime `font-family` string may name installed or generic families only; use a literal choice for a bundled font
+a runtime `font-family` string cannot select the bundled family `…`. Return a literal font list in every arm or use only installed and generic families
 ```
 
 ### `lower-font-unreadable`
@@ -10428,7 +10429,7 @@ Read the full message for this ID in the compiler output for your program.
 ### `contract-build-usage`
 
 ```text
-usage: contract build <file.contract> [--stdin | --stdin-as <used.contract>] [-o <file.plan>] [--json] [--errors-only] [--progress] [--map | --map-detail (requires -o)] [--entry <kind> (requires -o; no map or --stdin)] [--surface terminal (no --entry)] [--dev [--skip-typecheck]] [--dep-root <dir>] [--target <ios|macos|tvos|android|web|linux|windows>]
+usage: contract build <file.contract> [--stdin | --stdin-as <used.contract>] [-o <file.plan>] [--json] [--errors-only] [--progress] [--costs <file>] [--max-sites <n>] [--max-memory <size>] [--map | --map-detail (requires -o)] [--entry <kind> (requires -o; no map, --costs or --stdin)] [--surface terminal (no --entry)] [--dev [--skip-typecheck]] [--dep-root <dir>] [--target <ios|macos|tvos|android|web|linux|windows>]
 ```
 
 ### `contract-event-handler`
@@ -10572,7 +10573,7 @@ notification action names must be nonempty, contain neither `,` nor `=`, and be 
 
 ```text
 To call `…` from `…` on Android, use Contract or remove dataActor from app.json.
-To read the stream `…` from `…` in app.ts on iOS or macOS, use a standalone app without dataActor or collections.
+To read the stream `…` from `…` in app.ts on iOS or macOS, use a standalone app without collections.
 Use `…` from `…` as a Contract resource. TypeScript can call only `async` operations….
 `…` is a send of `…`: a mutation sends it, `send m = …(…)`
 `…` is a source of `…`: a resource reads it, `resource r = …(…) as shape …`
@@ -10705,7 +10706,9 @@ component A:
 
 ### `contract-output-write`
 
-Read the full message for this ID in the compiler output for your program.
+```text
+Choose a --costs file separate from the plan and its sidecars.
+```
 
 ### `contract-package-unnamed`
 
@@ -11511,6 +11514,7 @@ Remove `…`. `…` opens the system's picker, which gives the app only the cont
 Remove the excess object members.
 Set `…` to a ….
 Use a number within the manifest schema's range.
+Use a positive whole number of sites without a decimal point.
 Use a value allowed by the manifest schema.
 Use at most … array entries.
 Use ….
@@ -11653,8 +11657,7 @@ iOS cannot load this image data URL. For SVG, bind `d` and `fill` on a `path` in
 ### `model-target`
 
 ```text
-`android` answers `…` without the model's animations. Declare the mutation as `shape bool`, or call it only where the `platform` field of `exactPage()` is `"web"`.
-`…` does not answer `…` yet. Call it only where the `platform` field of `exactPage()` is `"web"` or `"android"`.
+`…` does not answer `…` yet. Call it only where the `platform` field of `exactPage()` is `"web"`, `"android"`, `"ios"`, `"macos"` or `"linux"`.
 ```
 
 ### `mouse-detail-target`

@@ -402,10 +402,11 @@ fn try_answer_cold_grid_intrinsic(
         if cs.display == Display::None {
             continue;
         }
-        // A table is at least as wide as its cells, whatever its own width.
+        // A table is at least as wide as its cells, whatever its own width. A `display: contents`
+        // child is no item: those in it are.
         if !plain_box(&cinfo)
             || cold.declines_text(&cinfo)
-            || cs.display == Display::Table
+            || matches!(cs.display, Display::Table | Display::Contents)
             || cs.grid_container.projected_subgrid
             || cs.uses_intrinsic_keyword(0)
             || cs.leaf_sizing.is_replaced()
@@ -982,7 +983,7 @@ pub(crate) fn try_answer_cold_grid(
         } else {
             let fitted = mgeo.fit_inline;
             let (w, h, pad, bl, pr) =
-                solve_childless_item(tree, it.node, cs, &mut mgeo, it.is_leaf, cold.leaf_memos)?;
+                solve_childless_item(tree, (it.node, &cinfo), &mut mgeo, cold.leaf_memos)?;
             it.nat_size = [w, h];
             it.nat_proof = pr;
             it.nat = ItemNat::Childless {
@@ -1223,9 +1224,7 @@ pub(crate) fn try_answer_cold_grid(
                         it.nat_proof,
                     )
                 }
-                _ => {
-                    solve_childless_item(tree, it.node, cs, &mut fgeo, it.is_leaf, cold.leaf_memos)?
-                }
+                _ => solve_childless_item(tree, (it.node, &cinfo), &mut fgeo, cold.leaf_memos)?,
             };
             let node = (it.node, &cinfo);
             insert_or_reuse_childless(ctx, cold, slot, node, &fgeo.space, solved)

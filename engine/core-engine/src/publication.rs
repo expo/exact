@@ -672,6 +672,15 @@ impl<const SELECT: u32> Sites<SELECT> {
         {
             listeners |= exact_scene::flag::SCROLLCHANGES;
         }
+        // Capture needs the displayed scroll offset even without a scroll action.
+        #[cfg(all(
+            exact_native,
+            exact_pointer_capture,
+            any(exact_pointer_events, exact_host_appkit)
+        ))]
+        if kind == Kind::Scroll && self.pointer == Some(crate::carried::PointerListeners::Capture) {
+            listeners |= exact_scene::flag::SCROLLCHANGES;
+        }
         // UIKit can publish a text button without linking the native side tables.
         let text_action = cfg!(exact_native)
             || (cfg!(target_os = "ios") && SELECT & exact_core_plan::PROPERTY_WORDS != 0);
@@ -680,20 +689,22 @@ impl<const SELECT: u32> Sites<SELECT> {
             && kind == Kind::Box
             && (cfg!(exact_host_appkit)
                 || cfg!(target_os = "ios") && SELECT & exact_core_plan::CARRIED != 0);
-        let activation = if (text_action && kind == Kind::Text || box_action) && site.press {
+        let mut activation = if (text_action && kind == Kind::Text || box_action) && site.press {
             exact_scene::flag::PRESSABLE | exact_scene::flag::FOCUSABLE
-        } else if cfg!(all(
-            target_os = "ios",
-            any(not(exact_core_product), exact_control_focus)
-        )) && matches!(kind, Kind::Button | Kind::Pressable)
-            && site.press
-        {
-            // UIKit mounts even an empty button as pressable. Its input listener
-            // distinguishes a press action from a Tab stop without an action.
-            exact_scene::flag::FIELDINPUT
         } else {
             0
         };
+        if cfg!(all(
+            target_os = "ios",
+            any(not(exact_core_product), exact_control_focus)
+        )) && matches!(
+            kind,
+            Kind::Button | Kind::Pressable | Kind::Box | Kind::Text
+        ) && site.press
+        {
+            // An empty button and an href without a press handler are also pressable.
+            activation |= exact_scene::flag::FIELDINPUT;
+        }
         let flags = kind.flags()
             | activation
             | listeners
@@ -1275,7 +1286,7 @@ impl<const SELECT: u32> Sites<SELECT> {
             );
         }
         #[cfg(all(exact_native, any(exact_host_appkit, exact_pointer_events)))]
-        if self.pointer {
+        if self.pointer.is_some() {
             // Only macOS shows an authored cursor.
             let cursor = paint.as_ref().filter(|_| cfg!(exact_host_appkit));
             let cursor = cursor.map(|p| p.cursor).unwrap_or_default();

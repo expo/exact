@@ -302,7 +302,7 @@ with zipfile.ZipFile(one/'map.aar', 'w') as z:
 -include other.pro
 @file
 -printseeds
--dontwarn **
+-ignorewarnings
 ''')
     for path in ['jni/arm64-v8a/librender.so', 'prefab/modules/render/include/map.hpp',
                  'res/../escape.xml', 'libs/empty.jar',
@@ -404,7 +404,7 @@ fn seeded_aar_consumer_rules() {
         (6, "-include"),
         (7, "@file"),
         (8, "-printseeds"),
-        (9, "-dontwarn"),
+        (9, "-ignorewarnings"),
     ] {
         expect_issue(&format!("map.aar!/proguard.txt:{line}:"), option, "Remove");
     }
@@ -959,6 +959,12 @@ fn seeded_scoped_rules_and_jar_metadata() {
 #[ignore = "requires the Android SDK, aapt2, javac and R8_JAR"]
 fn seeded_r8_limits_wildcards_and_keeps_discoverable_services() {
     use std::fs;
+    if crate::link_fixture::ran_apart(
+        "native_views::libraries::tests::seeded_r8_limits_wildcards_and_keeps_discoverable_services",
+        "dev.exact.sdk",
+    ) {
+        return;
+    }
     let (tmp, plan) = resource_app();
     let root = tmp.path().join("app");
     let module = root.join("modules/one/android");
@@ -969,29 +975,20 @@ fn seeded_r8_limits_wildcards_and_keeps_discoverable_services() {
         "package sdk; public interface Probe {}",
     )
     .unwrap();
+    let mut javac = std::process::Command::new("javac");
+    javac
+        .current_dir(&root)
+        .args(["--release", "8", "-d", ".", "Probe.java"]);
     for name in ["First", "Second", "Bridge", "Unrelated", "SecondPair"] {
+        let file = format!("{name}.java");
         fs::write(
-            root.join(format!("{name}.java")),
+            root.join(&file),
             format!("package sdk; public class {name} implements Probe {{}}"),
         )
         .unwrap();
+        javac.arg(file);
     }
-    run(
-        &root,
-        "javac",
-        &[
-            "--release",
-            "8",
-            "-d",
-            ".",
-            "Probe.java",
-            "First.java",
-            "Second.java",
-            "Bridge.java",
-            "Unrelated.java",
-            "SecondPair.java",
-        ],
-    );
+    finish(&mut javac);
     let class = |name| fs::read(root.join(format!("sdk/{name}.class"))).unwrap();
     let jar = crate::hybrid_fixture::zip(
         &[

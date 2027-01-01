@@ -472,6 +472,8 @@ pub struct FlexOutset {
     pub by: [LayoutUnit; 4],
     /// Added main-axis length outside the original flexible content.
     pub fixed: LayoutUnit,
+    /// Added width that neither a length nor padding of the item holds: its content width lacks it.
+    pub unheld: LayoutUnit,
 }
 
 /// Intrinsic inner sizes of a size-contained box in logical axes.
@@ -1025,6 +1027,18 @@ impl NodeInfo<'_> {
             && !self.has_text
             && self.deps.viewport == 0
             && self.deps.nan_lengths == 0
+    }
+
+    /// Whether the box is a text whose style gives it no size, limit, ratio or alignment.
+    #[inline(always)]
+    pub fn is_plain_text(&self) -> bool {
+        let flag = SubtreeHints::NODE_PLAIN_TEXT;
+        let kept = self.hints.node_flags & flag != 0;
+        debug_assert!(
+            !kept || self.style.cold_flags() & flag != 0,
+            "a stale style flag"
+        );
+        kept && self.has_leaf && self.children.is_empty() && !self.has_text
     }
 
     #[inline(always)]

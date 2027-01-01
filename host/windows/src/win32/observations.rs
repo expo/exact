@@ -132,13 +132,27 @@ pub(super) unsafe fn keyboard(port: &super::Port, node: u32, code: isize) -> Req
         ..Default::default()
     };
     #[cfg(feature = "fields")]
-    match port.field_key(&msg) {
-        Ok(true) => return Request::Delivered,
-        Ok(false) => (),
+    let handled = match port.field_key(&msg) {
+        Ok(handled) => handled,
         Err(_) => return refused("The native editor could not handle the key."),
+    };
+    #[cfg(not(feature = "fields"))]
+    let handled = false;
+    // The receipt also covers a key that first waits until the page has heard it.
+    #[cfg(feature = "forms")]
+    while handled && editor.is_some_and(|e| e.waits()) {
+        let mut other = MSG::default();
+        if port.next_message(&mut other) <= 0 {
+            PostQuitMessage(other.wParam as i32);
+            return refused("The window closed while processing the key.");
+        }
+        TranslateMessage(&other);
+        DispatchMessageW(&other);
     }
-    TranslateMessage(&msg);
-    DispatchMessageW(&msg);
+    if !handled {
+        TranslateMessage(&msg);
+        DispatchMessageW(&msg);
+    }
     // A field receives the translated character separately. Queue the receipt after its edit.
     let mut typed = MSG::default();
     let (first, last) = if message == WM_SYSKEYDOWN {
@@ -178,8 +192,13 @@ pub(super) fn publish<C: crate::Sources>(
     let mut unpainted = crate::authored::mounted(host);
     #[cfg(feature = "surfaces")]
     let drawing: Vec<_> = display.view.surfaces.drawing().collect();
+    #[cfg(feature = "surfaces")]
+    let (ended, canvases): (Vec<_>, _) = (
+        display.view.surfaces.ended().collect(),
+        display.view.surfaces.reports(),
+    );
     #[cfg(not(feature = "surfaces"))]
-    let drawing: Vec<u32> = Vec::new();
+    let (drawing, ended, canvases) = (Vec::<u32>::new(), Vec::<u32>::new(), serde_json::json!([]));
     for place in &frame.places {
         let shown = place.rect.intersect(place.clip);
         let bounds = grid.rect(shown);
@@ -205,6 +224,8 @@ pub(super) fn publish<C: crate::Sources>(
             Some("password")
         } else if kind == Some(Kind::WebView) {
             Some("document")
+        } else if ended.contains(&place.node) {
+            Some("ended")
         } else {
             drawing.contains(&place.node).then_some("drawing")
         };
@@ -283,12 +304,26 @@ pub(super) fn publish<C: crate::Sources>(
         "last_error": host.last_call_error(),
         "passwords": passwords,
         "covers": covers,
+        "canvases": canvases,
     });
     let next = dir.join("next");
     fs::write(&next, shown.to_string())
         .and_then(|()| replace(|| fs::rename(&next, dir.join("shown"))))
         .map_err(|e| e.to_string())?;
     Ok(true)
+}
+
+/// Write this program's errors to a file of the case, since the driver starts it with no handles.
+pub fn keep_errors() {
+    use std::os::windows::io::IntoRawHandle;
+    use windows_sys::Win32::System::Console::{SetStdHandle, STD_ERROR_HANDLE};
+    let Ok(file) =
+        directory().and_then(|dir| fs::File::create(dir.join("stderr")).map_err(|e| e.to_string()))
+    else {
+        return;
+    };
+    // SAFETY: The process owns the handle until it ends.
+    unsafe { SetStdHandle(STD_ERROR_HANDLE, file.into_raw_handle()) };
 }
 
 fn directory() -> Result<PathBuf, String> {

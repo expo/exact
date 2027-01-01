@@ -53,7 +53,7 @@ Verbs:
   test             Run Contract tests in fresh sessions.
   verify           Check hostless app facts and print a receipt.
   update           Move the app's toolchain pin to the qualified release.
-  dev              Reload the app on save.
+  dev              Reload on save.
   fmt              Format a Contract source file without changing literal spelling.
   lsp              Serve Contract editors over standard input and output.
   check            Check Contract and hosts.
@@ -62,6 +62,7 @@ Verbs:
   swift            Select Swift inputs for an app-owned session.
   build            Build an app.
   keys             Create root and release keys.
+  keys renew       Replace the root before it runs out.
   sign             Sign an update manifest offline.
   push             Check, stage or publish local updates.
   symbolicate      Resolve a release fault record offline against a sidecar symbol archive.
@@ -128,7 +129,7 @@ Run `exact --static-web build APP --out DIRECTORY` to publish a site. Add `--dev
 - [Requests, records and checkpoints](#requests-records-and-checkpoints): [`requests`](#requests), [`answer`](#answer), [`record`](#record), [`why`](#why), [`checkpoint`](#checkpoint), [`reopen`](#reopen), [`leases`](#leases), [`handles`](#handles)
 - [Studio scenarios](#studio-scenarios): [`studio declare`](#studio-declare), [`studio select`](#studio-select), [`studio deselect`](#studio-deselect), [`studio input`](#studio-input), [`studio edit`](#studio-edit), [`studio tick`](#studio-tick), [`studio show`](#studio-show)
 - [Test and verify](#test-and-verify): [`test`](#test), [`verify`](#verify)
-- [Build and release](#build-and-release): [`build`](#build), [`swift`](#swift), [`cache`](#cache), [`release`](#release), [`keys`](#keys), [`sign`](#sign), [`push`](#push), [`symbolicate`](#symbolicate)
+- [Build and release](#build-and-release): [`build`](#build), [`swift`](#swift), [`cache`](#cache), [`release`](#release), [`keys`](#keys), [`keys renew`](#keys-renew), [`sign`](#sign), [`push`](#push), [`symbolicate`](#symbolicate)
 
 ## Help and feedback
 
@@ -1193,38 +1194,41 @@ Its result, when it passes:
 ### `dev`
 
 ```text
-exact dev: Reload the app on save.
+exact dev: Reload on save.
 
-Usage: exact dev [host] [--variant <string>] [--port <integer>] [--data-dir <string>] [--preview <string>] [--sim <string>] [--device <string>] [--sign-identity <string>] [--provisioning-profile <string>]... [--bundle-id <string>] [--pick] [--phone] [--no-interactive] [--once] [--agent-input] [--lan] [--release]
+Usage: exact dev [host] [--max-sites <string>] [--max-memory <string>] [--costs <string>] [--variant <string>] [--port <integer>] [--data-dir <string>] [--preview <string>] [--sim <string>] [--device <string>] [--sign-identity <string>] [--provisioning-profile <string>]... [--bundle-id <string>] [--pick] [--phone] [--no-interactive] [--once] [--agent-input] [--lan] [--release]
 
 w web, i Simulator, I pick, m Mac, r rebuild, l logs, a input, q quit.
-Linux and Windows relaunch on save.
-If both are shared, name ios or macos.
+Linux/Windows relaunch.
+Sharing iOS and Mac? Name one.
 
 Hosts: web, ios, macos, android, linux, windows; optional (with none, serves web).
 Target: none.
 Arguments:
+  --max-sites <string>  optional. Sites per expansion.
+  --max-memory <string>  optional. Compiler memory, e.g. 8GiB.
+  --costs <string>  optional. Component costs (JSONL).
   --variant <string>  optional. One of `variants`.
-  --port <integer>  optional. Web port, 0 for any.
+  --port <integer>  optional. Web port (0 auto).
   --data-dir <string>  optional. Mac provider folder.
-  --preview <string>  optional. Mac or Simulator preview.
+  --preview <string>  optional. Mac or Simulator.
   --sim <string>  optional. Simulator UDID or name.
   --device <string>  optional. iPhone UDID.
-  --sign-identity <string>  optional. Certificate fingerprint.
+  --sign-identity <string>  optional. Signing fingerprint.
   --provisioning-profile <string>  optional. App profile.
   --bundle-id <string>  optional. iOS app ID.
 Flags:
   --pick            Pick Simulator.
-  --phone           Save to iPhone over LAN.
+  --phone           iPhone over LAN.
   --no-interactive  No keys or picker.
   --once            Build only.
-  --agent-input     Allow Apple input.
+  --agent-input     Apple input.
   --lan             Share web on trusted LAN.
-  --release         Serve the web release build.
+  --release         Web release build.
 Global flags: --json, --strict, --help.
 Side effects: writes-files, network, spawns, device.
 Progress: events. Cancellation: instant.
-Refusals: dev.no-app, dev.refused, build.module-error, and the parser's.
+Refusals: compile-budget, dev.no-app, dev.refused, build.module-error, and the parser's.
 `exact explain <id>` explains a refusal.
 ```
 
@@ -1471,7 +1475,7 @@ Flags:
 Global flags: --json, --strict, --help.
 Side effects: none.
 Progress: none. Cancellation: instant.
-Refusals: check.finding, check.warning, and the parser's.
+Refusals: compile-budget, check.finding, check.warning, and the parser's.
 `exact explain <id>` explains a refusal.
 ```
 
@@ -5006,6 +5010,45 @@ Its result, when it passes:
       "items": {
         "additionalProperties": false,
         "properties": {
+          "canvases": {
+            "description": "The Rust canvases of a Windows test, each with the adapter that drew it.",
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "adapter": {
+                  "type": "string"
+                },
+                "failed": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "message": {
+                      "type": "string"
+                    },
+                    "reason": {
+                      "type": "string"
+                    },
+                    "step": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "step",
+                    "reason",
+                    "message"
+                  ],
+                  "type": "object"
+                },
+                "name": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "name"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
           "carrier_asks": {
             "type": "integer"
           },
@@ -5075,6 +5118,10 @@ Its result, when it passes:
               "type": "object"
             },
             "type": "array"
+          },
+          "stderr": {
+            "description": "The file with the app's last errors, after a Windows test that did not pass.",
+            "type": "string"
           },
           "unknown": {
             "description": "Why the test could not run.",
@@ -5378,7 +5425,7 @@ Its result, when it passes:
 ```text
 exact build: Build an app.
 
-Usage: exact build [host] [--variant <string>] [--abis <string>] [--store-input <string>] [--expect <string>] [--profile <string>] [--sdk <string>] [--out <string>] [--host-pack <string>] [--bundle-id <string>] [--version <string>] [--build-number <string>] [--notary-key <string>] [--notary-key-id <string>] [--notary-issuer <string>] [--notary-profile <string>] [--sign-identity <string>] [--installer-identity <string>] [--extension-product <string>]... [--provisioning-profile <string>]... [--device <string>] [--release] [--plan] [--unsigned] [--link-resources] [--allow-unpinned-host-pack] [--export-host-pack] [--dmg]
+Usage: exact build [host] [--max-sites <string>] [--max-memory <string>] [--variant <string>] [--abis <string>] [--store-input <string>] [--expect <string>] [--profile <string>] [--sdk <string>] [--out <string>] [--host-pack <string>] [--bundle-id <string>] [--version <string>] [--build-number <string>] [--notary-key <string>] [--notary-key-id <string>] [--notary-issuer <string>] [--notary-profile <string>] [--sign-identity <string>] [--installer-identity <string>] [--extension-product <string>]... [--provisioning-profile <string>]... [--device <string>] [--release] [--plan] [--unsigned] [--link-resources] [--allow-unpinned-host-pack] [--export-host-pack] [--dmg]
 
 Stores need --release, --store-input, --expect and a fresh --out.
 Linux GTK 4 releases add an unsigned .deb (--version), Windows a zip.
@@ -5387,6 +5434,8 @@ Share IPA/APK with --profile app-drop.
 Hosts: web, ios, android, macos, windows, linux, tvos; optional (with none, builds for the web).
 Target: none.
 Arguments:
+  --max-sites <string>  optional. Sites per expansion.
+  --max-memory <string>  optional. Compiler memory, e.g. 8GiB.
   --variant <string>  optional. Variant name.
   --abis <string>  optional. Android ABIs, comma-separated.
   --store-input <string>  optional. Play module or iOS archive.
@@ -5418,7 +5467,7 @@ Flags:
 Global flags: --json, --strict, --help.
 Side effects: writes-files, network, spawns.
 Progress: events. Cancellation: per-file.
-Refusals: build.release-requires-catalogue-link, build.android-refused, build.module-error, build.entitlements-conflict, build.producer-unavailable, build.signing-unavailable, build.host-unavailable, build.stamp-refused, check.finding, check.warning, and the parser's.
+Refusals: compile-budget, build.release-requires-catalogue-link, build.android-refused, build.module-error, build.entitlements-conflict, build.producer-unavailable, build.signing-unavailable, build.host-unavailable, build.stamp-refused, check.finding, check.warning, and the parser's.
 `exact explain <id>` explains a refusal.
 ```
 
@@ -5970,6 +6019,58 @@ Its result, when it passes:
   },
   "required": [
     "bootstrap"
+  ],
+  "type": "object"
+}
+```
+
+### `keys renew`
+
+```text
+exact keys renew: Replace the root before it runs out.
+
+Usage: exact keys renew <delivery> --keys <string> [--new-root-key] [--new-release-keys] [--signed-head]
+
+Works offline. Installed apps follow with the next release.
+
+Hosts: none; it takes no host.
+Target: <delivery>, required. The app's delivery.json.
+Arguments:
+  --keys <string>  required. Folder with the root key.
+Flags:
+  --new-root-key      Replace the root key.
+  --new-release-keys  Replace the release keys.
+  --signed-head       Change to static hosting, up to 30 days.
+Global flags: --json, --strict, --help.
+Side effects: writes-files.
+Progress: none. Cancellation: per-file.
+Refusals: sign.refused, and the parser's.
+`exact explain <id>` explains a refusal.
+```
+
+Its result, when it passes:
+
+```json
+{
+  "additionalProperties": false,
+  "properties": {
+    "bootstrap": {
+      "type": "string"
+    },
+    "release_files": {
+      "items": {
+        "type": "string"
+      },
+      "type": "array"
+    },
+    "root_version": {
+      "type": "integer"
+    }
+  },
+  "required": [
+    "bootstrap",
+    "root_version",
+    "release_files"
   ],
   "type": "object"
 }

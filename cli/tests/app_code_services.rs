@@ -282,12 +282,14 @@ impl App {
             && !text.contains("THIS_WOULD_FAIL_IF_CARGO_RAN"),
         "check ios did not name missing NSFaceIDUsageDescription before build:\n{text}"
     );
+    // One app folder serves native hosts and the web, so a web check accepts the code and only its
+    // call is refused: the check gets as far as the compiler.
     let web_secret = exact(&["check", "web"], dir.path());
     assert_ne!(web_secret.exit_code, 0);
+    let text = findings_text(&web_secret);
     assert!(
-        findings_text(&web_secret).to_lowercase().contains("web"),
-        "{}",
-        findings_text(&web_secret)
+        text.contains("THIS_WOULD_FAIL_IF_CARGO_RAN"),
+        "check web stopped before the compiler:\n{text}"
     );
 
     fs::write(

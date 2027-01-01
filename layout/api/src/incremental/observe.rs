@@ -587,6 +587,13 @@ impl ObservedNode {
     pub(crate) fn accepted(&self) -> Option<FragmentId> {
         (self.accepted_raw != NO_FRAGMENT).then_some(self.accepted_raw)
     }
+    /// Whether the box answered with `layout` before the pass that counted its runs on from `start`. One
+    /// that was renewed for that pass has a number among those of the pass's own layouts.
+    pub(crate) fn held_before(&self, start: u64, layout: FragmentId) -> bool {
+        let asked = |e: &ObservedEntry| matches!(*e, ObservedEntry::Box(.., id) if id == layout);
+        self.parent_run <= start
+            && (self.accepted() == Some(layout) || self.questions.iter().any(asked))
+    }
     #[inline(always)]
     pub(crate) fn replace_accepted(&mut self, next: Option<FragmentId>) -> Option<FragmentId> {
         let old = self.accepted();
@@ -767,47 +774,6 @@ fn last_layout(asked: &[ObservedEntry]) -> Option<FragmentId> {
         ObservedEntry::Box(CacheKind::Layout, _, _, id) => Some(id),
         _ => None,
     })
-}
-
-/// Every fragment field a parent solver can observe from a child's layout or measure answer. Some
-/// solvers ask first whether there is a baseline, so one may be old but not come or go.
-pub(crate) fn parent_summary_eq(
-    style: &BoxStyle,
-    a: &Fragment,
-    b: &Fragment,
-    keeps_old_baseline: impl FnOnce() -> bool,
-) -> bool {
-    let has = |f: &Fragment| [f.baselines.first, f.baselines.last].map(|b| b.is_some());
-    if a.size != b.size || a.index != b.index || has(a) != has(b) {
-        return false;
-    }
-    // A table without a shared baseline has it at the content edge of a cell.
-    let edges_observable = style.part == Some(BoxPart::TableCell)
-        || style.leaf_sizing == LeafSizing::Button
-        || (style.display == Display::Block
-            && style.overflow[0] == Overflow::Visible
-            && style.overflow[1] == Overflow::Visible)
-        || a.break_token.is_some()
-        || b.break_token.is_some();
-    // A flex column adds the captions of a table to its flex basis, its height or the height by
-    // its ratio. One that changes in content of the same height moves the rows, or itself.
-    let captions_observable = style.display == Display::Table
-        && !(style.flex_basis.is_auto() && style.size[1].is_auto() && style.aspect_ratio.is_none());
-    fn offsets(f: &Fragment) -> impl Iterator<Item = LayoutPoint> + '_ {
-        f.children.iter().map(|child| child.offset)
-    }
-    a.overflow_for_parent(style) == b.overflow_for_parent(style)
-        && (!captions_observable || offsets(a).eq(offsets(b)))
-        && (!edges_observable || (a.padding == b.padding && a.border == b.border))
-        && a.bfc_block_offset == b.bfc_block_offset
-        && a.self_collapsing == b.self_collapsing
-        && a.end_margin_strut == b.end_margin_strut
-        && a.exclusions_out == b.exclusions_out
-        && a.break_token == b.break_token
-        && a.out_of_flow == b.out_of_flow
-        && (a.proof == HeightProof::Unproved) == (b.proof == HeightProof::Unproved)
-        && a.provisional == b.provisional
-        && (a.baselines == b.baselines || keeps_old_baseline())
 }
 
 impl crate::job::JobState {
@@ -1133,7 +1099,14 @@ impl<T: LayoutTree> crate::job::Asking<'_, T> {
         node_run: Option<u64>,
         reads: Reads,
     ) {
-        if node.is_anonymous_text() || caller.is_some_and(|c| c.node == node) {
+        if node.is_anonymous_text() {
+            return;
+        }
+        if caller.is_some_and(|c| c.node == node) {
+            // A box with columns asks for the layout of its own content. No record names it.
+            if matches!(kind, CacheInput::Box(..)) {
+                self.state.txn.note_cached(node);
+            }
             return;
         }
         #[cfg(debug_assertions)]
