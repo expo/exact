@@ -501,25 +501,31 @@ pub unsafe extern "C" fn exact_apple_check_update(
             return Err("empty update plan".into());
         }
         let bytes = core::slice::from_raw_parts(bytes, len);
+        #[cfg(exact_update_collection)]
+        let input = required_links::account_update(bytes)?;
+        #[cfg(exact_update_collection)]
+        let (plan, links) = (&input, required_links::account_links(&input));
+        #[cfg(not(exact_update_collection))]
         let input = decode::<INSPECTION_TABLES>(bytes, false)?;
-        let links = LINKS.in_column(COLUMN);
+        #[cfg(not(exact_update_collection))]
+        let (plan, links) = (input.plan(), LINKS.in_column(COLUMN));
         let host = if cfg!(exact_check_update) {
             exact_core_plan::AdmissionHost::AppKit
         } else {
             exact_core_plan::AdmissionHost::UIKit
         };
-        let admitted = links.admit_update::<SESSION_DATA, SESSION_SELECTION>(host, input.plan())?;
+        let admitted = links.admit_update::<SESSION_DATA, SESSION_SELECTION>(host, plan)?;
         // Shared archives rely on the Swift host to select views and registry rows.
         if cfg!(all(exact_delivery_check, not(exact_core_product))) && count == 0 {
             return Err("Missing the installed view’s kinds. Rebuild the app.".into());
         }
         if !cfg!(exact_check_update) && count != 0 {
             let own = core::slice::from_raw_parts(kinds, count);
-            let needed = exact_core_plan::kinds(input.plan(), &admitted.used);
+            let needed = exact_core_plan::kinds(plan, &admitted.used);
             #[cfg(all(any(test, exact_delivery_check), not(exact_core_product)))]
             let needed = needed
                 .into_iter()
-                .chain(required_links::registry_kinds(input.plan()));
+                .chain(required_links::registry_kinds(plan));
             for kind in needed {
                 if !own
                     .split(|&b| b == b' ')

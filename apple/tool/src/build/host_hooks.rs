@@ -178,13 +178,16 @@ extension FocusGroup {
     }
 
     fn checks_plan(&self) -> bool {
-        self.delivery == DeliveryHooks::View && !self.resident
+        matches!(
+            self.delivery,
+            DeliveryHooks::View | DeliveryHooks::Account { .. }
+        ) && !self.resident
     }
 
     pub(in crate::build) fn link_update_check(
         &self,
         plan: &exact_plan::Plan,
-        own: &crate::build::core_product::Selected,
+        own: &mut crate::build::core_product::Selected,
         header: &mut String,
         registry: &mut String,
     ) -> Result<(), String> {
@@ -195,7 +198,11 @@ extension FocusGroup {
         header.push_str("size_t exact_apple_check_update(const uint8_t *, size_t, const uint8_t *, size_t, uint8_t *, size_t);\n");
         let mut kinds = Vec::new();
         // A dynamic core links every reader. Its placeholder plan cannot select them.
-        if !own.is_dynamic_core() && (self.canvas || !own.is_core()) {
+        if matches!(self.delivery, DeliveryHooks::Account { .. }) {
+            let links = crate::build::delivery::LinkedValues::account(plan)?;
+            kinds = links.installed_kinds().unwrap().to_vec();
+            own.delivery = Some(links);
+        } else if !own.is_dynamic_core() && (self.canvas || !own.is_core()) {
             kinds = exact_core_link::kinds(plan)?;
             kinds.extend(crate::selection::registry_kinds(plan));
         }
@@ -221,16 +228,23 @@ extension FocusGroup {
         }
     }
 
+    pub(in crate::build) fn compiled_sources(
+        &self,
+        dir: &std::path::Path,
+    ) -> Result<Vec<String>, String> {
+        if self.app_code {
+            crate::build::app_code::sources(dir)
+        } else {
+            Ok(Vec::new())
+        }
+    }
+
     pub(in crate::build) fn link_script_sources(
         &self,
         dir: &std::path::Path,
         registry: &mut String,
     ) -> Result<(), String> {
-        let native = if self.app_code {
-            crate::build::app_code::sources(dir)?.join(" ")
-        } else {
-            String::new()
-        };
+        let native = self.compiled_sources(dir)?.join(" ");
         writeln!(registry, "private let deliveryNativeSources = {native:?}").unwrap();
         Ok(())
     }
@@ -626,7 +640,7 @@ func withTabHints(_ host: SessionView, _ scene: Snapshot, _ update: ((UInt32) ->
             }
         }
         swift_sources! { out;
-            self.checks_plan() => [
+            self.checks_plan() && delivery_view => [
                 swift(
                     self.canvas || self.worker_engine,
                     "func deliverySessionRefusal(_ plan: Data) -> String? { deliveryStageRefusal(plan) }\n",
@@ -1042,10 +1056,8 @@ fn delivery_checks_the_plan_before_starting_each_standalone_session() {
         let mut links = String::new();
         hooks.emit(&mut links);
         let session = links.contains("func deliverySessionRefusal(");
-        assert_eq!(
-            links.contains("func deliveryAdmitsStage("),
-            session || hooks.checks_script()
-        );
+        let stage = session || matches!(hooks.delivery, DeliveryHooks::Account { .. });
+        assert_eq!(links.contains("func deliveryAdmitsStage("), stage);
         assert_eq!(
             links.contains("func runsDeliveredPlan("),
             hooks.development && hooks.delivery == DeliveryHooks::View
@@ -1053,12 +1065,12 @@ fn delivery_checks_the_plan_before_starting_each_standalone_session() {
         let mut header = String::new();
         let mut registry = String::new();
         hooks
-            .link_update_check(&plan, &Default::default(), &mut header, &mut registry)
+            .link_update_check(&plan, &mut Default::default(), &mut header, &mut registry)
             .unwrap();
-        assert_eq!(header.contains("exact_apple_check_update("), session);
-        assert_eq!(registry.contains("exact_apple_check_update("), session);
-        assert_eq!(registry.contains("func deliveryStageRefusal("), session);
-        assert_eq!(registry.contains("node.Text"), session);
+        assert_eq!(header.contains("exact_apple_check_update("), stage);
+        assert_eq!(registry.contains("exact_apple_check_update("), stage);
+        assert_eq!(registry.contains("func deliveryStageRefusal("), stage);
+        assert_eq!(registry.contains("node.Text"), stage);
         session
     };
     let view = || SwiftHooks {

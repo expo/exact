@@ -4,6 +4,18 @@ use exact_plan::{bytecode::instructions_of, Plan};
 use exact_schema::{NodeType, PropId};
 include!("../link_table.rs");
 
+pub(crate) fn account_update(bytes: &[u8]) -> Result<Plan, String> {
+    use exact_plan::collection::{Admission, CollectionPlan};
+    CollectionPlan::decode_account(bytes, Admission::Open, CollectionPlan::decode_extended)
+        .map(|(opened, _)| opened.into_plan())
+        .map_err(|e| e.to_string())
+}
+
+pub(crate) fn account_links(plan: &Plan) -> exact_core_plan::Links {
+    exact_core_link::development(plan, exact_core_plan::StyleColumn::Web, true)
+        .with_clipboard_writer(exact_core_plan::clipboard_writer_required(plan))
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) struct RequestFlag(pub(crate) bool);
 impl RequestFlag {
