@@ -157,10 +157,12 @@ mod tx_opt;
 mod tx_patch;
 mod tx_wake;
 pub(crate) mod url_inputs;
+mod view_texts;
 mod view_that_fits;
 pub(crate) mod viewport_list;
 mod viewport_pointer;
 mod visit_inputs;
+mod visit_status;
 mod visit_writes;
 mod wall_time;
 pub(crate) mod web_keep;
@@ -300,7 +302,7 @@ fn prepare_inner(
         let grouped = grouped::pointer_checks(&compiled);
         let templates =
             (manifest["web_image_templates"].as_object()).is_some_and(|names| !names.is_empty());
-        census.pointer = viewport_pointer::lower(&mut compiled, templates);
+        census.pointer = viewport_pointer::lower(&mut compiled, templates, census.embed.is_some());
         if !options.development && census.embed.is_none() {
             census.pointer.lower_media_styles(&mut compiled, templates);
         }
