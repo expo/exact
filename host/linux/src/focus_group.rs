@@ -2,8 +2,8 @@
 use exact_core_engine::recovery::{key_order, FocusCell, GroupKeys, Step};
 use exact_scene::{Kind, Role};
 
-/// A button with a custom face reaches the scene as a pressable. `presses` says that a box has a
-/// press of its own.
+/// A button with a custom face reaches the scene as a pressable. `presses` says that a box or a
+/// text has a press of its own.
 pub(crate) fn radio_button(role: Role, kind: Kind, presses: bool) -> bool {
     role == Role::Radio && (presses || matches!(kind, Kind::Button | Kind::Pressable))
 }

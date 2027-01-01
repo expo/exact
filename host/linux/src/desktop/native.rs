@@ -246,6 +246,8 @@ pub(super) struct Native {
     pub role: Role,
     /// The role that the author wrote.
     pub written: Role,
+    /// Whether it has an address, so Space does not press it.
+    addressed: bool,
     mouse_press: bool,
     asks_context: bool,
     pressed_state: bool,
@@ -682,6 +684,7 @@ impl Native {
         (self.kind != Kind::Text
             || self.widget.is::<inline::Paragraph>() == inline::needs_paragraph(c))
             && self.menu == c.menu
+            && self.addressed == c.meta.href.is_some()
             && self.mouse_press == c.meta.mouse_press
             && self.asks_context == layers::asks_context(&c.meta)
             && self.handle.as_ref().map(|m| &m.binding) == c.handle.as_ref().map(|h| &h.binding)
@@ -1039,6 +1042,7 @@ impl Native {
             rest: None,
             dataset: gesture_data(c).cloned(),
             kind: c.kind,
+            addressed: c.meta.href.is_some(),
             mouse_press: c.meta.mouse_press,
             asks_context: layers::asks_context(&c.meta),
             menu: c.menu.clone(),

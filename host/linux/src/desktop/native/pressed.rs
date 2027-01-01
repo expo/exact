@@ -215,12 +215,14 @@ fn press_by_key(widget: &Widget, space: bool) {
     widget.add_controller(focus);
 }
 
-/// Keep Space from pressing a link, as in a browser. GTK presses every button with it.
+/// Keep Space from pressing a link, as in a browser. GTK presses every button with it. A control inside the
+/// link still hears it.
 pub(super) fn ignore_space(link: &Widget) {
     let keys = gtk4::EventControllerKey::new();
     keys.set_propagation_phase(gtk4::PropagationPhase::Capture);
-    keys.connect_key_pressed(|_, key, _, _| {
-        matches!(key, gdk::Key::space | gdk::Key::KP_Space).into()
+    keys.connect_key_pressed(|keys, key, _, _| {
+        let space = matches!(key, gdk::Key::space | gdk::Key::KP_Space);
+        (space && keys.widget().is_some_and(|link| link.is_focus())).into()
     });
     link.add_controller(keys);
 }

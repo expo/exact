@@ -311,7 +311,7 @@ pub(super) fn project<const MOTION: bool>(
             .cloned()
             .unwrap_or_else(exact_core_engine::TerminalNodeMeta::plain);
         let button = matches!(kind, Kind::Button | Kind::Pressable);
-        if button || kind == Kind::Box && meta.has_press {
+        if button || matches!(kind, Kind::Box | Kind::Text) && meta.has_press {
             meta.retain_focus = companion.retains_focus(scene, node);
         }
         if button {

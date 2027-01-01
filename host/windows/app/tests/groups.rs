@@ -579,9 +579,13 @@ fn radio_arrows_press_once_and_tab_enters_at_the_checked_button() {
 }
 
 #[test]
-fn seeded_radio_arrows_stop_at_a_box_with_a_press() {
-    let mut display = open(
-        r#"component App:
+fn seeded_radio_arrows_stop_at_a_box_or_a_text_with_a_press() {
+    let radio = r#"role="radio" aria-checked=(size == name) press=pick(name) width=40 height=30 testId=name"#;
+    for radio in [
+        format!("row {radio}:\n            text name"),
+        format!("text name {radio}"),
+    ] {
+        let page = r#"component App:
   state size = "A"
   action pick(name: string):
     size = name
@@ -589,17 +593,17 @@ fn seeded_radio_arrows_stop_at_a_box_with_a_press() {
     column:
       row role="radiogroup" aria-label="Size":
         for name in ["A", "B", "C"] key=name:
-          row role="radio" aria-checked=(size == name) press=pick(name) width=40 height=30 testId=name:
-            text name
+          RADIO
       button "After"
       text size testId="size"
-"#,
-    );
-    walk(
-        &mut display,
-        &[("Tab", "A"), ("ArrowRight", "B"), ("ArrowRight", "C")],
-    );
-    assert_eq!(display.host.text("size").unwrap(), "C");
-    // The group is one Tab stop.
-    walk(&mut display, &[("Tab", "After"), ("shift+Tab", "C")]);
+"#;
+        let mut display = open(&page.replace("RADIO", &radio));
+        walk(
+            &mut display,
+            &[("Tab", "A"), ("ArrowRight", "B"), ("ArrowRight", "C")],
+        );
+        assert_eq!(display.host.text("size").unwrap(), "C");
+        // The group is one Tab stop.
+        walk(&mut display, &[("Tab", "After"), ("shift+Tab", "C")]);
+    }
 }
