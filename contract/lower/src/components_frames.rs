@@ -210,7 +210,7 @@ pub(crate) fn framed_candidate<'a>(
     signatures: &AllSignatures<'a>,
     classes: Option<&BTreeSet<&str>>,
     styles: &BTreeMap<&str, &[Attr]>,
-    (keyed, strict, scrolled, placed, popover): (bool, bool, bool, bool, bool),
+    (keyed, strict, scrolled, placed, popover, routed): (bool, bool, bool, bool, bool, bool),
     (tied, ids): (&BTreeSet<&str>, &BTreeSet<&str>),
     options: &crate::LowerOptions,
     mut detail: Option<&mut crate::components_costs::Detail>,
@@ -276,6 +276,7 @@ pub(crate) fn framed_candidate<'a>(
     if popover && has_status(c) {
         return Err("popover-part");
     }
+    let web = options.web_target.then_some(routed);
     // The sheet of a grouped list lowers these tags as plain boxes.
     let in_sheet = |n: &&Node| matches!(n, Node::Element { tag, .. } if matches!(tag.as_str(), "section" | "header" | "footer"));
     let sheet: BTreeSet<*const Node> = Node::walk(&c.view)
@@ -285,7 +286,7 @@ pub(crate) fn framed_candidate<'a>(
                 attrs,
                 children,
                 ..
-            } if !popover && grouped_list(c, tag, attrs, children) => Some(children),
+            } if !popover && grouped_list(c, tag, attrs, children, web) => Some(children),
             _ => None,
         })
         .flat_map(|sections| Node::walk(sections).filter(in_sheet))
@@ -337,7 +338,7 @@ pub(crate) fn framed_candidate<'a>(
                 // (e.g. ButtonCore, CardSurface, FieldLabel) to share a frame.
                 saw_framed_feature |= matches!(tag.as_str(), "button" | "link" | "input");
                 if is_scroller(tag) && !in_svg {
-                    let grouped = !popover && grouped_list(c, tag, attrs, children);
+                    let grouped = !popover && grouped_list(c, tag, attrs, children, web);
                     framed_scroller(attrs, styles, grouped)?;
                     if crate::collection::is_virtual_list(tag, attrs) && holds() {
                         crate::components_slots::check_window(c, attrs, children)?;
@@ -408,8 +409,15 @@ pub(crate) fn framed_candidate<'a>(
 }
 
 /// Whether a shared body can hold the grouped list `tag`: with sections of its own that [`settled`]
-/// admits, or around the `children` of a call, which lower there by the style of the list.
-fn grouped_list(c: &Component, tag: &str, attrs: &[Attr], children: &[Node]) -> bool {
+/// admits, or around the `children` of a call, which lower there by the style of the list. `web` says
+/// whether a web app has routes.
+fn grouped_list(
+    c: &Component,
+    tag: &str,
+    attrs: &[Attr],
+    children: &[Node],
+    web: Option<bool>,
+) -> bool {
     let Ok(Some(look)) = crate::grouped::looks(tag, attrs) else {
         return false;
     };
@@ -427,7 +435,16 @@ fn grouped_list(c: &Component, tag: &str, attrs: &[Attr], children: &[Node]) -> 
         let reads = ["class", "role", crate::grouped::CARD_INSET];
         return !look.compact && !attrs.iter().any(|a| reads.contains(&a.name.as_str()));
     }
-    settled(c, children, 0)
+    // A page without routes holds the sections of a copy as HTML, where a shared body needs a script
+    // of several kilobytes. In a route both are a script, but rows of text alone are too short to
+    // repay a body.
+    let texts = |section: &Node| matches!(section, Node::Element { children, .. } if children.iter().all(whole_text));
+    web.is_none_or(|routed| routed != children.iter().all(texts)) && settled(c, children, 0)
+}
+
+/// Whether a row is a `text` with its words alone.
+fn whole_text(row: &Node) -> bool {
+    matches!(row, Node::Element { tag, children, .. } if tag == "text" && children.is_empty())
 }
 
 fn literal(a: &Attr) -> bool {
@@ -454,7 +471,7 @@ fn settled(c: &Component, nodes: &[Node], depth: usize) -> bool {
             let computed = |a: &Attr| matches!(a.name.as_str(), "press" | "href" | "testId");
             let known = match depth {
                 0 => tag == "section",
-                1 if tag == "text" && children.is_empty() => return true,
+                1 if whole_text(n) => return true,
                 _ => ROWS.contains(&tag.as_str()),
             };
             known

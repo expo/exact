@@ -752,6 +752,7 @@ pub(crate) fn prepare_with_expanded_tier(
                     one_scroller(c, &file.components, &style_map),
                     options.web_target || one_place(c, &file.components, &style_map),
                     around.scrolled.has_popover(&c.name),
+                    file.routes.is_some(),
                 ),
                 (&around.tied, &around.ids),
                 options,
