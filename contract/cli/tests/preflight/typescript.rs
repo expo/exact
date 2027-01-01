@@ -154,19 +154,45 @@ component App:
             "{error}"
         );
     }
-    app.manifest(&json!({"app": {"id": "example.lens", "name": "Lens"},
-        "packages": ["local/lens"], "dataActor": {"scope": "session-reset", "sources": ["go"]}}));
+    let mut manifest = json!({"app": {"id": "example.lens", "name": "Lens"},
+        "packages": ["local/lens"], "dataActor": {"scope": "session-reset", "sources": ["go"]}});
+    app.manifest(&manifest);
     app.write(
         "app.contract",
         "component App:\n  resource size = go() as shape number else empty()\n  view:\n    text `${size}`\n",
     );
     app.write(
         "app.ts",
+        "import type { Frame } from 'local/lens';\nexport const go = async () => 1;\n",
+    );
+    assert_eq!(refusal(&app, "web"), None);
+    app.write(
+        "app.ts",
         "import { measure } from 'local/lens';\nexport const go = async () => measure();\n",
     );
-    for host in ["ios", "macos", "android", "linux", "web"] {
+    for host in ["ios", "macos", "android", "linux"] {
         assert_eq!(refusal(&app, host), None, "{host}");
     }
+    let refused = |setting: &str| {
+        let error = refusal(&app, "web").expect("web bundle cannot call local/lens");
+        assert!(
+            error.contains("contract-module-target-unsupported")
+                && error.contains("local/lens")
+                && error.contains(setting),
+            "{error}"
+        );
+    };
+    refused("dataActor");
+    manifest["modules"] = json!(["app-sources"]);
+    app.manifest(&manifest);
+    assert_eq!(refusal(&app, "android"), None);
+    refused("app-sources");
+    manifest.as_object_mut().unwrap().remove("dataActor");
+    app.manifest(&manifest);
+    refused("app-sources");
+    manifest.as_object_mut().unwrap().remove("modules");
+    app.manifest(&manifest);
+    assert_eq!(refusal(&app, "web"), None);
     app.write(
         "app.ts",
         "import { last } from 'local/lens';\nexport { last };\n",

@@ -839,6 +839,13 @@ fn imported(
     });
     let actor = manifest.is_some_and(|m| !m.data_actor().is_empty());
     let android_actor = actor && target == Some("android");
+    let web_bundle = target == Some("web")
+        && (actor
+            || manifest.is_some_and(|m| {
+                m.json["modules"]
+                    .as_array()
+                    .is_some_and(|tags| tags.iter().any(|tag| tag == "app-sources"))
+            }));
     let mut next = vec![module.to_path_buf()];
     scripts.walk();
     while let Some(file) = next.pop() {
@@ -877,6 +884,13 @@ fn imported(
                 .find(|(s, _, _)| matches!(s.as_str(), "exact:app" | "exact:table"))
             {
                 refusal = Some((format!("Android dataActor cannot import {spec}. Remove the import from the TypeScript module or remove dataActor from app.json."), *at));
+            }
+        }
+        if web_bundle {
+            if let Some((spec, _, at)) = script.imports.iter().find(|(spec, bindings, _)| {
+                spec.starts_with("local/") && (bindings.all || !bindings.names.is_empty())
+            }) {
+                refusal = Some((format!("To call `{spec}` from TypeScript on the web, use app.json without dataActor or app-sources. Otherwise, call the package from Contract."), *at));
             }
         }
         if let Some((message, at)) = refusal {
