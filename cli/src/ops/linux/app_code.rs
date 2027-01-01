@@ -74,6 +74,7 @@ pub(super) fn app_code_host(
     let http = bound.app_code.as_ref().is_some_and(|code| code.http);
     let push_window_parts = |f: &mut Vec<&'static str>| {
         f.extend(super::parts(bound, plan).iter().map(super::feature));
+        // `parts` names menus and panels only beside live queries.
         if api::context_presenter(plan) {
             f.push("context-menus");
         }
