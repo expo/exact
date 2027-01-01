@@ -196,7 +196,6 @@ func usesOwnerKeyboard(_: SessionView) -> Bool { false }
 func watchOwnerEdge(_: UIView, changed: @escaping @MainActor () -> Void) {}
 
 extension SessionView {
-  var applyingRevision: Bool { false }
   func sessionError() -> String { "sample refused" }
   func submitControllerSample(
     _: UIViewController, _ content: UIView, _: UInt32, _: UInt32, _: UnsafeMutableRawPointer,
