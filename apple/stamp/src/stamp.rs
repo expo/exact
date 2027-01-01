@@ -781,7 +781,31 @@ pub fn ios_resources(
     use exact_toolchain_api::macho::{confined, ios_template_entry, reserved_ios_entry};
 
     let resources = &manifest.json["host"]["ios"]["resources"];
+    if resources.is_null() {
+        return Ok(());
+    }
+    let mut occupied = std::collections::BTreeSet::new();
+    if let Some(root) = bundle {
+        let entries = crate::fs_confined::sorted_entries(root)
+            .map_err(|error| ("/host/ios/resources".into(), error))?;
+        for entry in entries {
+            occupied.insert(apfs_fold(&entry.file_name().to_string_lossy()));
+        }
+    }
     let mut destinations = BTreeMap::new();
+    let check_data = |src: &Path, bytes: &[u8]| {
+        if exact_toolchain_api::macho::ios_resource(bytes, false) {
+            Ok(())
+        } else {
+            Err(StampError::new(
+                "stamp.invalid-path",
+                format!(
+                    "Use a data file instead of a script or native binary at `{}`.",
+                    src.display()
+                ),
+            ))
+        }
+    };
     let mut stage = |from: &str, to: &str| -> Result<(), StampError> {
         let invalid = |why: &str| {
             StampError::new("stamp.invalid-path",
@@ -798,9 +822,13 @@ pub fn ios_resources(
             .iter()
             .any(|entry| apfs_fold(entry) == first)
             || first == apfs_fold(&product_name(&manifest.name))
-            || matches!(first.as_str(), "resources" | "exact-cohort.json")
+            || first == apfs_fold(&sanitize_bundle_stem(&manifest.name))
+            || matches!(
+                first.as_str(),
+                "hello" | "resources" | "exact-cohort.json" | "exactimages" | "metadata.appintents"
+            )
             || relative.iter().any(reserved_ios_entry)
-            || bundle.is_some_and(|root| root.join(name).symlink_metadata().is_ok())
+            || occupied.contains(&first)
         {
             return Err(invalid(
                 "The destination is reserved or already in the bundle.",
@@ -829,6 +857,8 @@ pub fn ios_resources(
                 for entry in crate::fs_confined::sorted_entries(&src)? {
                     pending.push((entry.path(), path.join(entry.file_name())));
                 }
+            } else if bundle.is_none() {
+                check_data(&src, &crate::fs_confined::read_up_to(&src, 8)?)?;
             }
             for part in path.ancestors().take_while(|p| !p.as_os_str().is_empty()) {
                 let file = part == path && meta.is_file();
@@ -873,7 +903,9 @@ pub fn ios_resources(
             let copy = || {
                 let dst = join_confined(root, &path)?;
                 if let Some(src) = source {
-                    write_file_mode(&dst, &read_no_follow(&src)?, false)
+                    let bytes = read_no_follow(&src)?;
+                    check_data(&src, &bytes)?;
+                    write_file_mode(&dst, &bytes, false)
                 } else {
                     fs::create_dir_all(dst).map_err(|e| StampError::new("stamp.io", e.to_string()))
                 }

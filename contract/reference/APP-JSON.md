@@ -1661,7 +1661,7 @@ These `host.ios` keys set `Info.plist` entries or copy files into the app bundle
 - **`statusBarHidden`** (boolean, default `false`): `true` hides the status bar for the whole app, in stamped and standalone builds.
 - **`alternativeNames`** (up to three `{ name, pronunciationHint }` objects): other names that Siri recognizes for the app, in stamped and standalone builds. `pronunciationHint` is optional. Each value is one line of text that is not blank.
 - **`gameMode`** (boolean) enables Game Mode and allows refresh rates above 60 Hz on iPhone in both builds. It defaults to `true` when the first category Apple recognizes is a game category. Set it to `false` to opt out. A standalone app with `worlds`, `surfaces`, a shader canvas or a timer that runs on each frame still allows higher refresh rates.
-- **`resources`** takes a list of `{ from, to }` objects or one object of `"<to>": "<from>"` pairs. Both builds copy each file or directory from the app directory to `to` relative to the iOS bundle root. Use a name of your own, without a `Resources/` prefix. Exact refuses symbolic links and paths that leave either directory.
+- **`resources`** takes a list of `{ from, to }` objects or one object of `"<to>": "<from>"` pairs. Both builds copy each file or directory from the app directory to `to` relative to the iOS bundle root. Use a name of your own, without a `Resources/` prefix. Exact refuses scripts that start with `#!`, native binaries, symbolic links and paths that leave either directory.
 
 For the example above, save `[]` in `data/colors.json` and run `exact check ios`. A Swift provider can find the file with `Bundle.main.url(forResource: "colors", withExtension: "json", subdirectory: "Gallery")`.
 

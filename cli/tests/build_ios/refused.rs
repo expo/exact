@@ -327,7 +327,23 @@ fn ios_bundle_settings_name_the_invalid_value() {
         "component App\n  view\n    text \"Gallery\"\n",
     )
     .unwrap();
+    fs::write(root.join("script"), b"#!/bin/sh").unwrap();
+    fs::write(root.join("binary"), [0xcf, 0xfa, 0xed, 0xfe, 0, 0, 0, 0]).unwrap();
     for (setting, key, line) in [
+        (r#""resources":42"#, "resources", 3),
+        (r#""resources":{"Gallery/script":"script"}"#, "resources", 3),
+        (r#""resources":{"Gallery/bin":"binary"}"#, "resources", 3),
+        (r#""resources":{"hELLo":"app.contract"}"#, "resources", 3),
+        (
+            r#""resources":{"exactimages/a":"app.contract"}"#,
+            "resources",
+            3,
+        ),
+        (
+            r#""resources":{"Metadata.appintents":"app.contract"}"#,
+            "resources",
+            3,
+        ),
         (r#""gameMode":"yes""#, "gameMode", 3),
         (
             r#""resources":{
