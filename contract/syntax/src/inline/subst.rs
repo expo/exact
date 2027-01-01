@@ -347,7 +347,9 @@ fn repack<T: SubstitutionValue>(e: &Expr, s: &Subst<'_, T>) -> Option<Expr> {
         while let Expr::Member(base, ..) = root {
             root = base;
         }
-        if !matches!(root, Expr::Ident(..)) || by_name.insert(key.as_str(), (i, expr)).is_some() {
+        if !matches!(root, Expr::Ident(..))
+            || by_name.insert(key.as_str(), (Some(i), expr)).is_some()
+        {
             return None;
         }
     }
@@ -368,7 +370,10 @@ fn repack<T: SubstitutionValue>(e: &Expr, s: &Subst<'_, T>) -> Option<Expr> {
         }
         let arg = Expr::NamedArg(name.clone(), by_name.get(key)?.1.clone(), *at);
         if matches!(body, Expr::RecordUpdate { .. }) {
-            args[by_name.get(name.as_str())?.0] = arg;
+            // Consume only the destination. A second write must reach the
+            // duplicate field check, while a swap still reads the original value.
+            let index = by_name.get_mut(name.as_str())?.0.take()?;
+            args[index] = arg;
         } else {
             args.push(arg);
         }

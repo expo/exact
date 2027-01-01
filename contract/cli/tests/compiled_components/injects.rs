@@ -873,3 +873,20 @@ component Reader:
     let bad = source.replace("a=first", "a=false");
     assert_eq!(contract::compile(&bad).unwrap_err().id, "type-argument");
 }
+
+#[test]
+fn repacking_a_root_inject_preserves_duplicate_field_errors() {
+    let src = r#"type Pair = { a: string, b: string }
+data x: string = "first"
+data y: string = "second"
+component App:
+  inject:
+    p: Pair = Pair(a=x, b=y)
+  view:
+    text((p with { a: p.b, a: p.a }).a)
+"#;
+    assert_eq!(
+        contract::compile(src).unwrap_err().id,
+        "type-record-duplicate"
+    );
+}
