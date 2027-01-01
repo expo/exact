@@ -307,11 +307,11 @@ pub(super) fn stage_cached(
         probes.as_deref_mut(),
         cache.as_deref_mut(),
     );
-    if first.is_ok() || !kept {
+    if first.is_ok() || !kept || cache.as_ref().is_some_and(|cache| cache.last.is_some()) {
         return first;
     }
     // The kept stage can be the cause, as when a folder took the name of a file or a name changed
-    // its case. Its failure dropped it, so this starts an empty one.
+    // its case. That failure dropped it, so this starts an empty one.
     stage_inner(app, entry, None, roots, probes, cache)
 }
 
@@ -359,30 +359,8 @@ fn stage_inner(
         digests,
     };
 
-    let entry_rel = normalize_relative(Path::new(entry))
-        .ok_or_else(|| bundle_error(format!("input {:?} is outside the staged sources", entry)))?;
-    if is_reserved_top_level(&entry_rel) || !stager.is_existing_file(&entry_rel) {
-        return Err(bundle_error(format!(
-            "input {:?} is outside the staged sources",
-            entry
-        )));
-    }
-    stager.stage_app_package_jsons(&entry_rel)?;
-    stager.enqueue_file(&entry_rel)?;
-    stager.drain()?;
-    for (id, runtime) in &stager.locals {
-        // A standard declaration ships with the toolchain, not the app.
-        if let (Some(paths), true) = (&mut stager.probes, id.starts_with("local/")) {
-            paths
-                .extend(exact_module_schema::local::inputs(&stager.app, id).map_err(bundle_error)?);
-        }
-        crate::local::stage(
-            &stager.app,
-            &stager.stage,
-            id,
-            *runtime,
-            stager.digests.as_mut(),
-        )?;
+    if let Err(error) = stager.stage_all(entry) {
+        return Err(stager.keep_refused(stage, error));
     }
     if let (Some(files), false) = (&stager.digests, stager.staged_before.is_empty()) {
         kept::remove_others(stage.path(), files)?;
@@ -416,6 +394,31 @@ struct Stager<'a> {
 }
 
 impl Stager<'_> {
+    fn stage_all(&mut self, entry: &str) -> Result<(), BuildError> {
+        let entry_rel = normalize_relative(Path::new(entry)).ok_or_else(|| {
+            bundle_error(format!("input {:?} is outside the staged sources", entry))
+        })?;
+        if is_reserved_top_level(&entry_rel) || !self.is_existing_file(&entry_rel) {
+            return Err(bundle_error(format!(
+                "input {:?} is outside the staged sources",
+                entry
+            )));
+        }
+        self.stage_app_package_jsons(&entry_rel)?;
+        self.enqueue_file(&entry_rel)?;
+        self.drain()?;
+        for (id, runtime) in &self.locals {
+            // A standard declaration ships with the toolchain, not the app.
+            if let (Some(paths), true) = (&mut self.probes, id.starts_with("local/")) {
+                paths.extend(
+                    exact_module_schema::local::inputs(&self.app, id).map_err(bundle_error)?,
+                );
+            }
+            crate::local::stage(&self.app, &self.stage, id, *runtime, self.digests.as_mut())?;
+        }
+        Ok(())
+    }
+
     fn resolve_source_into(&self, rel: &Path, out: &mut PathBuf) -> Option<&Path> {
         out.clear();
         let mut comps = rel.components();

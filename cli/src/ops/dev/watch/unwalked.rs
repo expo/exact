@@ -22,7 +22,8 @@ pub(in crate::ops::dev) fn unwalked(
         read: HashMap::from([(root.to_owned(), others(root))]),
     };
     let mut paths: Vec<_> = paths.into_iter().collect();
-    // The walk does not report a folder, which has a name without an extension.
+    // The walk does not report a folder, so a name without an extension stays. Of a folder such as
+    // `v1.0` a build uses only the files, which the walk reports.
     paths.retain(|path| path.extension().is_none() || !folders.cover(path));
     paths
 }

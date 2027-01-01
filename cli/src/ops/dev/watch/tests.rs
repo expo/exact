@@ -572,7 +572,14 @@ fn the_walk_covers_only_what_it_would_report() {
     for file in ["src/row.ts", "src/file"] {
         fs::write(app.join(file), "").unwrap();
     }
-    let covered = ["src/row.ts", "src/row.js", "new/index.ts", "app.d.ts"];
+    let covered = [
+        "src/row.ts",
+        "src/row.js",
+        "new/index.ts",
+        "app.d.ts",
+        "v1.0",
+        "v1.0/index.ts",
+    ];
     let mut missed = vec![
         "src/row",
         "src/.hidden.ts",
