@@ -19,6 +19,7 @@ object ListPlacementTest {
             get() = if (across) node.scrollX else node.scrollY
             set(value) = if (across) node.scrollX = value else node.scrollY = value
         var generation = 3
+        var rtl = false
         var extent = 800f
         var viewport = 200f
         var wrappers = emptyList<List<String>>()
@@ -54,7 +55,7 @@ object ListPlacementTest {
                 buf.putInt(1 + wrappers.size + rows * if (inside == null) 1 else 4)
                 buf.putInt(7).put((MASK_GEOM or MASK_SCROLL or MASK_CHILDREN).toByte())
                 buf.putInt(generation).put(KIND_SCROLL.toByte()).put(0.toByte())
-                buf.putInt(FLAG_SCROLLS).putInt(0)
+                buf.putInt(if (rtl) FLAG_SCROLLS or FLAG_LAYOUT_RTL else FLAG_SCROLLS).putInt(0)
                 buf.putFloat(0f).putFloat(0f).putPair(viewport, if (viewport == 0f) 0f else 320f)
                 val request = if (snap != null) 32 else if (top == null) 0 else if (across) 4 else 8
                 buf.put((if (across) request or 2 else request).toByte())
@@ -269,7 +270,59 @@ object ListPlacementTest {
         for (axis in listOf(false, true)) {
             across = axis
             checkPlacements()
+            if (axis) checkRightToLeft()
         }
+    }
+
+    // Chromium scrollWidth - clientWidth + scrollLeft for 1,000 cards, gap 14.
+    private fun checkRightToLeft() = with(Trace()) {
+        rtl = true
+        viewport = 390f
+        extent = 113986f
+        wrappers = listOf(listOf("8", "1", "113886", "100"))
+        publish()
+        check(at == 113596f)
+        val forward = computeCanvasAccessibilityScrollStep(node, true)
+        check(forward?.nextX == at - 312f) { "TalkBack forward at the right edge: $forward" }
+        check(computeCanvasAccessibilityScrollStep(node, true, ExactCanvasView.SCROLL_AXIS_X) == null)
+
+        // Key 700 arrives in a new window before the reveal command.
+        wrappers = listOf(listOf("8", "2", "34086", "100"))
+        publish(incremental = true)
+        fun reveal(kind: Int, block: Int, inline: Int) {
+            val command = ByteBuffer.allocate(24).apply {
+                putInt(8).putInt(kind).putInt(block).putInt(inline).putInt(0).putInt(0)
+                flip()
+            }
+            scene.revealRows(command, false, 0, {}, 0, {}) { owner, x, y, _ ->
+                owner.moveScroll(x, y)
+            }
+        }
+        reveal(2, 17f.toBits(), 0)
+        check(at == 33779f) { "offset from the right at $at" }
+        // The engine sends the physical edge for inline start.
+        reveal(1, 0, 2)
+        check(at == 33796f) { "inline start at $at" }
+        scene.placements.move(scene, node, true)
+        val finger = Any()
+        begin(finger)
+        extent += 114f
+        publish(1, 1, -114f, incremental = true)
+        check(shown == 33796f) { "prepend while dragging at $shown" }
+        rest(finger)
+        check(at == 33796f) { "prepend at $at" }
+        extent = 164150f
+        wrappers = listOf(listOf("8", "2", "49036", "150"))
+        publish(2, 2, -35050f, incremental = true)
+        check(at == 48796f) { "resize at $at" }
+        snap = "2 0 0 -14 1001 164"
+        publish()
+        val fling = android.widget.OverScroller(null)
+        scene.beginSnap(node, true, fling, 1f)
+        check(fling.releaseScroll(scene, node, true, -4000f, 50, 1f))
+        check(fling.end == 47812) { "fling stopped at ${fling.end}" }
+        publish(3, kind = 0, epoch = 2)
+        check(at == 0f) { "end at $at" }
     }
 
     private fun checkPlacements() {
