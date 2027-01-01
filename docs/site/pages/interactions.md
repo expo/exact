@@ -670,7 +670,7 @@ On iOS and macOS, put one image before the label. Use a symbol such as `image "s
 
 Use a fixed path under `assets/` or choose between fixed paths, as in `image (work ? "assets/work.png" : "assets/home.png")`. A fixed path shows the same picture in light and dark appearances.
 
-Put `home.svg` and `work.svg` in `assets/`. Choosing **Work** changes the account picture. The iOS and macOS builds prepare both pictures from complete paths in an inline `data` declaration and a function. You can also pass a path directly to `pick`. On Android, use a PNG or draw an inline `svg`.
+Put `home.svg` and `work.svg` in `assets/`. Choosing **Work** changes the account picture. The Android, iOS and macOS builds prepare both pictures from complete paths in an inline `data` declaration and a function. You can also pass a path directly to `pick`.
 
 ```contract
 data home: string = "assets/home.svg"
@@ -1301,7 +1301,7 @@ The arrow follows the visible part of the rectangle when a sidebar or the window
 
 A rectangle must be finite, have positive width and height and be visible at least in part. Otherwise the panel stays closed. If a resize hides the rectangle while the panel is open, it keeps its last position until the rectangle reappears. Removing the source or making it inert closes the panel. On Windows, scrolling the whole source out of view closes it too.
 
-**Point at words in a text field.** On iOS, iPadOS and macOS, pass `selectionStart` and `selectionEnd` to `showPopover` with the ID of an `input` or `textarea` in `source`. Offsets 4 through 7 cover "tide". Pass 8 as the end, just past the last letter.
+**Point at words in a text field.** On iOS, iPadOS, macOS and Windows, pass `selectionStart` and `selectionEnd` to `showPopover` with the ID of an `input` or `textarea` in `source`. Offsets 4 through 7 cover "tide". Pass 8 as the end, just past the last letter.
 
 ```contract
 component App:
@@ -1315,11 +1315,11 @@ component App:
         text "Reading"
 ```
 
-- The offsets count UTF-16 units from zero and must be whole numbers. The start must be less than the end, and the end can be at most the length of the text. Neither offset can split a surrogate pair, such as the two units of 😀.
-- The field needs a unique constant `id` outside any `for`. On iOS it must also be outside any `if`. Password and search fields, Markdown fields and fields with `atoms` are refused.
-- The arrow follows the first visible part of the range as the text scrolls or wraps. If the range becomes invalid or scrolls entirely out of view, the panel closes. It cannot open while the range is invalid or hidden.
+- The offsets count UTF-16 units from zero and must be whole numbers. The start must be less than the end, and the end can be at most the length of the text. Neither offset can split a surrogate pair, such as the two units of 😀. On Windows the two can also be equal, which [points at the caret](platforms/windows.md#offer-names-at-the-caret).
+- On iOS and macOS the field needs a unique constant `id` outside any `for`, and on iOS it must also be outside any `if`. Password and search fields, Markdown fields and fields with `atoms` are refused.
+- The arrow follows the first visible part of the range as the text scrolls or wraps. If the range becomes invalid or scrolls entirely out of view, the panel closes. It cannot open while the range is invalid or hidden. On Windows, a call with such a range leaves an open panel where it is.
 - `togglePopover` does not take the offsets.
-- The web, Android, Linux and Windows refuse the offsets. On the web, Windows and Linux, keep `source` and leave the offsets out. On Android, open the panel from a button with `popovertarget`.
+- The web, Android and Linux refuse the offsets. On the web and Linux, keep `source` and leave the offsets out. On Android, open the panel from a button with `popovertarget`.
 
 **Appearance.** Without a `background`, `border` or `box-shadow` of its own, the panel gets the platform's look: the browser's default, a bubble with an arrow on iOS, an `NSPopover` on macOS, and a rounded panel on Android, Linux and Windows. Set your own to replace it. On iOS and iPadOS, a `manual` popover with a background stays where the layout puts it, which suits a banner. A banner cannot take `sourceRect`. Remove the background from the popover itself to give it an arrow.
 
@@ -1974,11 +1974,14 @@ component App:
   state w = 100
   action jump:
     scrollIntoView("shelf", 40, inline="start", behavior="instant")
+  action restore:
+    scrollIntoView("shelf", 40, offset=0, behavior="instant")
   action wider:
     w = 150
   view:
     column width=390:
       button "Jump" testId="jump" press=jump
+      button "Restore" testId="restore" press=restore
       button "Wider" press=wider
       list testId="strip" id="shelf" virtualized=true display="flex" height=(w * 1.3) gap=14 scroll-padding="0 10%" estimated-item-width=(w + 6) overflow-x="scroll" overflow-y="hidden":
         for i in range(2000) key=i:
@@ -1990,7 +1993,7 @@ Press **Wider** partway along the strip. The first visible card stays in place a
 
 Press **Jump** in a left-to-right strip. With `scroll-padding="0 10%"`, the list keeps 10% of its visible width clear on each side. At 390 points wide, that leaves 39 points on the left. The card asks for 5 more with `scroll-margin-left`, so card 40 starts 44 points from the left edge. The 6-point margin affects the spacing between cards but adds nothing to those 44 points.
 
-For a fixed distance, use `scroll-padding-left=20`. For a vertical list, use `block="start"` and `scroll-padding-top="10%"` to leave a tenth of the visible height above the row. A row can ask for extra space with `scroll-margin-top`.
+Press **Restore** to return to a saved position. An `offset` counts from the start of the item's space in the list, before its ordinary margin. Scroll padding and scroll margin don't change this position. With `offset=0`, card 40 starts 6 points from the left edge. With `offset=7`, the list clips 1 point off the left side of the card.
 
 Check the card’s position with `exact test`. Put this test in `app.test.contract` beside the example.
 
@@ -1998,7 +2001,13 @@ Check the card’s position with `exact test`. Put this test in `app.test.contra
 test "A keyed jump keeps the left edge clear":
   tap "jump"
   expect layout "card-40" left == layout "strip" left + 44
+  tap "restore"
+  expect layout "card-40" left == layout "strip" left + 6
 ```
+
+For a fixed distance, replace the percentage padding with `scroll-padding-left=20`. **Jump** then leaves 25 points clear, including in `exact test`. For the same space above a row in a vertical list, use `block="start"`, `scroll-padding-top=20` on the list and `scroll-margin-top=5` on the row. You can also use a percentage like `scroll-padding-top="10%"` to reserve a tenth of the visible height.
+
+On the web, if a vertical list builds every row and scrolls with the page, a jump to a key ignores `offset`. Give the list its own scrolling area with a height such as `height=300` to restore a saved position.
 
 `scrollBy("shelf", 456, 0)` moves the strip by a distance. `reachstart`, `reachend` and `scroll-start="end"` work as in a vertical list on the same platform. On hosts that support `keep-mounted`, use it to keep a field in a card alive while it scrolls out of view.
 
