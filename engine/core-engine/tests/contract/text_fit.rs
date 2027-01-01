@@ -46,6 +46,12 @@ impl StyledPlatform for Lines {
             AxisOffer::MinContent => (0., 1.),
             _ => (all, 1.),
         };
+        let breaks = r
+            .runs
+            .iter()
+            .map(|run| run.text.matches('\n').count())
+            .sum::<usize>();
+        let lines = lines.max(1. + breaks as f32);
         let shown = match r.paragraph.line_clamp {
             0 => lines,
             most => lines.min(most as f32),
@@ -771,4 +777,14 @@ fn fitting_uses_the_content_height_and_respects_a_larger_box() {
         let card = drawn(&mut engine, &scene, "card");
         assert_eq!(card.0, expected, "{style} {card:?}");
     }
+}
+
+#[test]
+fn four_lines_in_a_fixed_box() {
+    let (mut engine, scene) = open_ios(r#"component App:
+  view:
+    scroll width=120 height=96:
+      text "a\nb\nc\nd" white-space="pre-wrap" testId="card" font-size=24 min-height=48 height=96 line-height="24px" text-fit="shrink 75%"
+"#).unwrap();
+    assert_eq!(drawn(&mut engine, &scene, "card"), (24., [120., 96.]));
 }

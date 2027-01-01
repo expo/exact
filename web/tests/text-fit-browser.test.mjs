@@ -287,13 +287,14 @@ test('a minimum leaves room for padding and yields to a taller box', () => open(
       text "a\\nb\\nc\\nd" white-space="pre-wrap" testId="lines" min-height="2lh" font-size=24 text-fit="shrink 75%"
       text "a\\nb\\nc\\nd" white-space="pre-wrap" testId="relative" min-height="3rem" font-size=24 text-fit="shrink 75%"
       text "a\\nb\\nc\\nd" white-space="pre-wrap" testId="fixed" height=160 min-height=40 font-size=24 text-fit="shrink 75%"
+      text "a\\nb\\nc\\nd" white-space="pre-wrap" testId="exactly" height=96 min-height=48 line-height="24px" font-size=24 text-fit="shrink 75%"
       column height=160:
         text "a\\nb\\nc\\nd" white-space="pre-wrap" testId="growing" flex-grow=1 min-height=40 font-size=24 text-fit="shrink 75%"
       text "a\\nb\\nc\\nd" white-space="pre-wrap" testId="padded" box-sizing="border-box" padding=16 min-height=high flex-shrink=0 font-size=24 text-fit="shrink 75%"
 `, [], async page => {
   await frames(page);
-  const cards = ['fixed', 'growing', 'padded', 'lines', 'relative'];
-  expect(await Promise.all(cards.map(id => size(page, id)))).toEqual([24, 24, 18, 24, 18]);
+  const cards = ['exactly', 'fixed', 'growing', 'padded', 'lines', 'relative'];
+  expect(await Promise.all(cards.map(id => size(page, id)))).toEqual([24, 24, 24, 18, 24, 18]);
   await press(page, 'grow');
   expect(await size(page, 'padded')).toBe(24);
 }));

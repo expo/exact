@@ -286,6 +286,9 @@ impl ComputedStyle {
 
     /// Content height in layout units for fitting before the parent sizes the text.
     pub fn text_fit_height(&self) -> Option<i32> {
+        if self.height != V::Auto {
+            return None;
+        }
         let minimum = self.limits[0][1];
         if !matches!(minimum, V::Length(_) | V::Points(_)) {
             return None;

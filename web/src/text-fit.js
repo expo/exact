@@ -81,7 +81,8 @@ function fit(text){
   };
   // Size an automatic box from the lines that fit its minimum. A fixed or stretched
   // box can have more room once the parent has laid it out.
-  const target=style.minHeight.endsWith('px')&&word.minHeight===style.minHeight&&parseFloat(style.minHeight);
+  const automatic=!text.style.height||text.style.height==='auto';
+  const target=automatic&&style.minHeight.endsWith('px')&&word.minHeight===style.minHeight&&parseFloat(style.minHeight);
   const wide=largest(most,'Infinity');
   const initial=draw(target?largest(wide,target):wide);
   const height=style.height;
