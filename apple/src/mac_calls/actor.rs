@@ -40,17 +40,56 @@ impl Sources {
     }
 }
 
+pub(super) fn session_calls(s: &mut super::Session) -> Result<Batch, String> {
+    use exact_engine_api::Engine;
+    let settle = s.settler();
+    if let (Some(pending), Some(loaded)) = (&mut s.modules, &mut s.engine) {
+        let before = loaded.engine.next_turn_index();
+        let calls = pending.worker_calls(&mut loaded.engine);
+        if before != loaded.engine.next_turn_index() {
+            settle(loaded);
+        }
+        return Ok(calls);
+    }
+    s.ordinary_calls()
+}
+
 impl super::Worker {
+    pub(super) fn actor_calls<T>(
+        &mut self,
+        state: &mut T,
+        engine: impl Fn(&mut T) -> &mut Interim,
+        settle: impl Fn(&mut T, u64),
+        mut next: impl FnMut(&mut T) -> Result<Batch, String>,
+    ) -> Result<Batch, String> {
+        let mut ready = next(state)?;
+        let mut settled = self.sync_actor(state, &engine, &settle, &mut ready)?;
+        // Retirement can release a queue head or run a failure handler.
+        // Only new tickets need dispatch approval.
+        while settled {
+            let mut calls = next(state)?;
+            settled = self.sync_actor(state, &engine, &settle, &mut calls)?;
+            ready.extend(calls);
+        }
+        Ok(ready)
+    }
+
     pub(super) fn sync_actor<T>(
         &mut self,
         state: &mut T,
         engine: impl Fn(&mut T) -> &mut Interim,
         settle: impl Fn(&mut T, u64),
         calls: &mut Batch,
-    ) -> Result<(), String> {
+    ) -> Result<bool, String> {
         use exact_engine_api::Engine;
         let core = engine(state);
+        let before = core.next_turn_index();
         core.sync_auth_fence();
+        let mut settled = before != core.next_turn_index();
+        if settled {
+            settle(state, before);
+        }
+        let core = engine(state);
         let sources = self.issued.sources;
         // A mixed queue can release an old send even after the reset pump.
         if core.navigation_epoch() != self.scope.epoch
@@ -69,6 +108,7 @@ impl super::Worker {
                 {
                     break;
                 }
+                settled = true;
                 settle(state, before);
                 if engine(state).navigation_epoch() != epoch {
                     row = 0;
@@ -89,6 +129,7 @@ impl super::Worker {
                 if !core.retry_actor_read(cap) {
                     core.deliver(cap, Runtime::unavailable(&format!("{name}: [js:retired]")));
                 }
+                settled = true;
                 settle(state, before);
                 return false;
             }
@@ -107,7 +148,7 @@ impl super::Worker {
                 .send(Request::Reset(self.scope.clone()))
                 .map_err(|_| "actor worker closed")?;
         }
-        Ok(())
+        Ok(settled)
     }
 }
 

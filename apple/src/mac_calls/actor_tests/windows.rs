@@ -271,3 +271,91 @@ fn seeded_data_actor_pump_settles_both_writes_across_reset() {
         assert_eq!(save(s, w, rx, false).0, "idle 1");
     }
 }
+
+#[test]
+fn sibling_reset_during_collection_settles_without_a_send() {
+    let ((mut s, mut w, _), (mut other, mut sibling, _), _) = windows(&guarded());
+    pump(&mut s, &mut w);
+    pump(&mut other, &mut sibling);
+    press(&mut s, "open");
+    pump(&mut s, &mut w);
+    let plan = s.engine().unwrap().engine.shared_plan();
+    let settled = std::cell::RefCell::new(Vec::new());
+    let before = s.engine().unwrap().engine.next_turn_index();
+    let mut reset = Some(&mut other);
+    unsafe {
+        exchange_origin_calls(
+            std::ptr::from_mut(&mut w).cast(),
+            &plan,
+            &mut s,
+            |s| &mut s.engine().unwrap().engine,
+            |s, turn| {
+                settled.borrow_mut().push(turn);
+                s.settler()(s.engine().unwrap());
+            },
+            |s| {
+                let calls = s.ordinary_calls()?;
+                if let Some(other) = reset.take() {
+                    press(other, "reset");
+                }
+                Ok(calls)
+            },
+        )
+        .unwrap();
+    }
+    assert!(s.engine().unwrap().engine.next_turn_index() > before);
+    assert_eq!(settled.into_inner(), [before]);
+}
+
+#[test]
+fn collection_dispatches_failure_handler_in_reset_pump() {
+    dispatch_after_reset(exchange);
+}
+
+#[test]
+fn standalone_dispatches_failure_handler_in_reset_pump() {
+    dispatch_after_reset(pump);
+}
+
+fn dispatch_after_reset(run: fn(&mut Session, &mut Worker)) {
+    let plan = guarded()
+        .replace("    send plain = ordinary(now)", "")
+        .replace(
+        "mutation saved as shape number",
+        "mutation saved as shape number queue\n    on failed(e):\n      send plain = countCalls(1)",
+    );
+    for (modules, hold) in [(false, true), (true, true), (true, false)] {
+        let ((mut s, mut w, rx), (mut other, mut sibling, _), _) = windows(&plan);
+        pump(&mut s, &mut w);
+        pump(&mut other, &mut sibling);
+        press(&mut s, "save");
+        press(&mut s, "save");
+        if modules {
+            collect(&mut s);
+        }
+        run(&mut s, &mut w);
+        assert_eq!(w.waiting, 1);
+        rx.recv_timeout(std::time::Duration::from_secs(10)).unwrap();
+        // Keep the old reply in flight until the reset pump has dispatched new work.
+        let (_hold, empty) = mpsc::channel();
+        let replies = hold.then(|| std::mem::replace(&mut w.replies, empty));
+        press(&mut other, "reset");
+        if modules {
+            collect(&mut s);
+        }
+        run(&mut s, &mut w);
+        assert_eq!(
+            w.waiting,
+            1 + usize::from(hold),
+            "modules={modules}, hold={hold}"
+        );
+        if let Some(replies) = replies {
+            w.replies = replies;
+        }
+        while w.waiting != 0 {
+            rx.recv_timeout(std::time::Duration::from_secs(10)).unwrap();
+            run(&mut s, &mut w);
+        }
+        assert_eq!(read(&mut s, "ordinary"), "idle 1");
+    }
+}

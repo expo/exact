@@ -880,17 +880,16 @@ impl Worker {
             if loaded.engine.take_adopted_settings() {
                 settle(loaded);
             }
-            #[cfg_attr(
-                not(any(exact_live_queries, feature = "data-actor")),
-                allow(unused_mut)
-            )]
+            #[cfg(not(feature = "data-actor"))]
+            #[cfg_attr(not(exact_live_queries), allow(unused_mut))]
             let mut calls = session.ordinary_calls()?;
             #[cfg(feature = "data-actor")]
-            _worker.sync_actor(
-                session.engine()?,
-                |s| &mut s.engine,
-                |s, _| turns.settle(s, hook),
-                &mut calls,
+            #[cfg_attr(not(exact_live_queries), allow(unused_mut))]
+            let mut calls = _worker.actor_calls(
+                session,
+                |s| &mut s.engine.as_mut().unwrap().engine,
+                |s, _| turns.settle(s.engine.as_mut().unwrap(), hook),
+                actor::session_calls,
             )?;
             #[cfg(exact_live_queries)]
             {
@@ -1090,7 +1089,7 @@ pub unsafe fn exchange_origin_calls<T>(
     state: &mut T,
     engine: impl Fn(&mut T) -> &mut Interim,
     settle: impl Fn(&mut T, u64),
-    next: impl FnOnce(&mut T) -> Result<Batch, String>,
+    next: impl FnMut(&mut T) -> Result<Batch, String>,
 ) -> Result<(), String> {
     let worker = raw.cast::<Worker>().as_mut().ok_or("missing app worker")?;
     #[cfg(feature = "data-actor")]
@@ -1134,11 +1133,13 @@ pub unsafe fn exchange_origin_calls<T>(
     }
     worker.exchange(|worker, answers| {
         worker.answers(state, &engine, &settle, answers)?;
-        #[cfg_attr(not(feature = "data-actor"), allow(unused_mut))]
-        let mut calls = next(state)?;
         #[cfg(feature = "data-actor")]
-        worker.sync_actor(state, engine, settle, &mut calls)?;
-        Ok(calls)
+        return worker.actor_calls(state, engine, settle, next);
+        #[cfg(not(feature = "data-actor"))]
+        {
+            let mut next = next;
+            next(state)
+        }
     })
 }
 

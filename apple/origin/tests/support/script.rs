@@ -123,7 +123,7 @@ fn a_collection_answers_typescript_that_awaits_a_swift_module() {
         assert!(!worker.is_null());
         assert!(exact_origin_view_live_clock(raw, now));
         open(raw, false);
-        while (*raw.cast::<Presentation>())
+        while (&*raw.cast::<Presentation>())
             .started
             .engine
             .0
@@ -158,7 +158,7 @@ fn a_collection_answers_typescript_that_awaits_a_swift_module() {
                 );
                 answered = true;
             }
-            let name = (*raw.cast::<Presentation>())
+            let name = (&*raw.cast::<Presentation>())
                 .started
                 .engine
                 .0
@@ -227,7 +227,7 @@ fn cancelled_answer_cannot_consume_the_next_handlers_write() {
         assert!(!worker.is_null());
         assert!(exact_origin_view_live_clock(raw, now));
         open(raw, false);
-        while (*raw.cast::<Presentation>())
+        while (&*raw.cast::<Presentation>())
             .started
             .engine
             .0
@@ -237,7 +237,7 @@ fn cancelled_answer_cannot_consume_the_next_handlers_write() {
             (*raw.cast::<Presentation>()).pump();
         }
         let press = |id: &str| {
-            let e = &mut (*raw.cast::<Presentation>()).started.engine.0;
+            let e = &mut (&mut *raw.cast::<Presentation>()).started.engine.0;
             let Ok(Answered::Node(Some(node))) = e.sync(Question::Find { test_id: id.into() })
             else {
                 panic!("{id}")
@@ -258,7 +258,7 @@ fn cancelled_answer_cannot_consume_the_next_handlers_write() {
         woken.recv_timeout(Duration::from_secs(10)).unwrap();
         press("stop");
         assert!(exact_origin_app_calls_pump(worker, raw));
-        let unsaved = (*raw.cast::<Presentation>()).started.engine.0.unsaved();
+        let unsaved = (&*raw.cast::<Presentation>()).started.engine.0.unsaved();
         exact_apple_session::mac_calls::exact_mac_calls_close(worker);
         exact_origin_view_free(raw);
         assert_eq!(unsaved, 1);

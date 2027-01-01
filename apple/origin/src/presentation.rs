@@ -422,7 +422,7 @@ mod modules {
     impl Presentation {
         // A sample can write rows, and a timer can commit even when it cancels
         // the sample. Settle those turns before taking more calls.
-        fn module_turn<T>(
+        pub(super) fn module_turn<T>(
             &mut self,
             run: impl FnOnce(&mut ModuleCalls, &mut exact_apple_session::CoreEngine) -> T,
         ) -> (T, bool) {
@@ -539,6 +539,9 @@ pub unsafe extern "C" fn exact_origin_app_calls_pump(
                 if s.started.engine.0.collection_opening() {
                     return Ok(Vec::new());
                 }
+                #[cfg(feature = "data-actor")]
+                return Ok(s.module_turn(|calls, engine| calls.worker_calls(engine)).0);
+                #[cfg(not(feature = "data-actor"))]
                 Ok(s.modules.pending.take_ordinary())
             }
             #[cfg(not(feature = "app-modules"))]

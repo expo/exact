@@ -1124,7 +1124,7 @@ fn exchange(s: &mut Session, w: &mut Worker) {
             s,
             |s| &mut s.engine().unwrap().engine,
             |s, _| s.settler()(s.engine().unwrap()),
-            Session::ordinary_calls,
+            actor::session_calls,
         )
         .unwrap();
     }
