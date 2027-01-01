@@ -51,7 +51,21 @@ pub struct AtomSource {
 /// A native view factory answers a width in points from the tag and the current props.
 /// The optional baseline is measured from the top of the returned height.
 #[cfg(exact_native_measure)]
-pub type NativeMeasure = fn(&str, &str, f32) -> Option<(f32, Option<f32>)>;
+pub type NativeFit = fn(&str, &str, f32) -> Option<(f32, Option<f32>)>;
+
+/// A session may already be open when the host attaches its destination.
+/// Keep the binding shared with leaves created by that first layout.
+#[cfg(exact_native_measure)]
+pub struct NativeMeasure {
+    pub fit: NativeFit,
+    pub destination: core::cell::RefCell<Option<Box<dyn NativeDestination>>>,
+}
+
+#[cfg(exact_native_measure)]
+pub trait NativeDestination {
+    fn measure(&self, slot: u32, tag: &str, props: &str, width: f32) -> Option<(f32, Option<f32>)>;
+    fn changed(&self, slot: u32) -> bool;
+}
 
 #[cfg(exact_native_measure)]
 impl crate::Turn<'_> {

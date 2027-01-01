@@ -567,6 +567,7 @@ final class SessionView: UIView {
         #endif
         (session, committed) = (raw, true)
         followActivities(self)
+        if openAtCreation { attachNativeDestination(self, raw) }
         attachWorkerHost(self, raw)
         attachRangeReader(self, raw)
         runTier2BenchIfNeeded(raw)
@@ -706,6 +707,7 @@ final class SessionView: UIView {
         refreshAppearance()
       }
     #endif
+    refreshNativeDestination(self)
     flushHatchAppearanceRefresh(self)
     moveIntersections(self, nil)
     _ = resize(frame)
@@ -810,6 +812,7 @@ final class SessionView: UIView {
       let sampled = launching && samplesBeforeOpen
       if sampled, let error = prepareOpeningViewport() { return refuse(error) }
     #endif
+    attachNativeDestination(self, session)
     let opened = openAppSession(self, session, location, launching: launching)
     let refusal = opened ? nil : sessionError()
     if let refusal, launching {
@@ -1131,6 +1134,8 @@ private func prepareButtonMetrics(_: some UIView, _: UnsafeMutableRawPointer, _:
 private func refreshButtonMenus(_: some UIView) {}
 private func refreshButtonMetrics(_: some UIView) {}
 private func refreshRowRasterTraits(_: some UIView) {}
+private func attachNativeDestination(_: some UIView, _: UnsafeMutableRawPointer) {}
+private func refreshNativeDestination(_: some UIView) {}
 private func attachWorkerHost(_: some UIView, _: UnsafeMutableRawPointer) {}
 func attachRangeReader(_: some UIView, _: UnsafeMutableRawPointer) {}
 private func updateHapticWindow(_: some UIView) {}

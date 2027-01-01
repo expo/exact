@@ -885,6 +885,9 @@ impl LayoutDriver for CoreLayoutDriver {
         let recased = meta.style.text_transform() != style.text_transform()
             || self.dividing(&meta.style).map(|(_, language)| language)
                 != self.dividing(style).map(|(_, language)| language);
+        // A native offer uses its provider's font. The host invalidates it
+        // separately when the destination changes the traits it used.
+        let native_offer = cfg!(exact_native_measure) && kind == LayoutKind::NativeView;
         let remeasure = self.uses_measured_leaf(kind, style)
             && (meta.leaf_stale
                 || exact_core::style_ir::ANDROID_IMAGE_SIZES
@@ -892,7 +895,7 @@ impl LayoutDriver for CoreLayoutDriver {
                     && meta.style.needs_image_size() != style.needs_image_size()
                 || meta.style.content_sized_field() != style.content_sized_field()
                 || auto_ratio(kind, &meta.style) != auto_ratio(kind, style)
-                || font_size(kind, &meta.style) != font_size(kind, style)
+                || !native_offer && font_size(kind, &meta.style) != font_size(kind, style)
                 || cfg!(exact_button_metrics)
                     && (matches!(
                         kind,
@@ -912,7 +915,7 @@ impl LayoutDriver for CoreLayoutDriver {
                                 | LayoutKind::Checkbox
                         ) && meta.style.button_configuration()[1]
                             != style.button_configuration()[1])
-                || if self.typography.is_some() {
+                || if !native_offer && self.typography.is_some() {
                     !meta.style.measures_text_as(style)
                 } else {
                     matches!(kind, LayoutKind::Text | LayoutKind::AbsentText)
