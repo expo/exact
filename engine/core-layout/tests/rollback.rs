@@ -208,21 +208,26 @@ impl World {
                 }
             }
         }
+        let arena = self.job.arena();
         for (root, whole, receipt) in result.receipts.iter() {
             for op in &receipt.ops {
                 match op {
-                    ReceiptOp::Insert { key, record } => {
+                    ReceiptOp::Insert {
+                        key,
+                        shown,
+                        placement,
+                    } => {
                         let kept = self.scene.get(key).filter(|_| !whole && key.0 == *root);
-                        let placement = kept.map_or(record.placement, |old| old.placement);
                         let record = SceneRecord {
-                            placement,
-                            ..record.clone()
+                            placement: kept.map_or(*placement, |old| old.placement),
+                            geometry: arena.with(shown.layout, |f| Geometry::from(f)),
                         };
                         self.scene.insert(*key, record);
                     }
-                    ReceiptOp::Update { key, geometry } => {
+                    ReceiptOp::Update { key, shown } => {
                         check(*key);
-                        self.scene.get_mut(key).expect("updated box").geometry = geometry.clone();
+                        self.scene.get_mut(key).expect("updated box").geometry =
+                            arena.with(shown.layout, |f| Geometry::from(f));
                     }
                     ReceiptOp::Replace {
                         key,

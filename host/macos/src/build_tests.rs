@@ -1397,3 +1397,91 @@ component App:
         assert_eq!(report.contains("host?.take()"), linked);
     }
 }
+
+#[test]
+fn mac_delivery_observes_staging_and_drains_manual_checks() {
+    let config = super::MacosAppConfig::defaults_for("Updates");
+    for field in [
+        "staged: bool",
+        "checkStatus: string",
+        "refusedSeq: number",
+        "seq: number",
+        "seq: number, stream: string",
+    ] {
+        for manual in [false, true] {
+            let action = if manual {
+                "  action check:\n    deliveryCheck()\n"
+            } else {
+                ""
+            };
+            let control = if manual {
+                "button \"Check\" press=check"
+            } else {
+                "text \"Updates\""
+            };
+            let source = format!("type Update = {{ {field} }}\ncomponent App:\n  resource release = exactDelivery() as shape Update\n{action}  view:\n    {control}\n");
+            let plan = contract::compile(&source).unwrap();
+            let (mut selected, _) = super::preview_recipe_args(&plan, &config, true).unwrap();
+            super::finish_session(&mut selected, false, true);
+            let observes = manual || !field.starts_with("seq:");
+            let (header, swift) = crate::links::emit_with_updates(&selected, true, false, true);
+            assert_eq!(selected.manual_update, manual);
+            assert_eq!(
+                swift.contains("observeChecks"),
+                observes,
+                "{field}, {manual}"
+            );
+            assert_eq!(
+                header.contains("ExactDeliveryStatus"),
+                field.starts_with("refused")
+            );
+            assert_eq!(
+                selected
+                    .archive_plan
+                    .product_rustflags()
+                    .contains(&"exact_delivery_check"),
+                manual || field.starts_with("checkStatus")
+            );
+            selected.core_links(&plan).unwrap();
+        }
+    }
+}
+
+#[test]
+fn mac_delivery_requires_a_signed_origin_and_takes_no_url() {
+    let dir = tempfile::tempdir().unwrap();
+    let manual = "component App:\n  action check:\n    deliveryCheck()\n  view:\n    button \"Check\" press=check\n";
+    let status = "type Update = { checkStatus: string }\ncomponent App:\n  resource release = exactDelivery() as shape Update\n  view:\n    text release.checkStatus\n";
+    let refused = |source: &str, key: &str, remedy: &str| {
+        let plan = contract::compile(source).unwrap();
+        let errors = crate::admit_plan(&plan, dir.path(), false).unwrap_err();
+        assert!(
+            errors
+                .iter()
+                .any(|r| r.key.as_deref() == Some(key) && r.message.contains(remedy)),
+            "{errors:?}"
+        );
+    };
+    fs::write(
+        dir.path().join("app.json"),
+        r#"{"app":{"id":"test.app","name":"Updates"},"host":{"macos":{"workerEngine":false}}}"#,
+    )
+    .unwrap();
+    for (source, feature) in [(manual, "deliveryCheck()"), (status, "checkStatus")] {
+        let plan = contract::compile(source).unwrap();
+        let error = super::embedded_swift(dir.path(), &plan, &dir.path().join("host")).unwrap_err();
+        assert!(
+            error.contains(feature) && error.contains("standalone"),
+            "{error}"
+        );
+    }
+    refused(manual, "command.deliveryCheck", "delivery.json");
+    refused(status, "resource.exactDelivery", "delivery.json");
+    refused(
+        &manual.replace("deliveryCheck()", "deliveryCheck(\"url\")"),
+        "command.deliveryCheck",
+        "without arguments",
+    );
+    fs::write(dir.path().join("delivery.json"), "{}").unwrap();
+    refused(status, "resource.exactDelivery", "delivery.json");
+}

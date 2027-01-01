@@ -215,6 +215,9 @@ impl<T> Chunked<T> {
             false => self.top.last_mut(),
         }
     }
+    fn iter(&self) -> impl Iterator<Item = &T> {
+        self.full.iter().flatten().chain(&self.top)
+    }
     pub(crate) fn len(&self) -> usize {
         self.full.len() * CHUNK + self.top.len()
     }
@@ -1137,6 +1140,12 @@ impl LayoutJob {
         } else {
             txn.mark_dirty(key);
         }
+    }
+
+    /// The boxes that the turn has edited since the last layout and that are still in the tree.
+    pub fn txn_edited(&self) -> impl Iterator<Item = NodeKey> + '_ {
+        let edited = self.state.txn.dirty.iter().copied();
+        edited.filter(|&key| self.tree.contains(key))
     }
 
     pub fn txn_reparent(&mut self, key: NodeKey, parent: NodeKey, index: usize) {

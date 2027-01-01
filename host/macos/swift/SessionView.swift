@@ -162,6 +162,7 @@ final class SessionView: SessionViewBase {
     self.isPrimaryWindow = isPrimary
     self.rootedWindow = rooted
     super.init(frame: frame)
+    observePlatformPaint(self)
     wantsLayer = true
     layerContentsRedrawPolicy = .onSetNeedsDisplay
     initMacOptionalHosts(self)
@@ -505,6 +506,7 @@ final class SessionView: SessionViewBase {
 
   func take() {
     guard !retired, let session, !routeSheets.deferTake() else { return }
+    guard !waitingForRecords(self, session) else { return }
     guard windowUpdates.drain(self, session) else { return }
     pumpMacCalls(self)
     defer {
@@ -536,6 +538,7 @@ final class SessionView: SessionViewBase {
     saveWidgetValues(session)
     guard let raw = protocolOpens.take(session) else {
       drainAppHostCommands(self, session)
+      if macosChecksForUpdates { drainDeliveryChecks(self) }
       drainClipboardWrites(self)
       drainSounds(self)
       drainEventStreams(self)
@@ -613,6 +616,7 @@ final class SessionView: SessionViewBase {
           if routeDividers.restore() || fit { take() }
         }
       }
+      if macosChecksForUpdates { drainDeliveryChecks(self) }
       drainClipboardWrites(self)
       drainSounds(self)
       drainEventStreams(self)
@@ -1492,3 +1496,5 @@ final class SessionView: SessionViewBase {
 @MainActor func joinRunLoopTransaction() {
   CATransaction.setValue(true, forKey: "exactJoins")
 }
+
+@inline(__always) private func observePlatformPaint<T>(_: T) {}

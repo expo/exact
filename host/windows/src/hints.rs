@@ -56,7 +56,7 @@ impl Default for Hints {
 impl Hints {
     /// Take note of an input before the page gets it. Escape that closes a hint goes no further.
     pub(super) fn heed(&mut self, input: Input) -> Input {
-        self.pressed = matches!(input, Input::Down(..) | Input::Context(_));
+        self.pressed = matches!(input, Input::Down(..) | Input::Context(..));
         #[cfg(feature = "pointers")]
         {
             self.pressed |= matches!(input, Input::MouseDown(..));

@@ -142,6 +142,14 @@ pub fn has_calls(plan: &Plan) -> bool {
     calls(plan).next().is_some()
 }
 
+/// Whether a Mac app with a collection can answer every call.
+pub fn runs_beside_collection(plan: &Plan) -> bool {
+    calls(plan).all(|row| {
+        let package = local::provider_interface(plan.str(row.package));
+        local::runs_beside_collection(package, "macos")
+    })
+}
+
 pub fn has_view_commands(plan: &Plan) -> bool {
     calls(plan).any(|row| plan.str(row.declared).contains('.'))
 }
@@ -387,7 +395,7 @@ pub(crate) fn check_with_requests(
     Ok(result)
 }
 
-// Collection plans keep the public package ID because they have no Swift call provider.
+// A collection plan keeps the public package ID of a call without a provider there.
 pub(in crate::build) fn check_unbound_calls(plan: &Plan) -> Result<(), String> {
     if let Some((call, id)) =
         local::standalone_apple_calls(plan).find(|(_, id)| !id.starts_with("local/"))

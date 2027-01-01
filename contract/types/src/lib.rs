@@ -1117,7 +1117,21 @@ fn check_with_sites(
     } else {
         std::collections::BTreeSet::new()
     };
-    contract_syntax::progress::phase("check", &[("unexpanded", unexpanded.len())]);
+    let phase = contract_syntax::progress::phase("check", || {
+        let rows = called.routes.as_ref().map_or(&[][..], |r| &r.rows);
+        [
+            ("unexpanded", unexpanded.len()),
+            ("routes", rows.len()),
+            (
+                "screens",
+                rows.iter().filter(|r| r.component.is_some()).count(),
+            ),
+            (
+                "arms",
+                contract_syntax::inline::routes::screen_arms(&called),
+            ),
+        ]
+    });
     let (mut expanded, refused) = if !unexpanded.is_empty() {
         contract_syntax::inline::expand_checked_selective(&called, capture_callers, &unexpanded)
     } else if capture_callers {
@@ -1127,6 +1141,10 @@ fn check_with_sites(
     };
     for e in refused {
         sink.push(TypeError::new(e.id, e.message, e.span));
+    }
+    // The checks would visit every copy, and some walk the fills again without a limit.
+    if contract_syntax::inline::Refusal::names(&sink.errors, contract_syntax::inline::COPIES) {
+        return (Err(sink.errors), sink.holes);
     }
     owned::host_rows_by_placement(&called, &types, &expanded, &mut sink);
     if let Some(collections) = &types.shapes.collections {
@@ -1153,6 +1171,7 @@ fn check_with_sites(
     // What lowering lowers: each caller's names renamed apart from what its
     // callees read, after the checks spoke in the author's (LLP 1089 D7).
     contract_syntax::hygiene(&mut expanded, file);
+    phase.end(|| expanded.counts());
     let holes = sink.holes;
     if sink.errors.is_empty() {
         selection::drop_unread_fields(&mut types.shapes);

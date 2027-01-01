@@ -62,10 +62,11 @@ pub(super) fn compile_loaded_once(
     if let Some(target @ ("ios" | "macos" | "android" | "linux" | "web" | "windows")) = host {
         if matches!(target, "linux" | "web") || file.collections().is_empty() {
             exact_module_schema::local::bind_native_calls(&mut file, target);
-        } else if target == "ios" {
+        } else {
+            use exact_module_schema::local;
             for module in &mut file.modules {
-                if module.package == exact_module_schema::local::calls::PACKAGE_ID {
-                    exact_module_schema::local::bind_provider(module);
+                if local::runs_beside_collection(&module.package, target) {
+                    local::bind_provider(module);
                 }
             }
         }
@@ -615,6 +616,7 @@ pub(super) fn compile_loaded_once(
         }
         finish(plan, false)
     };
+    let _phase = progress::phase("finish", || []);
     let mut sites = sites;
     if let Some((plan, _)) = sites.as_mut().and_then(|s| s.unpruned.as_deref_mut()) {
         finish_without_account(plan)?;

@@ -1,7 +1,11 @@
 //! GTK projects the worker's menu stack into the window overlay. Native
 //! scroll offsets are known only after GTK allocates each anchor.
 use super::*;
+#[cfg(feature = "context-menus")]
+use crate::host::shortcut::Ask;
 use exact_core_engine::terminal_menus::Binding;
+#[cfg(feature = "context-menus")]
+use exact_engine_api::{MenuRequest, PointerType};
 
 /// Whether this window shows a popover as a panel. Admission refuses one elsewhere.
 pub(super) const PANELS: bool = cfg!(feature = "context-menus");
@@ -177,7 +181,7 @@ pub(super) fn crosses(meta: &exact_core_engine::TerminalNodeMeta) -> bool {
 /// Whether an element answers a secondary click.
 pub(super) fn asks_context(meta: &exact_core_engine::TerminalNodeMeta) -> bool {
     #[cfg(feature = "context-menus")]
-    return meta.has_context || meta.context_popover.is_some();
+    return meta.pointer.menu || meta.context_popover.is_some();
     #[cfg(not(feature = "context-menus"))]
     {
         let _ = meta;
@@ -188,43 +192,98 @@ pub(super) fn asks_context(meta: &exact_core_engine::TerminalNodeMeta) -> bool {
 #[cfg(feature = "context-menus")]
 const CONTEXT: &str = "context";
 
-/// Ask for the context menu of `widget` on a right click, the Menu key and Shift+F10.
-/// It hears them before GTK's labels, which would open a menu of their own.
+/// Hear what asks for the context menu of an element, or of the one around a fixed box.
 #[cfg(feature = "context-menus")]
-pub(super) fn watch_context(widget: &Widget, target: Target, field: bool, tx: &Sender<Action>) {
+pub(super) fn watch_menus(widget: &Widget, target: Target, c: &Control, tx: &Sender<Action>) {
+    let asks = asks_context(&c.meta);
+    if asks {
+        watch_context(widget, target, Some(widget), c.kind == Kind::Field, tx);
+    }
+    if let Some(owner) = c.around.as_ref().and_then(|around| around.context) {
+        native::name_around(widget, owner);
+        if !asks {
+            watch_context(widget, owner, None, false, tx);
+        }
+    }
+}
+
+/// Ask for the context menu of `target` on a right click or a held finger over `widget`, and on the
+/// Menu key and Shift+F10 in it. It hears them before GTK's labels, which would open a menu of their
+/// own. `shown` is the widget of the target, or `None` for a fixed box that it does not hold.
+#[cfg(feature = "context-menus")]
+pub(super) fn watch_context(
+    widget: &Widget,
+    target: Target,
+    shown: Option<&Widget>,
+    field: bool,
+    tx: &Sender<Action>,
+) {
+    let named = |w: &Widget, name: &str| {
+        let all = w.observe_controllers();
+        let mut all = all.iter::<glib::Object>().flatten();
+        all.any(|c| {
+            let c = c.downcast_ref::<gtk4::EventController>();
+            c.and_then(|c| c.name()).as_deref() == Some(name)
+        })
+    };
     // The closest element that asks answers. A field inside it keeps its edit menu.
     let owns = move |owner: &Widget, from: Option<Widget>| {
         let edits = |w: &Widget| !field && (w.is::<gtk4::Text>() || w.is::<gtk4::TextView>());
-        let asks = |w: &Widget| {
-            let all = w.observe_controllers();
-            let mut all = all.iter::<glib::Object>().flatten();
-            all.any(|c| {
-                let c = c.downcast_ref::<gtk4::EventController>();
-                c.and_then(|c| c.name()).as_deref() == Some(CONTEXT)
-            })
-        };
         let mut path = std::iter::successors(from, |w| w.parent());
-        path.find(|w| w == owner || edits(w) || asks(w)).as_ref() == Some(owner)
+        let found = path.find(|w| w == owner || edits(w) || named(w, CONTEXT));
+        found.as_ref() == Some(owner)
     };
     let watch = |controller: &gtk4::EventController| {
         controller.set_name(Some(CONTEXT));
         controller.set_propagation_phase(gtk4::PropagationPhase::Capture);
         widget.add_controller(controller.clone());
     };
-    let click = gtk4::GestureClick::new();
-    click.set_button(gdk::BUTTON_SECONDARY);
-    let send = tx.clone();
-    click.connect_pressed(move |click, _, x, y| {
-        let widget = click.widget().unwrap();
-        let window = widget.root().unwrap();
-        let point = graphene::Point::new(x as f32, y as f32);
-        let at = widget.compute_point(&window, &point);
-        let picked = widget.pick(x, y, gtk4::PickFlags::DEFAULT);
-        let label = picked.clone().and_downcast::<Label>();
-        let owned = owns(&widget, picked);
-        if let Some(p) = at.filter(|_| owned) {
-            click.set_state(gtk4::EventSequenceState::Claimed);
-            let at = [p.x().round() as i32, p.y().round() as i32, 0, 0];
+    let shown = shown.map(|w| w.downgrade());
+    let of = |widget: &Widget, target| native::named(widget.root()?.upcast_ref(), target);
+    let shown = Rc::new(move |widget: &Widget| match &shown {
+        Some(shown) => shown.upgrade(),
+        None => of(widget, target),
+    });
+    let tx = tx.clone();
+    let holds = shown.clone();
+    let send = Rc::new(move |widget: &Widget, anchor, request, text| {
+        let shown = holds(widget);
+        let corner = |w: &Widget| native::aim::bounds(w).map(|b| [b.x(), b.y()]);
+        let own = shown.iter().filter_map(|w| Some((target.node, corner(w)?)));
+        let out = |w: &Widget| {
+            let owner = native::around(w).and_then(|owner| of(w, owner));
+            owner.or_else(|| w.parent())
+        };
+        let around = std::iter::successors(shown.as_ref().and_then(out), out);
+        let around = around.filter_map(|w| Some((native::node(&w)?.0, corner(&w)?)));
+        let ask = Ask {
+            anchor,
+            request,
+            corners: own.chain(around).collect(),
+        };
+        let _ = tx.send(Action::Context(target, Box::new(ask), text));
+    });
+    let sends = send.clone();
+    let press = Rc::new(
+        move |gesture: &gtk4::Gesture, event: &gdk::Event, x, y, pointer| {
+            let widget = gesture.widget()?;
+            let window = widget.root().and_downcast::<Window>()?;
+            let point = graphene::Point::new(x as f32, y as f32);
+            let at = widget.compute_point(&window, &point)?;
+            let client = widget.compute_point(&native::aim::viewport(&window)?, &point)?;
+            let picked = widget.pick(x, y, gtk4::PickFlags::DEFAULT);
+            if !owns(&widget, picked.clone()) {
+                return None;
+            }
+            let touch = pointer == PointerType::Touch;
+            let hit = picked?;
+            // As on Android, a gesture around the menu keeps the finger too.
+            let mut path = std::iter::successors(Some(hit.clone()), |w| w.parent());
+            if touch && path.any(|w| named(&w, gesture::HOLDS)) {
+                return None;
+            }
+            gesture::claim(gesture, &hit);
+            let label = hit.downcast::<Label>().ok();
             let text = label.filter(|l| l.is_selectable()).map(|label| {
                 let (answer, free) = futures_channel::oneshot::channel();
                 let place = widget.compute_point(&label, &point).unwrap_or(point);
@@ -237,27 +296,82 @@ pub(super) fn watch_context(widget: &Widget, target: Target, field: bool, tx: &S
                 });
                 answer
             });
-            let _ = send.send(Action::Context(target, at, text));
+            let mask = event.modifier_state();
+            let mut release = native::aim::held(mask).release([client.x(), client.y()], None, 1);
+            release.modifiers |= native::aim::locks(event.seat());
+            let request = MenuRequest {
+                at: release,
+                pointer,
+                // GDK gives the buttons that were down before this press.
+                buttons: if touch {
+                    0
+                } else {
+                    native::aim::buttons(mask) | 2
+                },
+                focus: None,
+            };
+            let anchor = [at.x().round() as i32, at.y().round() as i32, 0, 0];
+            sends(&widget, anchor, request, text);
+            Some(())
+        },
+    );
+    let click = gtk4::GestureClick::new();
+    click.set_button(gdk::BUTTON_SECONDARY);
+    let clicked = press.clone();
+    click.connect_pressed(move |click, _, x, y| {
+        if let Some(event) = click.current_event() {
+            let pointer = native::aim::pointer(&event);
+            clicked(click.upcast_ref(), &event, x, y, pointer);
         }
     });
     watch(click.upcast_ref());
+    let hold = gtk4::GestureLongPress::new();
+    hold.set_touch_only(true);
+    hold.connect_pressed(move |hold, x, y| {
+        if let Some(event) = hold.last_event(hold.current_sequence().as_ref()) {
+            press(hold.upcast_ref(), &event, x, y, PointerType::Touch);
+        }
+    });
+    watch(hold.upcast_ref());
     let keys = gtk4::EventControllerKey::new();
-    let send = tx.clone();
     keys.connect_key_pressed(move |keys, key, _, mods| {
         let held = mods & gtk4::accelerator_get_default_mod_mask();
         let asks = key == gdk::Key::Menu && held.is_empty()
             || key == gdk::Key::F10 && held == gdk::ModifierType::SHIFT_MASK;
-        let owner = keys.widget().unwrap();
-        let window = owner.root().filter(|_| asks);
-        let anchor = window.and_then(|w| {
-            let focus = w.focus().filter(|f| owns(&owner, Some(f.clone())))?;
-            bounds(&focus, &w)
+        let asked = asks.then(|| {
+            let owner = keys.widget()?;
+            let window = owner.root().and_downcast::<Window>()?;
+            let focus = gtk4::prelude::GtkWindowExt::focus(&window)?;
+            if !owns(&owner, Some(focus.clone())) {
+                return None;
+            }
+            // A field is inside the widget of its element.
+            let mut around = std::iter::successors(Some(focus.clone()), |w| w.parent());
+            let (node, named) = around.find_map(|w| Some((native::node(&w)?.0, w)))?;
+            // The frame of a dialog has its name and more around the element.
+            let shown = match node == target.node {
+                true => shown(&owner)?,
+                false => named,
+            };
+            // A control that is scrolled away keeps its menu.
+            let visible = native::aim::viewport(&window).and_then(|page| visible(&shown, &page));
+            let middle = visible.or_else(|| native::aim::bounds(&shown))?.center();
+            // A browser reports no modifier for Shift+F10 either.
+            let mut at = crate::Held::NONE.release([middle.x(), middle.y()], None, 1);
+            at.modifiers = native::aim::locks(WidgetExt::display(&owner).default_seat());
+            let request = MenuRequest {
+                at,
+                pointer: PointerType::Mouse,
+                buttons: 0,
+                focus: Some(node),
+            };
+            send(&owner, bounds(&focus, &window)?, request, None);
+            Some(())
         });
-        let Some(anchor) = anchor else {
-            return glib::Propagation::Proceed;
-        };
-        let _ = send.send(Action::Context(target, anchor, None));
-        glib::Propagation::Stop
+        match asked.flatten() {
+            Some(()) => glib::Propagation::Stop,
+            None => glib::Propagation::Proceed,
+        }
     });
     watch(keys.upcast_ref());
 }
@@ -279,15 +393,20 @@ pub(in crate::desktop) fn bounds(widget: &Widget, within: &impl IsA<Widget>) -> 
     Some([b.x(), b.y(), b.width(), b.height()].map(|v| v.round() as i32))
 }
 
-/// Where `widget` lies in `root`, while some of it shows in every port around it.
-fn showing(widget: &Widget, root: &Widget) -> Option<[i32; 4]> {
+/// The part of `widget` in `root` that every port around it shows.
+fn visible(widget: &Widget, root: &Widget) -> Option<graphene::Rect> {
     let around = std::iter::successors(widget.parent(), |w| w.parent()).take_while(|w| w != root);
     let ports = around.filter(|w| w.overflow() == gtk4::Overflow::Hidden);
     let mut shown = widget.compute_bounds(root)?;
     for port in ports.chain([root.clone()]) {
         shown = shown.intersection(&port.compute_bounds(root)?)?;
     }
-    (widget.is_mapped() && shown.area() > 0.).then(|| bounds(widget, root))?
+    (widget.is_mapped() && shown.area() > 0.).then_some(shown)
+}
+
+/// Where `widget` lies in `root`, while some of it shows in every port around it.
+fn showing(widget: &Widget, root: &Widget) -> Option<[i32; 4]> {
+    visible(widget, root).and_then(|_| bounds(widget, root))
 }
 
 /// Give the focus back without scrolling, because the control can be out of view on purpose.
