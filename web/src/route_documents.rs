@@ -273,13 +273,24 @@ pub(crate) fn project_first(
 ) -> Result<(), Box<Diagnostic>> {
     let findings = census.findings.clone();
     findings.before_documents(census, plan, shared.map, shared.app)?;
-    let docs = findings.select(shared.routes);
+    let docs = findings.select(shared.routes, shared.drops_documents);
     let threads = threads.min(docs.len() / 4);
     if threads > 1 {
-        project_parallel(shared, plan, census, &docs, threads, out)
+        project_parallel(shared, plan, census, &docs, threads, out)?;
     } else {
-        project(shared, plan, census, &docs, alone, out)
+        project(shared, plan, census, &docs, alone, out)?;
     }
+    if docs.len() < shared.routes.len() {
+        findings.account(census, &mut out.local_sites);
+    }
+    if !shared.drops_documents
+        || !census.image_requests.is_empty()
+        || !out.early.is_empty()
+        || out.colds.values().any(|cold| cold.media)
+    {
+        findings.require_site();
+    }
+    Ok(())
 }
 
 pub(crate) fn project(
@@ -351,6 +362,8 @@ fn project_each(
     };
     let timed = || shared.edit_measure.then(edit_timing::start).flatten();
     let findings = census.findings.clone();
+    let mut passed = (findings.may_retry && shared.drops_documents && shared.routes.len() > 1)
+        .then(|| provisional::Accounted::take(census, &mut out.local_sites));
     for (index, doc) in docs.iter().enumerate() {
         if findings.ended() {
             break;
@@ -986,10 +999,20 @@ fn project_each(
         let mut html = html.into_bytes();
         html.extend_from_slice(paint_tail.as_bytes());
         out.files.insert(file.clone(), html);
+        if let Some(records) = &mut passed {
+            if census.refusals.is_empty() {
+                records.include(&provisional::Accounted::take(census, &mut out.local_sites));
+            }
+        }
         if drops && plan.nodes.len() > build_prepare::LARGE_PLAN {
             // The allocator would keep the most that each worker ever used.
             exact_op::memory::release();
         }
+    }
+    if let Some(mut records) = passed {
+        findings.save(&records);
+        records.include(&provisional::Accounted::take(census, &mut out.local_sites));
+        records.restore(census, &mut out.local_sites);
     }
     Ok(())
 }

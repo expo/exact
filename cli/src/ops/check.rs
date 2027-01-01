@@ -571,9 +571,7 @@ fn check_web(
         .and_then(|_| request.integer("jobs"))
         .and_then(|n| usize::try_from(n).ok())
         .and_then(std::num::NonZeroUsize::new);
-    // The records of `EXACT_FRAMING_CENSUS=progress` have the findings themselves.
-    let shows = std::io::stderr().is_terminal() && !contract_syntax::progress::asked();
-    let line = shows.then(|| line::Line::new(std::io::stderr()));
+    let line = line::terminal(request, std::io::stderr().is_terminal());
     jobs.listen = line.as_ref().map(line::Line::listen);
     let mut findings = exact_static_web::check_session_with_jobs(path, session, &jobs);
     drop(line);

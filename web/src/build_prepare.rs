@@ -2,7 +2,7 @@
 
 use super::*;
 use crate::diagnostic;
-use crate::provisional::{Accounted, Findings};
+use crate::provisional::Findings;
 
 #[derive(Clone, Debug)]
 pub struct Build {
@@ -178,14 +178,6 @@ pub(crate) fn prepare_for(
         (&*local.insert(source), &mut local_map, warnings)
     };
     let check_only = census.check_only;
-    let begin = || {
-        contract_syntax::progress::phase("web_prepare", || {
-            [
-                ("nodes", source.0.nodes.len()),
-                ("check_only", usize::from(check_only)),
-            ]
-        })
-    };
     let mut lookup = |path: &Path| {
         if let Some(session) = &mut session {
             session.record_input_lookup(path);
@@ -211,7 +203,7 @@ pub(crate) fn prepare_for(
         let outer_fit = census.embed.is_some();
         let jobs = census.jobs.clone();
         let assets = census.asset_cache.clone();
-        let mut check = |unpruned, findings| {
+        let mut check = |unpruned, findings: Option<Findings>| {
             let mut census = census::Census::default();
             census.check_only = true;
             census.unpublished = true;
@@ -220,7 +212,9 @@ pub(crate) fn prepare_for(
             // Files that the last build published need no new check.
             census.asset_cache.clone_from(&assets);
             census.outer_fit = outer_fit;
-            census.findings = std::sync::Arc::new(findings);
+            if let Some(findings) = findings {
+                census.findings = std::sync::Arc::new(findings);
+            }
             let checked = prepare_for(
                 options,
                 &mut census,
@@ -233,9 +227,16 @@ pub(crate) fn prepare_for(
             );
             (checked.map(drop), census)
         };
-        let (checked, first) = check(unpruned, Findings::default());
+        // Only slots and derives owned by an arm can move on a second check.
+        let plan = &unpruned.0;
+        let may_retry = full.is_some()
+            && (plan.slots.iter().any(|s| s.owner.is_some())
+                || plan.derives.iter().any(|d| d.owner.is_some()));
+        let findings =
+            (may_retry || jobs.listen.is_some()).then(|| Findings::new(&jobs, may_retry));
+        let (checked, first) = check(unpruned, findings);
         if let Err(errors) = checked {
-            if full.is_none() {
+            if !may_retry {
                 return Err(errors);
             }
             // The page can depend on state that its emitted plan has outside the condition.
@@ -246,7 +247,8 @@ pub(crate) fn prepare_for(
             if let Some(listen) = &jobs.listen {
                 listen(Provisional::Again(errors.len()));
             }
-            let (documents, whole) = first.findings.recheck(&first);
+            let (documents, whole, passed) = first.findings.recheck();
+            drop(first);
             let rechecking = contract_syntax::progress::phase("web_recheck", || {
                 [
                     ("findings", errors.len()),
@@ -254,18 +256,8 @@ pub(crate) fn prepare_for(
                     ("whole", usize::from(whole)),
                 ]
             });
-            let first = Accounted::of(first);
-            // Whether the documents pass, and whether that answers for the site.
-            let mut clears = |documents| {
-                let (checked, census) = check(&lifted, Findings::again(documents, first.clone()));
-                (checked.is_ok(), census.findings.accounted())
-            };
-            // With no document to start with, a check of the whole site has the same first step.
-            let (passed, settled) = match whole && documents.is_empty() {
-                true => (true, false),
-                false => clears(Some(documents)),
-            };
-            let cleared = passed && (settled && !whole || clears(None).0);
+            let again = Findings::again(documents, whole, passed);
+            let cleared = check(&lifted, Some(again)).0.is_ok();
             rechecking.end(|| [("cleared", usize::from(cleared))]);
             if !cleared {
                 return Err(errors);
@@ -280,9 +272,58 @@ pub(crate) fn prepare_for(
         }
         publication_memory(source.0.nodes.len(), kept);
     }
-    if !census.findings.is_again() {
-        census.findings = std::sync::Arc::new(Findings::new(&census.jobs));
+    if !census.unpublished && census.jobs.listen.is_some() {
+        census.findings = std::sync::Arc::new(Findings::new(&census.jobs, false));
     }
+    let mut prepared = prepare_plan(
+        options,
+        census,
+        recording,
+        cold_entries,
+        drawing_transport,
+        source,
+        installed,
+        &app,
+        &mut lookup,
+    )
+    .inspect_err(|errors| census.findings.complete(errors))?;
+    prepared.layout_warnings = layout_warnings;
+    if census.edit_only && !prepared.assets.is_empty() {
+        census.asset_cache = Some(std::sync::Arc::new(prepared.assets.clone()));
+    }
+    if census.test_hooks && census.session_selection {
+        census.test_plan = local.map(|(mut plan, map)| {
+            let (manifest, _) = map.admitted_manifest().expect("a published manifest");
+            admission::auth::lower(&mut plan, &manifest.json);
+            let auth = contract::web_auth(&manifest.json).ok().flatten();
+            let streams = map.event_streams().into_iter().flatten();
+            let streams = streams.map(|(name, _)| name.to_string()).collect();
+            (Box::new(plan), auth, streams, map.module_aliases().to_vec())
+        });
+    }
+    Ok(prepared)
+}
+
+fn prepare_plan(
+    options: &Build,
+    census: &mut census::Census,
+    recording: Option<&build_record::Recording<'_>>,
+    cold_entries: ColdEntries,
+    drawing_transport: drawing::Transport,
+    source: &Compiled,
+    installed: &mut Option<contract::SourceMap>,
+    app: &Path,
+    lookup: &mut ResolveInput,
+) -> Result<Prepared, Vec<Diagnostic>> {
+    let check_only = census.check_only;
+    let begin = || {
+        contract_syntax::progress::phase("web_prepare", || {
+            [
+                ("nodes", source.0.nodes.len()),
+                ("check_only", usize::from(check_only)),
+            ]
+        })
+    };
     let preparing = begin();
     // Admission, emission and refusal ranges must use the same installed names.
     let (plan, map) = source;
@@ -291,11 +332,11 @@ pub(crate) fn prepare_for(
     let mut publication = build_inputs::Publication::new(map);
     // Report source refusals before an invalid install, as for an in-app package.
     let links = publication
-        .installed_sources(&app, map)
+        .installed_sources(app, map)
         .map(|published| *installed = published);
     let map = installed.as_ref().unwrap_or(map);
-    admission::account_sources(plan, map, &app, &manifest.0.json).map_err(|d| vec![*d])?;
-    let addresses = address_check::diagnostics(plan, map, &app)
+    admission::account_sources(plan, map, app, &manifest.0.json).map_err(|d| vec![*d])?;
+    let addresses = address_check::diagnostics(plan, map, app)
         .map_err(diagnostic::input_error(
             "Repair the plan expression or URL template",
         ))
@@ -318,12 +359,12 @@ pub(crate) fn prepare_for(
             recording,
             entries,
             drawing_transport,
-            &app,
+            app,
             plan,
             map,
             manifest,
             &publication,
-            &mut lookup,
+            lookup,
             preparing,
         )
     };
@@ -354,32 +395,16 @@ pub(crate) fn prepare_for(
         }
     }
     if result.is_err() {
-        census.findings.stop();
+        census.findings.require_site();
     }
     match (result, census.refusals.is_empty()) {
-        (Ok(mut prepared), true) => {
-            prepared.layout_warnings = layout_warnings;
-            if census.edit_only && !prepared.assets.is_empty() {
-                census.asset_cache = Some(std::sync::Arc::new(prepared.assets.clone()));
-            }
-            if census.test_hooks && census.session_selection {
-                census.test_plan = local.map(|(mut plan, map)| {
-                    let (manifest, _) = map.admitted_manifest().expect("a published manifest");
-                    admission::auth::lower(&mut plan, &manifest.json);
-                    let auth = contract::web_auth(&manifest.json).ok().flatten();
-                    let streams = map.event_streams().into_iter().flatten();
-                    let streams = streams.map(|(name, _)| name.to_string()).collect();
-                    (Box::new(plan), auth, streams, map.module_aliases().to_vec())
-                });
-            }
-            Ok(prepared)
-        }
+        (Ok(prepared), true) => Ok(prepared),
         (Err(d), true) => Err(vec![*d]),
         (result, false) => {
             // A refusal names a handler by its row in the lowered plan.
             let mut plan = plan.clone();
             plan::omit_inert(&mut plan);
-            let mut errors = census.diagnostics(&plan::Plan::new(&plan), map, &app);
+            let mut errors = census.diagnostics(&plan::Plan::new(&plan), map, app);
             if let Err(d) = result {
                 errors.push(*d);
             }

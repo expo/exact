@@ -2324,6 +2324,7 @@ dependencies = [
  "syn 2.0.119",
  "tempfile",
  "toml",
+ "unicode-width",
  "url",
  "wat",
  "windows-sys 0.61.2",

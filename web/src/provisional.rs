@@ -23,6 +23,7 @@ pub type Listen = Arc<dyn Fn(Provisional<'_>) + Send + Sync>;
 #[derive(Default)]
 pub(crate) struct Findings {
     listen: Option<Listen>,
+    pub(crate) may_retry: bool,
     again: Option<Again>,
     seen: Mutex<Seen>,
     projected: AtomicUsize,
@@ -37,65 +38,95 @@ struct Seen {
     refused: BTreeMap<String, usize>,
     /// Documents that follow a refused one on their thread. Their scripts were not printed.
     unfinished: BTreeSet<String>,
-    /// A step failed, so later documents and checks did not run.
-    stopped: bool,
+    /// A step failed or needs the files of the complete site.
+    needs_site: bool,
+    passed: Accounted,
 }
 
 /// A second check wants only to know whether anything is still refused.
 struct Again {
-    /// The files of the documents to project, or every document.
-    files: Option<Vec<String>>,
-    first: Arc<Accounted>,
+    files: Vec<String>,
+    whole: bool,
+    passed: Accounted,
     refused: AtomicBool,
-    unaccounted: AtomicBool,
 }
 
-/// What the documents of the first check account for.
+/// Records of complete documents only. Once a worker has a refusal, it can skip printing
+/// scripts. None of that document or its successors can answer for a later check.
+#[derive(Default)]
 pub(crate) struct Accounted {
     emitted: Records,
     scripted: BTreeSet<usize>,
+    local_sites: Vec<bool>,
     mixed: bool,
     local_turn: bool,
 }
 
 impl Accounted {
-    pub(crate) fn of(census: Census) -> Arc<Self> {
-        Arc::new(Self {
-            emitted: census.emitted,
-            scripted: census.scripted,
+    pub(crate) fn take(census: &mut Census, sites: &mut Vec<bool>) -> Self {
+        Self {
+            emitted: std::mem::take(&mut census.emitted),
+            scripted: std::mem::take(&mut census.scripted),
+            local_sites: std::mem::take(sites),
             mixed: census.mixed,
             local_turn: census.local_turn,
-        })
+        }
+    }
+
+    pub(crate) fn include(&mut self, other: &Self) {
+        crate::activation_cache::include(&mut self.emitted, &other.emitted);
+        self.scripted.extend(&other.scripted);
+        self.mixed |= other.mixed;
+        self.local_turn |= other.local_turn;
+        if !other.local_sites.is_empty() {
+            self.local_sites.resize(other.local_sites.len(), false);
+            for (seen, selected) in self.local_sites.iter_mut().zip(&other.local_sites) {
+                *seen |= *selected;
+            }
+        }
+    }
+
+    pub(crate) fn restore(self, census: &mut Census, sites: &mut Vec<bool>) {
+        census.emitted = self.emitted;
+        census.scripted = self.scripted;
+        census.mixed = self.mixed;
+        census.local_turn = self.local_turn;
+        *sites = self.local_sites;
     }
 }
 
 impl Findings {
-    pub(crate) fn new(jobs: &crate::CheckJobs) -> Self {
+    pub(crate) fn new(jobs: &crate::CheckJobs, may_retry: bool) -> Self {
         Self {
             listen: jobs.listen.clone(),
+            may_retry,
             ..Self::default()
         }
     }
 
-    pub(crate) fn again(files: Option<Vec<String>>, first: Arc<Accounted>) -> Self {
+    pub(crate) fn again(files: Vec<String>, whole: bool, passed: Accounted) -> Self {
         Self {
             again: Some(Again {
                 files,
-                first,
+                whole,
+                passed,
                 refused: AtomicBool::new(false),
-                unaccounted: AtomicBool::new(false),
             }),
             ..Self::default()
         }
     }
 
-    pub(crate) fn is_again(&self) -> bool {
-        self.again.is_some()
+    pub(crate) fn save(&self, passed: &Accounted) {
+        self.seen().passed.include(passed);
     }
 
-    /// Whether this check leaves out documents, and so every step after the projection.
-    pub(crate) fn is_partial(&self) -> bool {
-        self.again.as_ref().is_some_and(|a| a.files.is_some())
+    /// A retry runs the same checks after projection as any other publication.
+    pub(crate) fn account(&self, census: &mut Census, sites: &mut Vec<bool>) {
+        if let Some(again) = &self.again {
+            let mut checked = Accounted::take(census, sites);
+            checked.include(&again.passed);
+            checked.restore(census, sites);
+        }
     }
 
     pub(crate) fn projected(&self) -> usize {
@@ -111,22 +142,42 @@ impl Findings {
         let mut seen = self.seen();
         seen.refused.clear();
         seen.unfinished.clear();
-        seen.stopped = false;
+        seen.needs_site = false;
+        seen.passed = Accounted::default();
         self.projected.store(0, Relaxed);
         if let Some(again) = &self.again {
             again.refused.store(false, Relaxed);
-            again.unaccounted.store(false, Relaxed);
         }
     }
 
     /// The documents to project, in the order to do it.
-    pub(crate) fn select<'r>(&self, routes: &'r [(String, String)]) -> Cow<'r, [(String, String)]> {
-        let Some(files) = self.again.as_ref().and_then(|a| a.files.as_ref()) else {
+    pub(crate) fn select<'r>(
+        &self,
+        routes: &'r [(String, String)],
+        drops_documents: bool,
+    ) -> Cow<'r, [(String, String)]> {
+        let Some(again) = &self.again else {
             return Cow::Borrowed(routes);
         };
-        let routes: BTreeMap<_, _> = routes.iter().map(|route| (&route.1, route)).collect();
-        let wanted = files.iter().filter_map(|file| routes.get(file).copied());
-        wanted.cloned().collect()
+        if again.files.is_empty() {
+            return Cow::Borrowed(routes);
+        }
+        let order: BTreeMap<_, _> = again
+            .files
+            .iter()
+            .enumerate()
+            .map(|(i, f)| (f, i))
+            .collect();
+        let mut docs = routes.to_vec();
+        // Even a check that needs every file can stop at the first refusal.
+        docs.sort_by_key(|(_, file)| order.get(file).copied().unwrap_or(usize::MAX));
+        if drops_documents && !again.whole {
+            docs.retain(|(_, file)| order.contains_key(file));
+            if docs.len() != order.len() {
+                return Cow::Borrowed(routes);
+            }
+        }
+        Cow::Owned(docs)
     }
 
     /// Another thread has the answer of this second check.
@@ -142,8 +193,12 @@ impl Findings {
         map: &contract::SourceMap,
         app: &Path,
     ) -> Result<(), Box<Diagnostic>> {
-        self.sites(census, plan, map, app, None);
-        self.end_again(census, !census.refusals.is_empty())
+        if !census.refusals.is_empty() {
+            self.require_site();
+            self.sites(census, plan, map, app, None);
+            self.end_again(census, true)?;
+        }
+        Ok(())
     }
 
     /// Account for a projected document, which raised `census.refused` from `before`.
@@ -160,8 +215,10 @@ impl Findings {
         let refusals = census.refused - before;
         if refusals > 0 {
             self.sites(census, plan, map, app, Some(url));
-            self.seen().refused.insert(file.clone(), refusals);
-        } else if !census.refusals.is_empty() {
+            if self.may_retry {
+                self.seen().refused.insert(file.clone(), refusals);
+            }
+        } else if self.may_retry && !census.refusals.is_empty() {
             self.seen().unfinished.insert(file.clone());
         }
         self.end_again(census, refusals > 0)
@@ -174,8 +231,12 @@ impl Findings {
             return;
         }
         let mut seen = self.seen();
-        seen.refused.insert(file.clone(), 1);
-        self.tell(&mut seen, d, Some(url));
+        if self.may_retry {
+            seen.refused.insert(file.clone(), 1);
+        }
+        if self.heard() {
+            self.tell(&mut seen, d, Some(url));
+        }
     }
 
     fn end_again(&self, census: &Census, refused: bool) -> Result<(), Box<Diagnostic>> {
@@ -195,13 +256,13 @@ impl Findings {
         app: &Path,
         url: Option<&str>,
     ) {
-        if self.again.is_some() {
+        if self.again.is_some() || !self.heard() {
             return;
         }
         let mut seen = self.seen();
         let new = (census.refusals.iter()).filter(|(key, _)| seen.sites.insert((*key).clone()));
         let new: BTreeMap<_, _> = new.map(|(k, d)| (k.clone(), d.clone())).collect();
-        if new.is_empty() || !self.heard() {
+        if new.is_empty() {
             return;
         }
         let new = Census {
@@ -218,11 +279,15 @@ impl Findings {
     }
 
     fn tell(&self, seen: &mut Seen, d: &Diagnostic, url: Option<&str>) {
-        if let Some(at) = &d.range {
-            let place = (d.id.clone(), d.message.clone(), at.file.clone(), at.start);
-            if !seen.places.insert(place) {
-                return;
-            }
+        let (file, start) = d.range.as_ref().map_or_else(
+            || (d.actual.clone().unwrap_or_default(), usize::MAX),
+            |at| (at.file.clone(), at.start),
+        );
+        if !seen
+            .places
+            .insert((d.id.clone(), d.message.clone(), file, start))
+        {
+            return;
         }
         if let Some(listen) = &self.listen {
             listen(Provisional::Finding(d));
@@ -245,53 +310,104 @@ impl Findings {
         }
     }
 
-    /// The step that `prepare` ended with failed.
-    pub(crate) fn stop(&self) {
-        self.seen().stopped = true;
+    pub(crate) fn require_site(&self) {
+        if self.may_retry {
+            self.seen().needs_site = true;
+        }
     }
 
-    /// The documents that a second check has to project, those with the most refusals first, and
-    /// whether it has to look at the whole site after them.
-    pub(crate) fn recheck(&self, census: &Census) -> (Vec<String>, bool) {
-        let seen = self.seen();
+    /// Direct errors and refusals from later steps have no document callback.
+    pub(crate) fn complete(&self, errors: &[Diagnostic]) {
+        if self.again.is_none() && self.heard() {
+            let mut seen = self.seen();
+            for error in errors {
+                self.tell(&mut seen, error, None);
+            }
+        }
+    }
+
+    /// A check that stopped early or needs the finished files must see the entire site.
+    pub(crate) fn recheck(&self) -> (Vec<String>, bool, Accounted) {
+        let mut seen = self.seen();
         let mut refused: Vec<_> = seen.refused.iter().collect();
         refused.sort_by_key(|(_, refusals)| std::cmp::Reverse(**refusals));
         let refused = refused.into_iter().map(|(file, _)| file);
         let rest = (seen.unfinished.iter()).filter(|file| !seen.refused.contains_key(*file));
-        // A refusal that no document has comes from a step that reads the finished site.
-        let elsewhere = census.refusals.keys().any(|key| !seen.sites.contains(key));
-        let files = refused.chain(rest).cloned().collect();
-        (files, seen.stopped || elsewhere)
-    }
-
-    /// Whether the documents of a second check, with those that passed the first one, account for
-    /// the whole plan.
-    pub(crate) fn accounted(&self) -> bool {
-        (self.again.as_ref()).is_some_and(|again| !again.unaccounted.load(Relaxed))
+        let files: Vec<_> = refused.chain(rest).cloned().collect();
+        let whole = seen.needs_site || files.is_empty() || files.len() >= self.projected();
+        let passed = if whole {
+            Accounted::default()
+        } else {
+            std::mem::take(&mut seen.passed)
+        };
+        (files, whole, passed)
     }
 }
 
-/// Account for the plan after a second check of some documents.
-pub(crate) fn account(
-    census: &mut Census,
-    plan: &Plan,
-    live: bool,
-    routes: &[(String, String)],
-    map: &contract::SourceMap,
-    app: &Path,
-) {
-    let findings = census.findings.clone();
-    let Some(again) = &findings.again else {
-        return;
-    };
-    let first = &again.first;
-    for (key, classes) in &first.emitted {
-        census.emitted.entry(key.clone()).or_insert(*classes);
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::regressions_tests::fixture;
+
+    #[test]
+    fn a_rechecked_document_still_needs_a_published_image() {
+        let (_dir, options) = fixture(
+            r#"routes nav:
+  home "/" render=build
+  shop "/shop" render=build
+component App:
+  state name = "red"
+  view:
+    main:
+      if top(nav).name == "home":
+        image(`assets/${name}.png`, alt="Computed")
+      text top(nav).name
+"#,
+        );
+        let check = |again| {
+            let mut census = Census::default();
+            census.check_only = true;
+            census.unpublished = true;
+            if again {
+                census.findings = Arc::new(Findings::again(
+                    vec!["index.html".into()],
+                    false,
+                    Accounted::default(),
+                ));
+            }
+            let checked = crate::prepare_recorded(&options, &mut census);
+            assert_eq!(census.findings.projected(), if again { 1 } else { 2 });
+            checked
+                .err()
+                .unwrap_or_default()
+                .into_iter()
+                .map(|d| d.message)
+                .collect::<Vec<_>>()
+        };
+        let full = check(false);
+        assert!(
+            full.iter().any(|d| d.contains("/assets/red.png")),
+            "{full:?}"
+        );
+        assert_eq!(check(true), full);
     }
-    census.scripted.extend(&first.scripted);
-    census.mixed |= first.mixed;
-    let live = live || census.local_turn || first.local_turn;
-    if census.finish(plan, live, routes, map, app).is_err() {
-        again.unaccounted.store(true, Relaxed);
+
+    #[test]
+    fn a_recheck_keeps_both_classes_of_a_shared_binding() {
+        let mut first = Census::default();
+        first.record("shared".into(), "markup");
+        let passed = Accounted::take(&mut first, &mut vec![true, false]);
+        first.record("refused".into(), "script");
+        let mut census = Census::default();
+        census.record("shared".into(), "script");
+        let findings = Findings::again(Vec::new(), false, passed);
+        let mut sites = vec![false, true];
+        findings.account(&mut census, &mut sites);
+        assert_eq!(
+            census.emitted["shared"].iter().collect::<Vec<_>>(),
+            ["markup", "script"]
+        );
+        assert!(!census.emitted.contains_key("refused"));
+        assert_eq!(sites, [true, true]);
     }
 }

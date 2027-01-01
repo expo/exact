@@ -1047,11 +1047,9 @@ fn prepare_inner(
     };
     let projected =
         route_documents::project_first(&shared, &plan, census, threads, alone, &mut out);
-    if projected.is_err() || census.findings.is_partial() {
+    if let Err(error) = projected {
         views.end(|| [("views", census.findings.projected())]);
-        projected?;
-        provisional::account(census, &plan, base_live, &routes, map, app);
-        return Ok(Prepared::default());
+        return Err(error);
     }
     OpenStage::Assemble.report(options, census)?;
     route_documents::project_early(

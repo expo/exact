@@ -3,9 +3,34 @@
 use exact_static_web::{Listen, Provisional};
 use std::io::Write;
 use std::sync::{Arc, Mutex, PoisonError};
+use unicode_width::UnicodeWidthStr;
 
-/// Short enough not to wrap, so that a carriage return goes back to the start of the line.
-const WIDTH: usize = 78;
+#[cfg(unix)]
+fn columns() -> Option<usize> {
+    rustix::termios::tcgetwinsize(std::io::stderr())
+        .ok()
+        .map(|size| usize::from(size.ws_col))
+}
+
+#[cfg(windows)]
+fn columns() -> Option<usize> {
+    use windows_sys::Win32::System::Console::*;
+    let mut info = CONSOLE_SCREEN_BUFFER_INFO::default();
+    // The console owns the handle and writes only this buffer.
+    let ok = unsafe { GetConsoleScreenBufferInfo(GetStdHandle(STD_ERROR_HANDLE), &mut info) };
+    (ok != 0).then(|| (info.srWindow.Right - info.srWindow.Left + 1) as usize)
+}
+
+pub(super) fn terminal(
+    request: &exact_op::Request,
+    interactive: bool,
+) -> Option<Line<std::io::Stderr>> {
+    if !interactive || request.flag("json") || contract_syntax::progress::asked() {
+        return None;
+    }
+    let columns = columns().filter(|&n| n > 0).unwrap_or(80);
+    Some(Line::new(std::io::stderr(), (columns - 1).min(78)))
+}
 
 /// Erases its line when it goes out of scope, before the result is printed.
 pub(super) struct Line<W: Write>(Arc<Mutex<State<W>>>);
@@ -13,20 +38,37 @@ pub(super) struct Line<W: Write>(Arc<Mutex<State<W>>>);
 struct State<W> {
     out: W,
     findings: usize,
+    width: usize,
+    shown: bool,
 }
 
 impl<W: Write> State<W> {
     fn show(&mut self, text: &str) {
-        let text: String = text.split_whitespace().collect::<Vec<_>>().join(" ");
+        let mut line: String = text
+            .chars()
+            .take(self.width)
+            .map(|ch| if ch.is_control() { ' ' } else { ch })
+            .collect();
+        while line.width() > self.width {
+            line.pop();
+        }
+        line.extend(std::iter::repeat_n(' ', self.width - line.width()));
+        line.insert(0, '\r');
+        self.shown = true;
         // A closed terminal does not stop the check.
-        let _ = write!(self.out, "\r{text:<WIDTH$.WIDTH$}");
+        let _ = self.out.write_all(line.as_bytes());
         let _ = self.out.flush();
     }
 }
 
 impl<W: Write + Send + 'static> Line<W> {
-    pub(super) fn new(out: W) -> Self {
-        Self(Arc::new(Mutex::new(State { out, findings: 0 })))
+    pub(super) fn new(out: W, width: usize) -> Self {
+        Self(Arc::new(Mutex::new(State {
+            out,
+            findings: 0,
+            width,
+            shown: false,
+        })))
     }
 
     pub(super) fn listen(&self) -> Listen {
@@ -41,7 +83,8 @@ impl<W: Write + Send + 'static> Line<W> {
                     format!("{} so far: {place}{}", state.findings, d.message)
                 }
                 Provisional::Again(findings) => {
-                    format!("{findings} found. Checking if a constant condition clears them")
+                    state.findings = 0;
+                    format!("{findings} found. A second check may clear them")
                 }
             };
             state.show(&text);
@@ -52,7 +95,7 @@ impl<W: Write + Send + 'static> Line<W> {
 impl<W: Write> Drop for Line<W> {
     fn drop(&mut self) {
         let mut state = self.0.lock().unwrap_or_else(PoisonError::into_inner);
-        if state.findings > 0 {
+        if state.shown {
             state.show("");
             let _ = write!(state.out, "\r");
             let _ = state.out.flush();
@@ -60,8 +103,20 @@ impl<W: Write> Drop for Line<W> {
     }
 }
 
-#[test]
-fn the_line_names_the_last_finding_and_leaves_nothing_behind() {
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const WIDTH: usize = 48;
+
+    #[test]
+    fn json_keeps_the_terminal_quiet() {
+        let args = ["check", "web", "--json"].map(String::from);
+        let (_, request) =
+            crate::parse::parse(&crate::grammar(), &args, std::path::Path::new(".")).unwrap();
+        assert!(terminal(&request, true).is_none());
+    }
+
     #[derive(Clone, Default)]
     struct Terminal(Arc<Mutex<Vec<u8>>>);
     impl Write for Terminal {
@@ -72,31 +127,64 @@ fn the_line_names_the_last_finding_and_leaves_nothing_behind() {
             Ok(())
         }
     }
-    let terminal = Terminal::default();
-    let shown = || String::from_utf8(terminal.0.lock().unwrap().clone()).unwrap();
-    drop(Line::new(terminal.clone()));
-    assert_eq!(shown(), "");
+    #[test]
+    fn retry_alone_is_erased() {
+        let terminal = Terminal::default();
+        let line = Line::new(terminal.clone(), WIDTH);
+        line.listen()(Provisional::Again(1));
+        drop(line);
+        let bytes = terminal.0.lock().unwrap();
+        let rows = bytes.split(|b| *b == b'\r').collect::<Vec<_>>();
+        assert_eq!(rows.len(), 4, "{rows:?}");
+        assert!(rows[2].iter().all(|b| *b == b' '));
+        assert!(rows[3].is_empty());
+    }
 
-    let line = Line::new(terminal.clone());
-    let mut finding = exact_diag::Diagnostic::new(
-        exact_diag::ids::CHECK_FINDING,
-        format!("The width\nneeds é {}", "x".repeat(200)),
-    );
-    finding.range = Some(exact_diag::Range::in_text("app.contract", "a\nb", 2, 3));
-    let listen = line.listen();
-    listen(Provisional::Finding(&finding));
-    listen(Provisional::Again(1));
-    drop(line);
-    let rows = shown();
-    let rows: Vec<_> = rows.split('\r').collect();
-    assert!(
-        rows[1].starts_with("1 so far: app.contract:2 The width needs é x"),
-        "{rows:?}"
-    );
-    assert!(rows[2].starts_with("1 found. Checking if"), "{rows:?}");
-    assert!(
-        rows[1..4].iter().all(|row| row.chars().count() == WIDTH),
-        "{rows:?}"
-    );
-    assert_eq!((rows[3].trim(), rows[4], rows.len()), ("", "", 5));
+    #[test]
+    fn a_new_check_starts_its_count_at_one() {
+        let terminal = Terminal::default();
+        let line = Line::new(terminal.clone(), WIDTH);
+        let listen = line.listen();
+        let d = exact_diag::Diagnostic::new(exact_diag::ids::CHECK_FINDING, "error");
+        listen(Provisional::Finding(&d));
+        listen(Provisional::Again(1));
+        listen(Provisional::Finding(&d));
+        drop(line);
+        let bytes = terminal.0.lock().unwrap();
+        assert_eq!(
+            String::from_utf8_lossy(&bytes).matches("1 so far").count(),
+            2
+        );
+    }
+
+    #[test]
+    fn the_line_names_the_last_finding_and_leaves_nothing_behind() {
+        let terminal = Terminal::default();
+        let shown = || String::from_utf8(terminal.0.lock().unwrap().clone()).unwrap();
+        drop(Line::new(terminal.clone(), WIDTH));
+        assert_eq!(shown(), "");
+
+        let line = Line::new(terminal.clone(), WIDTH);
+        let mut finding = exact_diag::Diagnostic::new(
+            exact_diag::ids::CHECK_FINDING,
+            format!("The width\nneeds é 画{}", "❤️".repeat(200)),
+        );
+        finding.range = Some(exact_diag::Range::in_text("app.contract", "a\nb", 2, 3));
+        let listen = line.listen();
+        listen(Provisional::Finding(&finding));
+        listen(Provisional::Again(1));
+        drop(line);
+        let rows = shown();
+        let rows: Vec<_> = rows.split('\r').collect();
+        assert!(
+            rows[1].starts_with("1 so far: app.contract:2 The width needs é 画"),
+            "{rows:?}"
+        );
+        assert!(rows[2].starts_with("1 found. A second"), "{rows:?}");
+        assert!(
+            rows[1..4].iter().all(|row| row.width() == WIDTH),
+            "{rows:?}"
+        );
+        assert_eq!((rows[3].trim(), rows[4], rows.len()), ("", "", 5));
+    }
 }

@@ -957,16 +957,21 @@ component Dot(size: number):
 /// The result of `exact check web`, and the findings and steps of the web build in the order of
 /// its progress records.
 fn check_progress(source: &str, jobs: &str) -> (serde_json::Value, Vec<serde_json::Value>) {
+    web_progress(source, &["check", "web", "--jobs", jobs, "--json"])
+}
+
+fn web_progress(source: &str, args: &[&str]) -> (serde_json::Value, Vec<serde_json::Value>) {
     let app = tempfile::tempdir().unwrap();
     let manifest = r#"{"app":{"id":"test.progress","name":"Progress"}}"#;
     std::fs::write(app.path().join("app.json"), manifest).unwrap();
     std::fs::write(app.path().join("app.contract"), source).unwrap();
-    let output = Command::new(env!("CARGO_BIN_EXE_exact"))
-        .current_dir(app.path())
-        .args(["check", "web", "--jobs", jobs, "--json"])
-        .env("EXACT_FRAMING_CENSUS", "progress")
-        .output()
-        .unwrap();
+    let mut command = Command::new(env!("CARGO_BIN_EXE_exact"));
+    if args.contains(&"--progress") {
+        command.env_remove("EXACT_FRAMING_CENSUS");
+    } else {
+        command.env("EXACT_FRAMING_CENSUS", "progress");
+    }
+    let output = command.current_dir(app.path()).args(args).output().unwrap();
     let rows = String::from_utf8(output.stderr).unwrap();
     let rows = (rows.lines())
         .filter_map(|line| line.strip_prefix("EXACT_FRAMING_PROGRESS "))
@@ -1039,4 +1044,75 @@ fn check_tells_findings_before_it_checks_again() {
     assert!(tells_first(&rows), "{rows:#?}");
     assert_eq!(step(&rows, "phase")["documents"], 60);
     assert_eq!(step(&rows, "ended")["cleared"], 1);
+}
+
+const TWO_PAGES: &str = r#"routes nav:
+  home "/" render=build
+  shop "/shop" render=build
+component App:
+  view:
+    main:
+      svg viewBox="0 0 24 24":
+        if true:
+          Dot(size=3)
+      text top(nav).name
+component Dot(size: number):
+  state ink = size > 2 ? "red" : "blue"
+  view:
+    circle r=size fill=ink
+"#;
+
+#[test]
+fn check_tells_asset_errors_before_retry_even_outside_projection() {
+    for (source, views) in [
+        (r#""assets/photo.png""#, 0),
+        (r#"`assets/${top(nav).name}.png`"#, 2),
+    ] {
+        let image = format!(r#"image({source}, alt="Photo")"#);
+        let site = TWO_PAGES.replace("text top(nav).name", &image);
+        let (result, rows) = check_progress(&site, "1");
+        assert_eq!(result["verdict"], "findings", "{result:#}");
+        assert!(tells_first(&rows), "{rows:#?}");
+        assert_eq!(documents(&rows), 2 * views);
+        let told = rows.iter().filter(|r| r["finding"] == "web.input-invalid");
+        assert_eq!(told.count(), result["findings"].as_array().unwrap().len());
+    }
+}
+
+#[test]
+fn check_progress_flag_reports_the_retry_on_standard_error() {
+    let (result, rows) = web_progress(TWO_PAGES, &["check", "web", "--progress", "--json"]);
+    assert_eq!(result["verdict"], "pass", "{result:#}");
+    assert!(tells_first(&rows), "{rows:#?}");
+}
+
+#[test]
+fn dev_tells_findings_and_stops_the_retry_on_the_first_refused_page() {
+    let args = ["dev", "web", "--once", "--no-interactive", "--json"];
+    let site = TWO_PAGES.replace(
+        "text top(nav).name",
+        r#"text "x" aria-labelledby="missing""#,
+    );
+    let (result, rows) = web_progress(&site, &args);
+    assert_eq!(result["verdict"], "findings", "{result:#}");
+    assert!(tells_first(&rows), "{rows:#?}");
+    assert_eq!(documents(&rows), 3);
+    assert!(rows.iter().any(|row| row["cleared"] == 0));
+}
+
+#[test]
+fn dev_still_checks_images_after_the_style_passes() {
+    let site = TWO_PAGES.replace(
+        "text top(nav).name",
+        r#"image(`assets/${top(nav).name}.png`, alt="Photo")"#,
+    );
+    let (result, rows) = web_progress(
+        &site,
+        &["dev", "web", "--once", "--no-interactive", "--json"],
+    );
+    assert_eq!(result["verdict"], "findings", "{result:#}");
+    assert_eq!(documents(&rows), 4, "{rows:#?}");
+    let first = rows.iter().take_while(|r| r["phase"] != "web_recheck");
+    assert_eq!(first.filter(|r| r["finding"].is_string()).count(), 3);
+    assert!(rows.iter().any(|row| row["cleared"] == 0));
 }
