@@ -98,8 +98,7 @@ impl Loader<'_, '_> {
         let mut collections = self.units.iter().flat_map(|u| u.file.collections());
         let refuse_stream = match target {
             Some("android") => actor,
-            Some("ios") => collections.next().is_some(),
-            Some("macos") => collections.any(|c| c.partition.is_some()),
+            Some("ios" | "macos") => collections.any(|c| c.partition.is_some()),
             _ => false,
         };
         if refuse_stream {
@@ -547,10 +546,13 @@ impl Loader<'_, '_> {
                 if imported.is_some_and(|b| b.refuse_stream) {
                     let message = if target == Some("android") {
                         format!("To read the stream `{}` from `{name}` on Android, use a Contract resource or remove dataActor from app.json.", m.declared)
-                    } else if target == Some("macos") {
-                        format!("To read the stream `{}` from `{name}` in app.ts on macOS, use a device collection or an app without collections.", m.declared)
                     } else {
-                        format!("To read the stream `{}` from `{name}` in app.ts on iOS, use a standalone app without collections.", m.declared)
+                        let host = if target == Some("macos") {
+                            "macOS"
+                        } else {
+                            "iOS"
+                        };
+                        format!("To read the stream `{}` from `{name}` in app.ts on {host}, use a device collection or an app without collections.", m.declared)
                     };
                     return Err(vec![locate(
                         &m.declared,
