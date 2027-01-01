@@ -212,9 +212,11 @@ test('release activation bounds total lexical span on both row counts and routed
   for (const fixture of ['turn', 'tabs', 'routes', 'turn-startup/slots']) {
     const out = join(temp, `exposure-${fixture.replaceAll('/', '-')}`);
     const html = publish(join(import.meta.dir, '..', fixture), 'release', out);
+    // A large page keeps early presses in a script of its own, before the one that activates it.
     const scripts = classicScripts(html);
-    expect(scripts).toHaveLength(1);
-    readings.push(exposureReading(fixture, scripts[0][2]));
+    expect(scripts.length).toBeGreaterThan(0);
+    for (const [i, [, , source]] of scripts.entries())
+      readings.push(exposureReading(`${fixture}/script ${i}`, source));
     if (fixture === 'tabs' || fixture === 'routes') {
       const modules = readdirSync(join(out, 'regions')).filter(file => file.endsWith('.js'));
       expect(modules.length).toBeGreaterThan(0);
