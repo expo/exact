@@ -12,6 +12,9 @@ pub enum ColdEntries {
     CompareDeferred,
 }
 
+/// A plan with more nodes than this returns freed memory to the system between its parts.
+pub(crate) const LARGE_PLAN: usize = 16_384;
+
 pub(crate) fn finish_edit(
     start: Option<std::time::Instant>,
     stage: &str,
@@ -147,7 +150,7 @@ pub(crate) fn prepare_for(
     };
     let publishes = !options.development && !census.check_only;
     let full = original.as_deref().or_else(|| source.1.unpruned());
-    let large = !check_only && full.unwrap_or(source).0.nodes.len() > 16_384;
+    let large = !check_only && full.unwrap_or(source).0.nodes.len() > LARGE_PLAN;
     if let Some(unpruned) = full.or_else(|| publishes.then(settles)?) {
         // Checking the omitted arms can itself project the entire site.
         if large {
@@ -159,6 +162,7 @@ pub(crate) fn prepare_for(
         let mut check = |unpruned| {
             let mut census = census::Census::default();
             census.check_only = true;
+            census.unpublished = true;
             census.dev_previews = true;
             census.jobs = jobs.clone();
             // Files that the last build published need no new check.
@@ -330,6 +334,7 @@ fn reset_for_retry(
     census.lang = previous.lang;
     census.edit_scheme = previous.edit_scheme;
     census.check_only = previous.check_only;
+    census.unpublished = previous.unpublished;
     census.dev_previews = previous.dev_previews;
     census.jobs = previous.jobs;
     census.offline = previous.offline;

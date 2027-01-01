@@ -183,7 +183,7 @@ fn every_admitted_plan_accounts_for_every_item() {
                 admitted += 1;
                 println!("admitted: {name}");
                 for classes in census.emitted.values() {
-                    for class in classes {
+                    for class in classes.iter() {
                         *kinds.entry(class.to_string()).or_default() += 1;
                     }
                 }

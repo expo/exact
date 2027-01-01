@@ -987,6 +987,12 @@ fn prepare_inner(
         census.edit_only,
         census.paint.is_some(),
     );
+    let drops_documents =
+        route_documents::drops_documents(&plan, options, census, standalone, snapshot.is_some());
+    if drops_documents {
+        census.inspector = options.development.then(mutation::Inspector::unread);
+        census.activation_cache = cache.then(activation_cache::SharedActivationCache::for_check);
+    }
     let shared = route_documents::Shared {
         options,
         map,
@@ -1016,6 +1022,7 @@ fn prepare_inner(
         literal_regions,
         baked_stack,
         control_sides,
+        drops_documents,
     };
     if page_data::enabled(&plan, &shared) {
         census.own_resources();
@@ -1129,22 +1136,26 @@ fn prepare_inner(
     let document_statuses = head::apply_statuses(&mut files, statuses)
         .map_err(input_error("Restore the route table"))?;
     let mut import_map = chunk_api::ImportMap::default();
-    let split = region_tx::TxDoc::run_splits(
-        &plan,
-        literal_regions,
-        tx_split,
-        &routes,
-        &region_links,
-        &region_scripts,
-        &tx_docs,
-        &activations,
-        &plan.facts.tab_keys,
-        &mut tabs_by_document,
-        &mut document_files,
-        &mut files,
-        census,
-        &mut import_map,
-    )?;
+    let split = if drops_documents {
+        Default::default()
+    } else {
+        region_tx::TxDoc::run_splits(
+            &plan,
+            literal_regions,
+            tx_split,
+            &routes,
+            &region_links,
+            &region_scripts,
+            &tx_docs,
+            &activations,
+            &plan.facts.tab_keys,
+            &mut tabs_by_document,
+            &mut document_files,
+            &mut files,
+            census,
+            &mut import_map,
+        )?
+    };
     regions.end(|| {
         [
             ("files", files.len()),
@@ -1173,6 +1184,11 @@ fn prepare_inner(
     let reloads = native_route::reloads(&plan, &route_records, &split, &openers);
     let start = if census.offline { offline::START } else { "" };
     for file in &document_files {
+        let tabs = tabs_by_document.remove(file);
+        tab_scripted.extend(tabs.is_some().then(|| file.clone()));
+        if drops_documents {
+            continue;
+        }
         let bytes = files.get_mut(file).expect("a published document exists");
         if let Some(&retry) = mask_retries
             .get(file)
@@ -1180,8 +1196,7 @@ fn prepare_inner(
         {
             projection::props::artwork::emit_mask_retry(retry, bytes, options.fragment.as_deref());
         }
-        if let Some(script) = tabs_by_document.remove(file) {
-            tab_scripted.insert(file.clone());
+        if let Some(script) = tabs {
             let range = import_map.get_mut(file).map(|(range, _)| range);
             tab_keys::emit(bytes, options.fragment.as_deref(), script, range);
         }
