@@ -761,3 +761,71 @@ fn the_markup_of_a_request_computes_no_head_script_of_a_kept_dial() {
     census.markup_only = true;
     assert_eq!(crate::dial::head(&plan, &census).unwrap(), "");
 }
+
+#[test]
+fn a_served_api_uses_the_deployment_origin_only_for_relative_reads() {
+    let source = replaced(&[
+        ("source stock(id: string) -> Stock:\n  url \"https://shop.example/api/stock/{id}\"",
+         "api shop:\n  origin serving\n  source stock(id: string) -> Stock:\n    get \"/api/stock/{id}\""),
+        ("= stock(", "= shop.stock("),
+    ]);
+    let dir = app(&source);
+    let check = crate::check_source(&dir.path().join("app.contract"), &source);
+    assert!(check.is_empty(), "{check:?}");
+    for origin in ["https://store.example:8443", "http://127.0.0.1:8080"] {
+        let server = prepare_at(dir.path(), origin).unwrap();
+        let stock = format!("{origin}/api/stock/7");
+        let page = render_interactive(&server, "/products/7", LIMITS, |get| {
+            assert_eq!(get.headers, &[("Accept".into(), "application/json".into())]);
+            let body = if get.url == stock {
+                json!({"left": 3}).to_string()
+            } else {
+                assert_eq!(get.url, "https://shop.example/api/product/7");
+                answer(get.url)
+            };
+            Ok(Upstream {
+                status: 200,
+                headers: vec![],
+                body: Cursor::new(body),
+            })
+        })
+        .unwrap();
+        assert_eq!(page.status, 200, "{page:?}");
+        assert!(page.failures.is_empty());
+        assert_eq!(data(&page.html).1["1"][&stock]["status"], 200);
+    }
+    let bad = source.replace("render=request", "render=request paint=boot");
+    let check = crate::check_source(&dir.path().join("app.contract"), &bad);
+    assert!(check[0].message.contains("paint=boot"), "{check:?}");
+    let errors = prepare_at(app(&bad).path(), "https://store.example")
+        .err()
+        .unwrap();
+    assert_eq!(check[0].message, errors[0].message);
+}
+
+#[test]
+fn serving_origin_accepts_only_an_origin_and_limits_plain_http_to_loopback() {
+    for invalid in [
+        "http://shop.example",
+        "ftp://localhost",
+        "https://shop.example/",
+        "https://shop.example/a/..",
+        "https://shop.example?q",
+        "https://shop.example#",
+        "https://name@shop.example",
+        "https://shop.example:99999",
+        "//shop.example",
+        "https://shop.example\\other",
+        "https://shop.example\n",
+    ] {
+        assert_eq!(serving_origin(invalid), None, "{invalid}");
+    }
+    assert_eq!(
+        serving_origin("https://SHOP.example:443").as_deref(),
+        Some("https://shop.example")
+    );
+    assert_eq!(
+        serving_origin("http://[::1]:8080").as_deref(),
+        Some("http://[::1]:8080")
+    );
+}
