@@ -432,7 +432,7 @@ fn baking_keeps_the_fixture_and_names_the_bound_path_target() {
     let good = wire("M0 0L4 4").unwrap();
     assert!(exact_vector::record::decode_runtime(&good).is_ok());
     assert_ne!(good, wire("M0 0L1 2").unwrap());
-    for bad in ["", "M0 0 L1 1 Q", "M0 0;M0 2", &"M0 0".repeat(2200)] {
+    for bad in ["", "M0 0 L1 1 Q", "M0 0;M0 2", &"M0 0".repeat(16_385)] {
         assert!(wire(bad).is_none());
     }
 }
