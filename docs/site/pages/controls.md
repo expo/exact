@@ -1399,17 +1399,17 @@ A `role` must be an ARIA role: `exact check` refuses a misspelt one, such as `ro
 | Roles | Refused on |
 | --- | --- |
 | `banner`, `contentinfo`, `figure`, `form`, `region`, `slider`, `timer`, and `spinbutton` unless it [takes the arrow keys](accessibility.md#build-a-stepper) | iOS and macOS |
-| `article`, `combobox`, `columnheader`, `complementary`, `main`, `meter`, `navigation`, `note`, `rowheader`, `table` and `tooltip` | iOS |
+| `article`, `columnheader`, `complementary`, `main`, `meter`, `navigation`, `note`, `rowheader`, `table` and `tooltip` | iOS |
 | `toolbar`, except with [`toolbarPlacement="bottom"`](navigation.md#put-actions-and-search-at-the-bottom) | iOS |
 | `menu` and `menuitem`, except in a [menu](interactions.md#dialogs-menus-and-sheets) | iOS |
-| `combobox`, except on a `select` or a single-line `input` with `type="text"` or no `type` | macOS |
+| `combobox`, except on a `select` or a single-line `input` with `type="text"` or no `type` | iOS and macOS |
 | `img` and `image`, except on a button, a link, an `image` or a box that does not scroll | macOS |
 
 For a search field with suggestions, follow the [combobox recipe](../../@main/contract/reference/docs/recipes/combobox.md). Give the field `role="combobox" aria-controls="options"` and the list `id="options" role="listbox"`. Set `aria-expanded` while the list is open and `aria-activedescendant` to the active option’s id. Clear the id when the list closes.
 
-On macOS the field keeps keyboard focus. If `aria-controls` names several elements, AppKit links the field to the first visible listbox in that order. For a command palette, put the same field and list in a `dialog` and handle Escape in the field only while the list is open. A native `select` already has its role and needs no extra attributes.
+On iOS and macOS the field keeps keyboard focus. If `aria-controls` names several elements, Exact uses the first visible listbox in that order. On iOS the field reports the number of results and announces the [active option](accessibility.md#name-the-active-option-while-a-field-keeps-the-focus). For a command palette, put the same field and list in a `dialog` and handle Escape in the field only while the list is open. A native `select` already has its role and needs no extra attributes.
 
-We checked the field, list and active option through AppKit’s accessibility interface. We haven’t checked what VoiceOver says.
+We checked the field, list and active option through the accessibility interfaces of UIKit and AppKit. We haven’t checked what VoiceOver says.
 
 To present several texts as one picture, put `role="img"` and an `aria-label` on the box around them:
 

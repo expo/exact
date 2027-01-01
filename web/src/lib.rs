@@ -161,6 +161,7 @@ mod view_that_fits;
 pub(crate) mod viewport_list;
 mod viewport_pointer;
 mod visit_inputs;
+mod visit_status;
 mod visit_writes;
 mod wall_time;
 pub(crate) mod web_keep;
