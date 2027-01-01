@@ -29,6 +29,7 @@ pub use crate::select::{
     macos_target_triple, select_for_plan, swift_defines, swift_target_triple, SelectedPlan,
 };
 use crate::{plist::render_plan_plist, select, MacosAppConfig, MacosBuildOptions, MacosProduct};
+use exact_apple_stamp::plist::APP_MODULE;
 use exact_apple_tool::{
     build::{
         account_origin::{Account, ACCOUNT_SIGNING_REMEDY},
@@ -40,7 +41,7 @@ use exact_apple_tool::{
         prebuilt::compile_clock_object,
         uniform_archive, EmbeddedSwift,
     },
-    reject_if, root, run_swift, sdk_tool, strings,
+    mac_widgets, reject_if, root, run_swift, sdk_tool, strings,
 };
 use exact_diag::{ids, Diagnostic, Range};
 use exact_plan::Plan;
@@ -442,6 +443,15 @@ fn compile_presentation(
         local::macos_mapped(&plan, app_dir, Some(&map)).map_err(BuildError::Admission)?;
     crate::admit::check_widget_account(&packages, account.is_some())
         .map_err(BuildError::Admission)?;
+    let rows = match &envelope {
+        Some(bytes) if account.is_none() => {
+            use exact_plan::collection::{Admission, CollectionPlan};
+            let collection =
+                CollectionPlan::decode(bytes, Admission::Open).map_err(|e| e.to_string())?;
+            crate::rows::select(&collection, &manifest)?
+        }
+        _ => None,
+    };
     let (plan_bytes, plan_digest) = crate::bundle_plan::encode(&plan, envelope.as_deref());
     Ok(PresentedApp {
         packages,
@@ -452,6 +462,7 @@ fn compile_presentation(
         plan,
         origin_envelope: envelope,
         account,
+        rows,
     })
 }
 
@@ -940,8 +951,11 @@ fn build_compiled(
 
     let (mut layers, mut links_source, mut _template) = (None, None, None);
     let origin_archive = if let Some(envelope) = origin {
-        let (archive, header, swift) = apple_tool!("build macOS Origin staticlib" =>
+        let (archive, mut header, mut swift) = apple_tool!("build macOS Origin staticlib" =>
             build_origin(&work_dir, envelope, selected.clock, &selected.archive_plan));
+        if let Some(rows) = &selected.rows {
+            rows.link(&mut header, &mut swift);
+        }
         links_h.push_str(&header);
         links_swift.push_str("\n// Origin link registry\n");
         links_swift.push_str(&swift.replace("import AppKit\n", ""));
@@ -1026,6 +1040,9 @@ fn build_compiled(
         && exact_apple_tool::build::app_http(ibc.as_deref())
     {
         swift_sources.push(ws.join("apple/account-origin/swift/ActorHTTP.swift"));
+    }
+    if let Some(rows) = &selected.rows {
+        swift_sources.extend(rows.sources(work_dir)?);
     }
     swift_sources.extend(launch_sources);
     swift_sources.extend(delivery_sources);
@@ -1114,6 +1131,9 @@ fn build_compiled(
     swift_args.extend_from_slice(&clipboard_args);
     swift_args.extend(swift_imports(work_dir));
     swift_args.extend(swift_job_flags(work_dir, options.release, &help));
+    if selected.rows.is_some() {
+        apple_tool!("select macOS App Intents" => mac_widgets::collect_intents(work_dir, &mut swift_args, "app"));
+    }
     swift_args.extend(swift_defines(&selected));
     if delivery_json.is_some() && selected.archive_plan.update_refusals {
         swift_args.extend(strings(&["-D", "EXACT_UPDATE_REFUSALS"]));
@@ -1134,7 +1154,8 @@ fn build_compiled(
     }
     if options.release {
         let link = apple_tool!("compile macOS Swift release object" =>
-            compile_macos_release(packages, !config.launch.is_empty(), options.unsigned,
+            compile_macos_release(packages, !config.launch.is_empty() || selected.rows.is_some(),
+                options.unsigned,
                 work_dir, swift_args, &package_links));
         swift_args = driver;
         swift_args.extend(clipboard_args);
@@ -1173,6 +1194,11 @@ fn build_compiled(
     swift_args.extend(strings(&["-o", stage_exec.to_str().unwrap()]));
     apple_tool!("compile/link macOS Swift host" =>
         link_swift_product(&mut swift_args, work_dir, &stage_exec, selected.worlds));
+    if selected.rows.is_some() {
+        apple_tool!("write macOS App Intents metadata" =>
+            mac_widgets::extract_intents(work_dir, &resources_dir, &sdk, &swift_triple,
+                &config.minimum_os, (APP_MODULE, "app", crate::rows::INTENTS)));
+    }
 
     let compiler_work = work_dir.clone();
     drop(layers);

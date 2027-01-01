@@ -329,6 +329,9 @@ impl Manifest {
             if swift_label(&declared[kind]["title"]).is_none() {
                 return Err(format!("{at}.title must be a non-empty string without control characters"));
             }
+            if declared[kind]["search"] == true {
+                return Err(format!("{at}.search puts the rows of a Mac app's local collection into Spotlight, and a widget offers this kind. Remove `search`"));
+            }
             Ok(EntityKind { kind: kind.into(), title, within: word(kind, "within"), rows })
         });
         let kinds = kinds.collect::<Result<Vec<_>, _>>()?;

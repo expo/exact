@@ -6,6 +6,7 @@ use modules::check_app_modules;
 mod login_item;
 mod probe;
 mod reminders;
+mod rows;
 
 pub(super) enum WindowMode {
     Offscreen,

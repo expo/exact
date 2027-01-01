@@ -19,12 +19,16 @@ notebook-write-stamps = ["projected-order"]
 timer = []
 # The build selects this for a Mac app whose plan sends HTTP requests.
 requests = ["dep:exact-loader"]
+# The build selects this for a Mac app that offers its rows to Spotlight or Shortcuts.
+rows = ["dep:exact-collection", "dep:exact-collection-api"]
 
 [dependencies]
 exact-origin-home = { path = "../../engine/origin-home", optional = true }
 exact-core-engine = { path = "../../engine/core-engine", optional = true }
 exact-apple-session = { path = ".." }
 exact-apple-shown = { path = "../shown" }
+exact-collection = { path = "../../store/collection", optional = true }
+exact-collection-api = { path = "../../store/collection-api", optional = true }
 exact-collection-door = { path = "../../engine/api/collections" }
 exact-engine-api = { path = "../../engine/api" }
 exact-loader = { path = "../../loader", optional = true }
@@ -43,6 +47,8 @@ libc = "0.2"
 
 [dev-dependencies]
 contract = { path = "../../contract/cli" }
+exact-collection = { path = "../../store/collection" }
+exact-collection-api = { path = "../../store/collection-api" }
 exact-js-ibex-compile = { path = "../../js/ibex-compile" }
 tempfile = "3"
 

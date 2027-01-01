@@ -6,6 +6,8 @@ mod attempt;
 mod clock;
 mod directory;
 mod presentation;
+#[cfg(any(test, feature = "rows"))]
+mod rows;
 
 #[cfg(all(feature = "windows", not(feature = "startup-probe")))]
 mod windows;
@@ -143,6 +145,8 @@ pub(crate) struct Product {
     wakes: bool,
     read: fn(&[u8], Admission) -> Result<CollectionPlan, exact_plan::collection::Error>,
     product_links: ProductLinks<CollectionLinks>,
+    #[cfg(feature = "rows")]
+    rows: Option<rows::Labels>,
 }
 
 const _: () = assert!(std::mem::offset_of!(Product, links) == 0);
@@ -159,6 +163,8 @@ impl Product {
                 collection: const { CollectionLinks::FLAT.with_resource_pages() },
                 writer: None,
             },
+            #[cfg(feature = "rows")]
+            rows: None,
         }
     }
 
@@ -323,6 +329,8 @@ fn start_with_registry(
         wakes,
         read,
         product_links,
+        #[cfg(feature = "rows")]
+        rows,
     } = product();
     let plan =
         read(&envelope, Admission::Open).map_err(|error| StartRefused::envelope(&path, error))?;
@@ -342,6 +350,10 @@ fn start_with_registry(
             why: Why::Engine(reason),
         })?;
     let partition = collection_partition(&plan.plan().app_id, name);
+    #[cfg(feature = "rows")]
+    let rows = (rows
+        .zip(exact_collection_api::origin::collection_id(&plan.plan().app_id, name).ok()))
+    .map(|(labels, collection)| (collection, labels));
     let row_pairs = registry.row_pairs;
     #[cfg(all(feature = "windows", not(feature = "startup-probe")))]
     let (wake, open) = windows::opener(
@@ -366,6 +378,8 @@ fn start_with_registry(
                 partition,
                 #[cfg(feature = "startup-probe")]
                 probe,
+                #[cfg(feature = "rows")]
+                rows,
             )
         },
         descriptor,

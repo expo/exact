@@ -1887,6 +1887,8 @@ dependencies = [
  "contract",
  "exact-apple-session",
  "exact-apple-shown",
+ "exact-collection",
+ "exact-collection-api",
  "exact-collection-door",
  "exact-core-engine",
  "exact-engine-api",

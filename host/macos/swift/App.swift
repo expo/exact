@@ -327,10 +327,6 @@ final class ExactMacAppDelegate: NSObject, NSApplicationDelegate {
     exit(EXIT_FAILURE)
   }
 
-  @MainActor func showPrimaryWindow() {
-    if let window { showMacWindow(window) }
-  }
-
   func releasePrimaryWindow(_ closed: NSWindow) {
     guard window === closed else { return }
     sessionView = nil

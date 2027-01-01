@@ -346,18 +346,9 @@ fn a_component_reads_the_chosen_row_as_a_string_or_none() {
 
 #[test]
 fn widget_rows_stay_out_of_search() {
-    let app = TempDir::new();
-    let mut manifest = weather(
-        json!({"city":{"title":"City","rows":"cities","search":false}}),
-        &[("city", "city")],
-    )
-    .json;
-    manifest["app"] = json!({"id":"org.example.weather","name":"Weather"});
-    let file = app.0.join("app.json");
-    std::fs::write(&file, manifest.to_string()).unwrap();
-    Manifest::read(&app.0).unwrap();
-    manifest["intents"]["entities"]["city"]["search"] = true.into();
-    std::fs::write(file, manifest.to_string()).unwrap();
-    let error = Manifest::read(&app.0).unwrap_err();
-    assert!(error.contains("search"), "{error}");
+    let offered = [("city", "city")];
+    let kind = |search: bool| json!({"city":{"title":"City","rows":"cities","search":search}});
+    weather(kind(false), &offered).widgets().unwrap();
+    let error = weather(kind(true), &offered).widgets().unwrap_err();
+    assert!(error.contains("city.search"), "{error}");
 }

@@ -596,6 +596,72 @@ Declare [a widget in app.json](../../../@main/contract/reference/APP-JSON.md#mac
 
 Set `refresh` to a root value to publish changes from the running app. The app and extension need a shared App Group. To calculate a timeline independently of the app, export a function of the same name from a grant-free `app.ts`. A signed-in refresh needs `requiresSecrets` and profiles for both the app and the extension. Run `exact check macos` to check the component and the timeline.
 
+### Find rows in Spotlight and Shortcuts
+
+An app that keeps a [collection](../data.md) on the Mac can offer its rows to Spotlight and Shortcuts. Name the collection in `intents.entities` of `app.json`:
+
+```json
+{
+  "app": { "id": "com.example.rooms", "name": "Rooms" },
+  "intents": {
+    "entities": {
+      "room": { "title": "Room", "rows": "rooms", "url": "/rooms/%s", "search": true }
+    }
+  }
+}
+```
+
+The app itself needs no code for this:
+
+```contract
+type Room = { id: string, title: string, description: string }
+
+collection rooms: Room key id origin:
+  order (id)
+
+routes nav:
+  home "/" Home:
+    room "/rooms/:id" Detail
+
+component App:
+  view:
+    main width="100%" height="100%":
+      outlet
+
+component Home:
+  action add:
+    write rooms.put(Room(id="general", title="General", description="Ground floor"))
+  action remove(id: string):
+    write rooms.remove(id)
+  view:
+    column:
+      button "Add General" press=add
+      list virtualized=true height=240 estimated-item-height=48:
+        for r in rooms:
+          row height=48:
+            a r.title href=path("room", r.id)
+            button "Remove" press=remove(r.id)
+
+component Detail(id: string):
+  view:
+    column:
+      text `Room ${id}`
+      a "Rooms" href="/"
+```
+
+- `rows` names the collection. Only one kind can name it.
+- Each row needs a string field `title` or `name`, which Spotlight and Shortcuts show. A string field `description` appears below it unless it is empty.
+- `url` is the path that opens a row. The percent-encoded key replaces `%s`. If a key can contain a slash, [put the key in a query](../navigation.md), as in `/room?id=%s`.
+- `search` puts the rows into Spotlight. Without it, only Shortcuts offers them.
+
+Each saved write updates the index, whether or not a list shows the row. There is no call to make: a write can come from any window, and a call at each of them is easy to miss. If the app quits before Spotlight has taken a change, such as a deletion, the next launch hands it over. A result for a deleted row opens the app's start page.
+
+In Shortcuts, the action **Open Room** has a parameter to choose a row by its title or description. If a saved shortcut names a deleted row, the action stops and asks the person to choose another.
+
+To try it, run `exact build macos`, open the app and press **Add General**. Then search for "General" in Spotlight. A run with `--exact-origin-dir` leaves Spotlight unchanged.
+
+`exact check macos` refuses `url` and `search` in an app without a local collection, and in one whose collection has `partition account`. The builds for other platforms ignore them. Shortcuts cannot run the app's `tool` lines on a Mac yet. To index something other than the rows of the collection, use a [Swift provider](../../../@main/modules/AUTHORING.md#open-a-link-in-the-app) with `app.spotlight` and leave `search` out.
+
 ### Keep a secret on the Mac
 
 An app whose `app.ts` imports [`exact:secrets`](../typescript.md#keep-a-secret) keeps each value in the data protection Keychain, in the app's own group, readable after first unlock on this Mac only. `app.json` must name the app with an `app.id`, because macOS keeps each value under it. `exact build macos` and `exact dev macos` link the store only for such an app, and `exact dev macos` builds the whole app for it in place of the shared development host.
