@@ -470,7 +470,7 @@ mod shop {
         let (ticket, _) = wire::local_call(
             &p.session.take_local_calls(),
             "local/item-code",
-            "normalizeItemCode",
+            "normalize",
             Value::list(vec![Value::record(vec![Value::from("abc42")])]),
         );
         assert!(p.requests().is_empty());
