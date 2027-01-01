@@ -19,7 +19,10 @@ pub(in super::super) fn exercise_list_fixture(
     let app = tempfile::tempdir().unwrap();
     let dir = app.path();
     fs::write(dir.join("app.contract"), contract).unwrap();
-    if matches!(case, "Spring" | "Share" | "Atoms" | "FieldAtoms") {
+    if matches!(
+        case,
+        "Spring" | "Share" | "Atoms" | "FieldAtoms" | "PaperTitle"
+    ) {
         fs::create_dir(dir.join("assets")).unwrap();
         fs::write(
             dir.join("assets/sender.png"),
@@ -106,7 +109,7 @@ pub(in super::super) fn exercise_list_fixture(
     if case == "Screen" || (case == "Review" && worker) {
         manifest["host"]["macos"]["window"]["autoHideToolbar"] = true.into();
     }
-    if case == "Review" {
+    if matches!(case, "Review" | "PaperTitle") {
         manifest["host"]["macos"]["window"]["hiddenTitle"] = true.into();
     }
     if case == "Region" {

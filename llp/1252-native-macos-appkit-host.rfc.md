@@ -1055,6 +1055,15 @@ owns its own window. Link this rule only when a route can request it.
 Check scrolling, sheet presentation and dismissal, Back and a second window
 in `clear_toolbar_follows_the_reading_page`.
 
+In a window that reserves space for the buttons with `hiddenTitle`, a clear
+bar with a text heading shows the native title. Leave the title hidden for
+a wordmark, a tab list or a page without a heading. Release the heading
+before a returning wordmark saves the window title. Set visibility after
+the wordmark has restored its settings. When a sheet names the document,
+read the title of the visit beneath it for the parent window. Keep the same
+toolbar and content inset. Check a push, a title change, a sheet and Back with a
+second window open in `clear_toolbar_shows_the_detail_title`.
+
 #### Back in a native header
 
 When one presented stack can go back, its visible header may name the

@@ -3,6 +3,22 @@ use crate::links::optional;
 use crate::links_optional::route_toolbars;
 use exact_apple_tool::swift_sources;
 
+fn clear_sheet_titles(selected: &SelectedPlan) -> bool {
+    selected.nav_chrome
+        && selected.native_hints
+        && selected.clear_bars
+        && selected.scene_admission
+        && route_toolbars(selected)
+}
+
+pub(crate) fn document_title(selected: &SelectedPlan) -> &'static str {
+    if clear_sheet_titles(selected) {
+        "  let title = macClearToolbarTitle(host, snapshot)\n"
+    } else {
+        "  let title = stringBytes { exact_snapshot_title(snapshot.raw, $0) }\n"
+    }
+}
+
 pub(crate) fn emit_toolbar_links(selected: &SelectedPlan, swift: &mut String) {
     swift_sources!(swift; selected.nav_chrome && selected.field && selected.worker_engine => [r#"@MainActor func prepareAppBackEdit(_ host: SessionView) -> Bool {
   guard let toolbar = host.toolbarHostStorage as? MacToolbarHost,
@@ -126,6 +142,7 @@ pub(crate) fn emit_toolbar_links(selected: &SelectedPlan, swift: &mut String) {
     swift_sources!(swift; navigation => [
         include_str!("../swift/NavigationCover.swift"),
         optional(selected.clear_bars, include_str!("../swift/ClearToolbar.swift")),
+        optional(clear_sheet_titles(selected), include_str!("../swift/ClearToolbarTitle.swift")),
         optional(selected.archive_plan.bar_placement, if selected.archive_plan.toolbar_changes {
             include_str!("../swift/ToolbarDisplay.swift")
         } else {
@@ -332,6 +349,7 @@ func refreshNavigationInsets(_ host: SessionView, route: UInt32? = nil) {
     }
     let tabs = macToolbarSegments(host, snapshot, th, actions.filter(onPage))
 "#,
+        optional(selected.clear_bars, "    let clearPage = clearToolbarPage(win, snapshot, activeRoutes)\n"),
         if selected.wordmark {
             "    let segments = macTitleItems(host, snapshot, win, th, activeRoutes, tabs)\n"
         } else {
@@ -362,7 +380,9 @@ func refreshNavigationInsets(_ host: SessionView, route: UInt32? = nil) {
     showMacToolbar(win, th.toolbar, toolbar != nil)
 "#,
         optional(selected.archive_plan.bar_placement, "    th.projectPage(win)\n"),
-        optional(selected.clear_bars, "    applyClearToolbar(host, win, snapshot, activeRoutes)\n"),
+        optional(selected.clear_bars, "    applyClearToolbar(host, win, snapshot, clearPage, titleFree: tabs.isEmpty"),
+        optional(selected.clear_bars && selected.hidden_title && selected.wordmark, " && th.wordmark == nil"),
+        optional(selected.clear_bars, ")\n"),
         r#"    installHeaderDefault(win, toolbar == nil ? nil : th.toolbar, snapshot)
 }
 "#,

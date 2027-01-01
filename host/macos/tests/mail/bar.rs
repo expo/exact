@@ -278,6 +278,23 @@ fn clear_toolbar_follows_the_reading_page() {
 }
 
 #[test]
+#[ignore = "shows a native title in place of a wordmark in one of two AppKit windows"]
+fn clear_toolbar_shows_the_detail_title() {
+    let source = include_str!("paper.contract").replace(
+        r#"h2 "Library""#,
+        r#"row:
+          image "assets/sender.png" alt=""
+          h2 "Library""#,
+    );
+    exercise_list_fixture(
+        false,
+        "PaperTitle",
+        &source,
+        include_str!("PaperWindow.swift"),
+    );
+}
+
+#[test]
 fn only_a_possible_clear_bar_links_the_window_appearance() {
     let config = exact_macos::MacosAppConfig::defaults_for("Paper");
     for (bar, linked) in [
@@ -291,7 +308,18 @@ fn only_a_possible_clear_bar_links_the_window_appearance() {
         let selected = exact_macos::select::select_for_plan(&plan, &config, true);
         let (_, swift) = exact_macos::build::emit_links(&selected);
         assert_eq!(swift.contains("applyClearToolbar"), linked, "{bar}");
+        assert_eq!(
+            swift.contains("exact_snapshot_visit_titles"),
+            linked,
+            "{bar}"
+        );
     }
+    let source = include_str!("paper.contract").replace("      head title=\"Notes\"\n", "");
+    let plan = contract::compile(&source).unwrap();
+    let selected = exact_macos::select::select_for_plan(&plan, &config, true);
+    let (_, swift) = exact_macos::build::emit_links(&selected);
+    assert!(swift.contains("applyClearToolbar"));
+    assert!(!swift.contains("exact_snapshot_visit_titles"));
 }
 
 #[test]

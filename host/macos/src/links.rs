@@ -927,9 +927,9 @@ extension MacTextBox {
 "#]);
     // AppKit titles a document's window with the name of its file.
     swift_sources!(swift; selected.document => ["  if host.window?.windowController != nil { return \"\" }\n"]);
-    swift_sources!(swift; selected.scene_admission => [r#"  let title = stringBytes { exact_snapshot_title(snapshot.raw, $0) }
-  if !title.isEmpty { return title }
-"#]);
+    swift_sources!(swift; selected.scene_admission => [
+        crate::links_toolbar::document_title(selected), "  if !title.isEmpty { return title }\n"
+    ]);
     swift_sources!(swift; selected.archive_plan.pane_choice => [
         "  if let title = host.paneChoice.pageTitle(host, snapshot) { return title }\n"
     ]);
