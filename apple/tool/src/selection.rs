@@ -656,6 +656,11 @@ pub const FOCUS_HEADER: &str = r#"typedef struct {
 size_t exact_apple_recovery_order(const ExactFocusCell *, size_t, size_t, size_t *, size_t);
 "#;
 
+pub const CHOICE_HEADER: &str = r#"bool exact_apple_choice_controlled(const void *, uint32_t);
+bool exact_apple_choice_references_changed(const void *);
+int64_t exact_apple_choice_key(const void *, uint32_t, const uint32_t *, size_t, uint32_t, const uint8_t *, size_t, bool);
+"#;
+
 mod fields;
 pub(crate) use exact_core_plan::native_tables::textarea_dismissal;
 pub use exact_core_plan::native_tables::uses_field_length as field_length;
@@ -733,6 +738,24 @@ pub(crate) fn next_on_pad(plan: &Plan) -> bool {
             && !prop(PropId::Autocomplete)
                 .and_then(|b| literal_string(plan, b.expr))
                 .is_some_and(|s| s.split_ascii_whitespace().any(otp))
+    })
+}
+
+/// A menu and a picture elsewhere on the page need no thumbnail reader.
+pub fn menu_pictures(plan: &Plan) -> bool {
+    use exact_apple_stamp::popovers::{all_closed_words, last_prop};
+    let roles = ["menu", "menuitem", "menuitemcheckbox", "menuitemradio"];
+    let mut cache = ComponentCache::default();
+    let mounts = Mounts::new(plan, &mut cache);
+    plan.nodes.iter().any(|node| {
+        node.node_type == NodeType::Image as u8
+            && last_prop(plan, &node, PropId::ImageSource)
+                .is_some_and(|b| !all_closed_words(plan, &b, |s| !s.starts_with("assets/")))
+            && mounts.ancestors(&node).into_iter().any(|id| {
+                let parent = plan.node(id);
+                last_prop(plan, &parent, PropId::AccessibilityRole)
+                    .is_some_and(|b| access::may_name_role(plan, &b, &roles))
+            })
     })
 }
 
@@ -1084,7 +1107,9 @@ pub(crate) use access::{
     access_disabled, accessibility_focus, combobox, disclosures, element_access, may_have_role,
     page_toolbars, radio_segments, scroll_status, status_announcements,
 };
-pub use access::{accessibility, has_role, key_groups, landmarks, segments, spoken_ranges};
+pub use access::{
+    accessibility, choice_keys, has_role, key_groups, landmarks, segments, spoken_ranges,
+};
 mod keys;
 pub(crate) use keys::{
     canvas_keyboard, custom_controls, key_box, key_canvas, keyboard_controls, separator_base,
