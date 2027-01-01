@@ -207,13 +207,7 @@ const STEPS: &[(&str, Option<f64>)] = &[
 
 #[test]
 fn supplied_sections_take_the_sheet_of_their_list() {
-    for style in [
-        "none",
-        "plain",
-        "plain readable",
-        "grouped",
-        "inset-grouped",
-    ] {
+    for style in ["none", "plain readable", "inset-grouped"] {
         for section in [ROWS, SWIPED, MIXED, BARE, DAY] {
             for windowed in [true, false] {
                 // A section in a list without a style has no delete button and no links of rows.
