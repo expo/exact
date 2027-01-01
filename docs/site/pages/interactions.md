@@ -214,7 +214,9 @@ component App:
       button "Clear" disabled=(count == 0) press=clear
 ```
 
-Space and Return run the focused button’s `press` action, including in a list row or with `appearance="none"`. On a link they follow its `href`. This works with Full Keyboard Access off or on. A disabled button cannot take focus. A button without an action or menu leaves the key to a page shortcut.
+Space and Return run the focused button’s `press` action, including in a list row or with `appearance="none"`. On a link they follow its `href`. This works with Full Keyboard Access off or on.
+
+An enabled [Scan Text button](controls.md#text-fields) runs its command without a `press` handler. A disabled button cannot take focus. A button without an action, command or menu leaves both keys to page shortcuts.
 
 On iPhone and iPad, an arrow, Space or Return assigned to a shortcut presses its button before the page scrolls. While a person edits a text field, these keys go to the field.
 

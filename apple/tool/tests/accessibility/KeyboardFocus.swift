@@ -211,6 +211,29 @@ extension AccessibilityChecks {
       if host.controlCommands != nil || !individualStop("Next") {
         failures.append("The toolbar with a key action lost its own Tab order")
       }
+      // The simulator has no camera. Model an available scanner and count its button events.
+      for name in ["Scan word", "Scan note"] {
+        guard let button = control(name), button.allControlEvents.contains(.touchUpInside) else {
+          failures.append("Missing \(name) action")
+          continue
+        }
+        button.isEnabled = true
+        button.isUserInteractionEnabled = true
+        guard focus(name) else {
+          failures.append("Could not focus \(name)")
+          continue
+        }
+        var presses = 0
+        button.addAction(UIAction { _ in presses += 1 }, for: .touchUpInside)
+        for key in [" ", "\r"] {
+          let before = presses
+          send(key)
+          if presses != before + 1 {
+            failures.append(
+              "\(name) received \(presses - before) presses for \(key.debugDescription)")
+          }
+        }
+      }
       let toolbar = scene.all.first { scene.role($0) == .toolbar && scene.name($0) == "Actions" }
       let actions = toolbar.flatMap { host.accessibleTree($0).first as? NSObject }
       if actions?.accessibilityLabel != "Actions"

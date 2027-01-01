@@ -47,6 +47,9 @@ impl SwiftHooks {
         if self.alerts {
             swift.push_str("  if let binding: ExactSceneInvocation = row(id, .invocation), binding.command != 0 { return true }\n");
         }
+        if self.scan_text {
+            swift.push_str("  if editorAction(id) == .scan { return true }\n");
+        }
         swift.push_str("  return false\n} }\n");
         if !self.grid_keys && !self.toolbar_keys {
             swift.push_str("extension SessionView { func keysForControl(_ scene: Snapshot, _ stop: FocusStop) -> [UIKeyCommand] { activationKeys(scene, stop) } }\n");
