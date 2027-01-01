@@ -433,17 +433,8 @@ fn collect_rust_modules(
     let Ok(parsed) = syn::parse_file(&text) else {
         return Ok(());
     };
-    for child in rust_module_files(file, &parsed.items) {
-        collect_rust_modules(app_root, &child, out)?;
-    }
-    Ok(())
-}
-
-/// Resolve the modules the compiler reads beside the entry point or a nested module.
-pub(crate) fn rust_module_files(file: &Path, items: &[syn::Item]) -> Vec<PathBuf> {
-    let mut modules = Vec::new();
     let Some(dir) = file.parent() else {
-        return modules;
+        return Ok(());
     };
     let is_root_file = file
         .file_name()
@@ -455,7 +446,7 @@ pub(crate) fn rust_module_files(file: &Path, items: &[syn::Item]) -> Vec<PathBuf
     } else {
         dir.join(stem)
     };
-    for item in items {
+    for item in parsed.items {
         let syn::Item::Mod(m) = item else {
             continue;
         };
@@ -491,10 +482,11 @@ pub(crate) fn rust_module_files(file: &Path, items: &[syn::Item]) -> Vec<PathBuf
             .find(|p| p.is_file())
         };
         if let Some(child) = candidate {
-            modules.push(child.canonicalize().unwrap_or(child));
+            let canon = child.canonicalize().unwrap_or(child);
+            collect_rust_modules(app_root, &canon, out)?;
         }
     }
-    modules
+    Ok(())
 }
 
 fn collect_c_includes(

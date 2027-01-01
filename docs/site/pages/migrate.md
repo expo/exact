@@ -267,7 +267,11 @@ Use `EveryStream<T>` if the reader needs every update in order. The [Mac collect
 
 In an iOS or Mac account app, export compiled sources and call them from Contract instead of importing `exact:app` or `exact:table` in `app.ts`. On macOS, the check and build refuse either import. On iOS, `exact check ios` accepts them, but calls through `app.ts` fail in the built app.
 
-On macOS, call only single-value compiled sources from an account collection. For a live feed, return an async iterator from the window’s TypeScript actor.
+A Mac account collection can call a compiled source that returns one value, even when another source in the same library streams. If `transcript` opens a stream, the host cancels it before showing a sample. The resource fails once at run time with this message.
+
+> Streams of compiled code do not reach an account collection yet. Return one value from `transcript` or stream from a TypeScript dataActor.
+
+For a live feed in an account collection, return an async iterator from the window’s [TypeScript actor](typescript.md#share-typescript-state-across-calls).
 
 For a chat app on the web and Mac, keep the selected room in the root and [choose the list by platform](contract.md#use-another-file-on-one-platform). Put the shared view in `app.contract`.
 

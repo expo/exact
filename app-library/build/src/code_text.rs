@@ -28,28 +28,6 @@ pub(crate) fn compiled_code(app: &Path) -> Vec<CodeText> {
     files.read_all()
 }
 
-/// A callback can start a stream in any handler of its own library. Follow that
-/// library's includes and build inputs separately, even when C and C++ coexist.
-pub(crate) fn callback_code(
-    app: &Path,
-    language: Language,
-    target: &str,
-) -> Result<Vec<CodeText>, String> {
-    let mut files = Files::new(app);
-    files.add(&app.join(language.file_name()), language);
-    if matches!(language, Language::C | Language::Cpp) {
-        let config = crate::code_config::load(app, language.id(), target)?;
-        files.includes = config.includes;
-        for source in config.sources {
-            files.add(&source, language);
-        }
-    } else {
-        files.add_folder(app, language);
-        files.add_listed(language.id(), language);
-    }
-    Ok(files.read_all())
-}
-
 fn language_keys(language: Language) -> &'static [&'static str] {
     match language {
         Language::C | Language::Cpp => &["c", "cpp"],

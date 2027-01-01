@@ -1294,25 +1294,15 @@ fn a_compiled_stream_or_refresh_needs_direct_access_to_the_list_session() {
     )
     .unwrap();
     for (body, worker) in [
-        ("fn status_text(&self) {}", true),
-        (
-            "fn status_text(&self) { exact_app::refresh(\"statusText\"); }",
-            false,
-        ),
-        (
-            "fn status_text(&self) { let _: Option<exact_app::Stream<String>> = None; }",
-            true,
-        ),
-        (
-            "async fn status_text(&self, out: exact_app::Stream <String>) {}",
-            false,
-        ),
+        ("", true),
+        ("exact_app::refresh(\"statusText\");", false),
+        ("let _: Option<exact_app::Stream<String>> = None;", false),
     ] {
-        let src = format!("exact_app::export!(Room: statusText);\nimpl Room {{ {body} }}");
+        let src = format!("exact_app::export!(Room: statusText);\nfn example() {{ {body} }}");
         fs::write(dir.join("app.rs"), src).unwrap();
         let app = compile_presented_app(dir, None, true).unwrap();
         let mut config = MacosAppConfig::load(dir).unwrap();
-        let plan = select_session(&app, &mut config, true, dir, &manifest).unwrap();
+        let plan = select_session(&app, &mut config, true, dir, &manifest);
         assert_eq!(plan.worker_engine, worker, "{body}");
     }
 }

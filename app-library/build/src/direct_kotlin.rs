@@ -240,15 +240,12 @@ pub(crate) fn inspect_kotlin_direct(
 /// Scans `app.kt` (and sibling `.kt` sources) for exported source methods whose last parameter
 /// is a `Stream<T>` (latest-value) or `EveryStream<T>` (every-value) sender.
 pub(crate) fn detect_kotlin_stream_sources(sources_text: &str, export: &mut ExportDecl) {
-    let Some(owner) = export.app_type.as_deref() else {
-        return;
-    };
     if export.sources.is_empty() {
         return;
     }
     let clean = strip_kotlin_comments_and_strings(sources_text);
     for source_name in &export.sources {
-        let Some(params_raw) = find_method_params(&clean, owner, "fun", source_name) else {
+        let Some(params_raw) = find_method_params(&clean, "fun", source_name) else {
             continue;
         };
         let params = split_top_level(&params_raw, ',');

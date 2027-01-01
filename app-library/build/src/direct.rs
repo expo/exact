@@ -15,7 +15,7 @@ pub struct ExportDecl {
     pub app_type: Option<String>,
     pub sources: Vec<String>,
     pub direct: Vec<String>,
-    /// Exported source methods whose trailing parameter is `Stream<T>` / `EveryStream<T>`.
+    /// Exported Rust source methods whose trailing parameter is `Stream<T>` / `EveryStream<T>`.
     pub stream_sources: BTreeMap<String, crate::ir::StreamSourceIr>,
 }
 
@@ -31,10 +31,6 @@ pub struct AppDirectSurface {
 }
 
 pub(crate) fn parse_export_header(text: &str) -> Result<ExportDecl, String> {
-    rust_exports(text, None)
-}
-
-pub(crate) fn rust_exports(text: &str, app: Option<&Path>) -> Result<ExportDecl, String> {
     const EXPORT: &str = "exact_app::export!(";
     const HELP: &str = "app.rs names its sources in a line that starts with exact_app::export!, such as exact_app::export!(Notes: notes, addNote);";
     let text = text.strip_prefix('\u{feff}').unwrap_or(text);
@@ -84,7 +80,7 @@ pub(crate) fn rust_exports(text: &str, app: Option<&Path>) -> Result<ExportDecl,
         );
     }
     crate::rust_naming::check_source_methods(sources.iter().map(String::as_str))?;
-    let stream_sources = detect_rust_stream_sources(text, app, app_type.as_deref(), &sources);
+    let stream_sources = detect_rust_stream_sources(text, app_type.as_deref(), &sources);
     Ok(ExportDecl {
         app_type,
         sources,
@@ -93,10 +89,10 @@ pub(crate) fn rust_exports(text: &str, app: Option<&Path>) -> Result<ExportDecl,
     })
 }
 
-/// An inherent method of the exported type can live in any of the library's modules.
+/// Inspects `app.rs` inherent `impl` methods matching exported sources to detect trailing
+/// `Stream<T>` / `EveryStream<T>` parameters without requiring extra export macro syntax.
 fn detect_rust_stream_sources(
     text: &str,
-    app: Option<&Path>,
     app_type: Option<&str>,
     sources: &[String],
 ) -> BTreeMap<String, crate::ir::StreamSourceIr> {
@@ -110,65 +106,33 @@ fn detect_rust_stream_sources(
         .iter()
         .map(|s| (crate::rust_naming::field_name(s), s.as_str()))
         .collect();
-    let defines_type = |items: &[syn::Item]| {
-        items.iter().any(|item| match item {
-            syn::Item::Struct(s) => s.ident == want_ident,
-            syn::Item::Enum(e) => e.ident == want_ident,
-            _ => false,
-        })
-    };
-    let root_type = defines_type(&file.items);
-    let mut pending = vec![(app.map(|dir| dir.join(crate::FILE)), file.items, false)];
-    let mut seen = BTreeSet::new();
-    while let Some((file, items, nested)) = pending.pop() {
-        let shadowed = nested && root_type && defines_type(&items);
-        if let Some(file) = file {
-            for path in crate::delivery::rust_module_files(&file, &items) {
-                if !seen.insert(path.clone()) {
-                    continue;
-                }
-                if let Some(parsed) = fs::read_to_string(&path)
-                    .ok()
-                    .and_then(|s| syn::parse_file(&s).ok())
-                {
-                    pending.push((Some(path), parsed.items, true));
-                }
-            }
+    for item in &file.items {
+        let syn::Item::Impl(imp) = item else { continue };
+        if imp.trait_.is_some() {
+            continue;
         }
-        for item in items {
-            if let syn::Item::Mod(module) = item {
-                if let Some((_, nested)) = module.content {
-                    pending.push((None, nested, true));
-                }
-                continue;
-            }
-            let syn::Item::Impl(imp) = item else { continue };
-            if imp.trait_.is_some() {
-                continue;
-            }
-            let syn::Type::Path(tp) = imp.self_ty.as_ref() else {
-                continue;
-            };
-            let Some(seg) = tp.path.segments.last() else {
+        let syn::Type::Path(tp) = imp.self_ty.as_ref() else {
+            continue;
+        };
+        let Some(seg) = tp.path.segments.last() else {
+            continue;
+        };
+        if seg.ident != want_ident {
+            continue;
+        }
+        for impl_item in &imp.items {
+            let syn::ImplItem::Fn(func) = impl_item else {
                 continue;
             };
-            if seg.ident != want_ident || (shadowed && tp.path.is_ident(want_ident)) {
+            let fn_name = func.sig.ident.to_string();
+            let Some(&source_name) = method_to_source.get(&fn_name) else {
                 continue;
-            }
-            for impl_item in &imp.items {
-                let syn::ImplItem::Fn(func) = impl_item else {
-                    continue;
-                };
-                let fn_name = func.sig.ident.to_string();
-                let Some(&source_name) = method_to_source.get(&fn_name) else {
-                    continue;
-                };
-                let Some(syn::FnArg::Typed(last_arg)) = func.sig.inputs.last() else {
-                    continue;
-                };
-                if let Some(info) = classify_stream_param_type(&last_arg.ty) {
-                    found.insert(source_name.to_owned(), info);
-                }
+            };
+            let Some(syn::FnArg::Typed(last_arg)) = func.sig.inputs.last() else {
+                continue;
+            };
+            if let Some(info) = classify_stream_param_type(&last_arg.ty) {
+                found.insert(source_name.to_owned(), info);
             }
         }
     }
@@ -294,50 +258,23 @@ fn parse_ident_list(raw: &str, kind: &str) -> Result<Vec<String>, String> {
     Ok(names)
 }
 
-fn declares_type(header: &str, owner: &str) -> bool {
-    let words = header
-        .split(|c: char| !(c.is_alphanumeric() || c == '_'))
-        .filter(|word| !word.is_empty());
-    let mut next = None;
-    for word in words.rev() {
-        if matches!(word, "class" | "struct" | "extension" | "actor" | "object") {
-            return next == Some(owner);
-        }
-        next = Some(word);
-    }
-    false
-}
-
-/// Only methods of the exported type and its Swift extensions can answer a source.
-/// `clean` has neither comments nor strings.
-pub(crate) fn find_method_params(
-    clean: &str,
-    owner: &str,
-    keyword: &str,
-    method_name: &str,
-) -> Option<String> {
+/// Returns the parameters of the method `<keyword> <method_name>(...)` one brace deep, so in the
+/// body of a type. `clean` has neither comments nor strings.
+pub(crate) fn find_method_params(clean: &str, keyword: &str, method_name: &str) -> Option<String> {
     let bytes = clean.as_bytes();
     let mut i = 0usize;
     let mut brace_depth = 0usize;
-    let mut top = 0;
-    let mut in_owner = false;
     while i < bytes.len() {
         match bytes[i] {
             b'{' => {
-                if brace_depth == 0 {
-                    in_owner = declares_type(&clean[top..i], owner);
-                }
                 brace_depth += 1;
                 i += 1;
             }
             b'}' => {
                 brace_depth = brace_depth.saturating_sub(1);
-                if brace_depth == 0 {
-                    top = i + 1;
-                }
                 i += 1;
             }
-            _ if in_owner && brace_depth == 1 && bytes[i..].starts_with(keyword.as_bytes()) => {
+            _ if brace_depth == 1 && bytes[i..].starts_with(keyword.as_bytes()) => {
                 let before_ok =
                     i == 0 || !(bytes[i - 1].is_ascii_alphanumeric() || bytes[i - 1] == b'_');
                 let after = i + keyword.len();

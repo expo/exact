@@ -1017,24 +1017,45 @@ fn compiled_replies_follow_their_window_and_login() {
     use std::rc::Rc;
 
     #[derive(Default)]
-    struct Echo;
+    struct Echo {
+        streams: std::cell::RefCell<Vec<exact_app::Stream<String>>>,
+    }
 
     impl Library for Echo {
-        fn call(self: Rc<Self>, _: &str, args: Vec<Value>, _: Vec<RawTable>) -> Answering {
-            Box::pin(async move { Ok(Answer::Value(args.into_iter().next().unwrap())) })
+        fn call(self: Rc<Self>, source: &str, args: Vec<Value>, _: Vec<RawTable>) -> Answering {
+            let stream = source == "transcript";
+            Box::pin(async move {
+                let Value::Text(text) = args.into_iter().next().unwrap() else {
+                    unreachable!()
+                };
+                if stream {
+                    let out = exact_app::Stream::<String>::open_for_current_call();
+                    out.push(text)?;
+                    self.streams.borrow_mut().push(out);
+                    return Ok(Answer::StreamDone);
+                }
+                if text == "probe" {
+                    let streams = self.streams.borrow();
+                    let closed = streams.iter().filter(|s| s.is_closed()).count();
+                    return Ok(Answer::Value(Value::Text(closed.to_string())));
+                }
+                Ok(Answer::Value(Value::Text(text)))
+            })
         }
     }
 
     extern "C" fn echo(_: *const abi::Platform) -> *const abi::Library {
         Box::leak(Box::new(exact_app::__private::library::<Echo>(
-            exact_app::__private::exports(&["echo"]),
+            exact_app::__private::exports(&["echo", "transcript"]),
             &[],
         )))
     }
 
     let world = World::local().with(true, &[
-        ("  action typeDraft", "  resource caption = echo(draftText) when draftText != \"\" as shape string else empty()\n"),
-        ("        button \"Sign out\"", "        text caption\n"),
+        ("  action typeDraft", r#"  resource caption = echo(draftText) when draftText != "" as shape string else empty()
+  resource feed = transcript(draftText) when draftText != "" && draftText != "probe" as shape string else empty()
+"#),
+        ("        button \"Sign out\"", "        text caption\n        text feed\n"),
     ]);
     let mut app = App::launch(&world);
     let libraries = crate::app_code::AppLibraries::linked(&[echo], "");
@@ -1050,14 +1071,15 @@ fn compiled_replies_follow_their_window_and_login() {
         app.turn();
         let mut replies = Vec::new();
         let deadline = Instant::now() + Duration::from_secs(10);
-        while replies.len() < 2 {
+        while replies.len() < 4 {
             let seen = app.signal.count();
             replies.extend(app.origin.libraries.answers());
-            if replies.len() < 2 {
+            if replies.len() < 4 {
                 assert!(Instant::now() < deadline, "only {} replies", replies.len());
                 app.signal.after(seen, deadline);
             }
         }
+        assert_eq!(replies.len(), 4);
         if account == support::ACCOUNTS[0] {
             late = replies;
             app.press(B, "sign-out");
@@ -1081,6 +1103,28 @@ fn compiled_replies_follow_their_window_and_login() {
                 app.engine(id).resource("caption").unwrap().as_str(),
                 Some(caption.as_str())
             );
+            assert!(app.engine(id).failed_resources().iter().any(|(name, reason)| {
+                name == "feed" && reason == "Streams of compiled code do not reach an account collection yet. Return one value from `transcript` or stream from a TypeScript dataActor."
+            }), "{:?}", app.engine(id).failed_resources());
+        }
+        // The next call on the library thread sees both stream cancellations.
+        post(app.engine(A), "draft", Some("probe"));
+        let deadline = Instant::now() + Duration::from_secs(10);
+        loop {
+            let seen = app.signal.count();
+            app.turn();
+            if app.engine(A).engine().resource_is_current("caption") {
+                assert_eq!(
+                    app.engine(A).resource("caption").unwrap().as_str(),
+                    Some("2")
+                );
+                break;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "the library did not answer the probe"
+            );
+            app.signal.after(seen, deadline);
         }
     }
 }

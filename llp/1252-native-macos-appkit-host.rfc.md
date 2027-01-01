@@ -2579,14 +2579,10 @@ the latest value through the same collection view (LLP 1279.000).
 An account collection shares its compiled libraries across windows.
 Number calls at the origin because window engines can issue the same
 ticket. Keep the original door capability for delivery under its login.
-Refuse calls to compiled streams until the door can check every sample
-and the account host can pace it on a display frame.
-
-Use the same exports to check account calls and select the local
-frame pump. Match the plan's calls to the methods of the exported
-type that code generation reads across Rust, Swift and Kotlin files.
-For callback APIs that can open a stream at run time, check each
-library the plan calls separately.
+An account view has no worker to receive a display callback. When
+a compiled source opens a stream, cancel it and answer the call once
+with a failure that names the source. A library can also export
+single-value sources, so decide on the open event for each call.
 
 The build reads the pinned tools in `EXACT_TS_TOOLS_DIR` or the shared
 `exact/ts-tools/esbuild-0.28.2-tsc-7.0.2` cache. On Apple Silicon macOS,

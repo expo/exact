@@ -102,11 +102,12 @@ pub(crate) fn parse_swift_export_header(text: &str) -> Result<ExportDecl, String
             "app.swift exports no source. Name one in exactExport, or remove app.swift.".into(),
         );
     }
+    let stream_sources = detect_swift_stream_sources(text, app_type.as_deref(), &sources);
     Ok(ExportDecl {
         app_type,
         sources,
         direct,
-        stream_sources: Default::default(),
+        stream_sources,
     })
 }
 
@@ -118,13 +119,12 @@ pub(crate) fn detect_swift_stream_sources(
     sources: &[String],
 ) -> std::collections::BTreeMap<String, crate::ir::StreamSourceIr> {
     let mut found = std::collections::BTreeMap::new();
-    let Some(owner) = app_type else { return found };
-    if sources.is_empty() {
+    if app_type.is_none() || sources.is_empty() {
         return found;
     }
     let clean = strip_swift_comments_and_strings(text);
     for source_name in sources {
-        if let Some(params_raw) = find_method_params(&clean, owner, "func", source_name) {
+        if let Some(params_raw) = find_method_params(&clean, "func", source_name) {
             let params = split_top_level(&params_raw, ',');
             if let Some(last) = params.last().map(|s| s.trim()).filter(|s| !s.is_empty()) {
                 if let Some((_, ty_part)) = last.split_once(':') {
