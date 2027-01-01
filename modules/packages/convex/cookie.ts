@@ -148,8 +148,9 @@ export function cookieAccount<Login extends unknown[]>(
     if (entering || id === own) return
     own = id
     page.end("")
-    // The first call can still return what `end` cancelled.
-    if (id) void page.resume().then(signedIn => signedIn || page.resume()).catch(() => {})
+    // The first call can still return what `end` cancelled. Ask again only for the same session.
+    const again = () => own === id && !unfit && page.resume()
+    if (id) void page.resume().then(signedIn => signedIn || again()).catch(() => {})
   }
 
   const auth: Auth<Login> = {

@@ -199,6 +199,7 @@ for (const place of places) {
     await press(second, 'Sign out');
     await signedOut(second);
     await signedOut(first);
+    await unmarked(second);
     expect(play.revoked).toEqual(['kit']);
     expect(await owner(place)).toBe(undefined);
     await first.reload();
@@ -242,6 +243,7 @@ test('a sign-out ends the session that the cookie has now', async () => {
   await elsewhere('robin');
   await press(page, 'Sign out');
   await signedOut(page);
+  await unmarked(page);
   await idle(page);
   expect(play.revoked).toEqual(['robin']);
   expect(await owner()).toBe(undefined);
@@ -333,6 +335,7 @@ test('a tab that has not heard of a sign-out does not undo it', async () => {
   await first.waitForFunction(name => localStorage.getItem(name) !== null, MARK);
   wait.release();
   await signedOut(first);
+  await unmarked(first);
   await idle(first);
   expect(play.revoked).toEqual(['kit']);
   expect(await owner()).toBe(undefined);
@@ -456,9 +459,12 @@ test('a session that the server has ended asks for the sign-in', async () => {
   await signIn(page, 'kit');
   await shows(page, 'for kit');
   play.sessions.clear();
+  const before = count(TOKEN);
   await page.reload();
   await shows(page, ENDED);
+  await idle(page);
   expect(await entry(page)).toBe(null);
+  expect(count(TOKEN)).toBe(before + 1);
   expect(errors).toEqual([]);
 }, 60_000);
 
@@ -614,6 +620,8 @@ for (const [state, steps] of Object.entries(TABLE)) {
       // An answer that comes long after its request changes nothing.
       play.late?.release();
       Object.assign(play, { ill: undefined, delay: 0 });
+      // A request that began since gets no answer either, and would keep the lock.
+      if (how === 'never') await context.clock.fastForward(15_000);
       if (well) await idle(page);
       const sockets = [];
       page.on('websocket', socket => sockets.push(socket.url()));
