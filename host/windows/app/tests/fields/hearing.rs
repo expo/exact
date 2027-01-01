@@ -132,6 +132,49 @@ fn a_key_that_the_field_leaves_is_not_heard_again() {
     assert_eq!(window.display.host.focus(), Some(secret));
 }
 
+/// The hint opens while the window waits for the page.
+#[test]
+fn an_escape_that_the_page_heard_closes_a_hint_before_the_dialog() {
+    let mut window = Window::open(
+        r#"component App:
+  state log = ""
+  action capture(k: string):
+    log = `${log}${k} `
+  action act:
+    log = ""
+  view:
+    column width=300:
+      button "Ask" testId="ask" commandfor="box" command="show-modal" height=32
+      text log testId="log"
+      dialog id="box" aria-label="Box" keycapture=capture:
+        input testId="note" aria-label="Note" width=200 height=32
+        button "Inside" testId="inside" height=32 press=act interestfor="tip"
+        text "About" id="tip" popover="hint"
+"#,
+    );
+    let hint = |window: &mut Window, seconds| {
+        let now = std::time::Duration::from_secs(seconds);
+        window.display.hint(now, true, true).is_some()
+    };
+    let open = |window: &Window| window.display.host.focused_field().is_some();
+    let bare = Held::default();
+    window.click("ask");
+    window.click("note");
+    assert_eq!(window.offer(Name("Escape"), bare), Offered::Heard);
+    let (x, y) = window.place("inside");
+    window.send(Input::Move(x, y));
+    assert!(!hint(&mut window, 1));
+    assert!(hint(&mut window, 2));
+    window.left("Escape", bare);
+    assert!(!hint(&mut window, 3));
+    assert!(open(&window));
+    // The next one closes the dialog.
+    assert_eq!(window.offer(Name("Escape"), bare), Offered::Heard);
+    window.left("Escape", bare);
+    assert!(!open(&window));
+    assert_eq!(window.log(), "Escape Escape");
+}
+
 #[test]
 fn a_shortcut_keeps_its_key_from_a_capture() {
     let mut window = Window::open(CAPTURE);
@@ -214,6 +257,61 @@ fn a_size_that_its_own_listener_changes_comes_to_rest() {
     window.display.host.press(widen).unwrap();
     assert_eq!(window.log(), "90x10 190x10");
     assert_eq!(window.log(), "90x10 190x10");
+}
+
+/// More elements than the eight reports that one input can cause.
+#[test]
+fn every_element_hears_its_first_size_from_one_input() {
+    let mut window = Window::open(
+        r#"component App:
+  state log = ""
+  action sized(name: number, w: number, h: number):
+    log = `${log}${name}:${w} `
+  view:
+    column width=300:
+      for i in range(12) key=i:
+        view width=(10 + i) height=5 resize=sized(i)
+      text log testId="log"
+"#,
+    );
+    // No other input follows the first one.
+    let log = window.display.host.text("log").unwrap();
+    let all: Vec<_> = (0..12).map(|i| format!("{i}:{}", 10 + i)).collect();
+    assert_eq!(log.trim(), all.join(" "));
+    assert_eq!(window.log(), log.trim());
+}
+
+/// Each size that one element hears gives the next one its size.
+#[test]
+fn a_chain_of_sizes_settles_within_one_input() {
+    let mut window = Window::open(
+        r#"component App:
+  state a = 10
+  state b = 10
+  state c = 10
+  state d = 10
+  action first(w: number, h: number):
+    b = w + 10
+  action second(w: number, h: number):
+    c = w + 10
+  action third(w: number, h: number):
+    d = w + 10
+  action widen:
+    a = 50
+  view:
+    column width=300:
+      view width=d height=5
+      view width=c height=5 resize=third
+      view width=b height=5 resize=second
+      view width=a height=5 resize=first
+      button "Widen" press=widen testId="widen" width=100 height=32
+      text `${b} ${c} ${d}` testId="log"
+"#,
+    );
+    let sizes = |window: &Window| window.display.host.text("log").unwrap();
+    assert_eq!(sizes(&window), "20 30 40");
+    window.click("widen");
+    assert_eq!(sizes(&window), "60 70 80");
 }
 
 #[test]

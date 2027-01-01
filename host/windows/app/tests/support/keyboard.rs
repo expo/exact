@@ -67,6 +67,7 @@ fn seeded_a_capture_takes_a_key_before_the_field_and_keeps_their_order() -> Resu
       button "Done" aria-keyshortcuts="Escape" press=done
       column keycapture=hear:
         input value=name input=rename aria-label="Name"
+      button "Next" press=done
       text `Heard ${log}.`
       text `Typed ${name}.`
 "#;
@@ -76,6 +77,7 @@ fn seeded_a_capture_takes_a_key_before_the_field_and_keeps_their_order() -> Resu
         const C: (usize, isize) = (0x43, 0x2e);
         const BACKSPACE: (usize, isize) = (0x08, 0x0e);
         const ESCAPE: (usize, isize) = (0x1b, 0x01);
+        const TAB: (usize, isize) = (0x09, 0x0f);
         let window = Window::open_dev(desktop, program)?;
         window.shows("Heard .");
         until("the field", || window.find("Name")).SetFocus()?;
@@ -90,6 +92,13 @@ fn seeded_a_capture_takes_a_key_before_the_field_and_keeps_their_order() -> Resu
         }
         window.shows("Heard a b c a Backspace done .");
         window.shows("Typed ac.");
+        // Tab moves the focus and is heard once.
+        key(editor, TAB)?;
+        window.shows("Heard a b c a Backspace done Tab .");
+        until("the focus to leave the field", || {
+            let focused = window.find("Next")?.CurrentHasKeyboardFocus().ok()?;
+            focused.as_bool().then_some(())
+        });
         window.close()
     }
     packaged(env!("CARGO_BIN_EXE_exact-windows-standard"), CAPTURE, check)

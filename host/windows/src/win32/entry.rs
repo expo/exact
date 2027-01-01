@@ -300,7 +300,7 @@ impl Port {
             System::Threading::INFINITE,
             UI::WindowsAndMessaging::{
                 GetMessageW, MsgWaitForMultipleObjectsEx, PeekMessageW, PM_REMOVE, QS_ALLINPUT,
-                WM_KEYFIRST, WM_KEYLAST, WM_QUIT,
+                QS_KEY, WM_KEYFIRST, WM_KEYLAST, WM_QUIT,
             },
         };
         while self.children.forms.as_ref().is_some_and(|f| f.waits()) {
@@ -310,7 +310,8 @@ impl Port {
                     return i32::from(msg.message != WM_QUIT);
                 }
             }
-            if MsgWaitForMultipleObjectsEx(0, null(), INFINITE, QS_ALLINPUT, 0) == WAIT_FAILED {
+            let others = QS_ALLINPUT & !QS_KEY;
+            if MsgWaitForMultipleObjectsEx(0, null(), INFINITE, others, 0) == WAIT_FAILED {
                 return -1;
             }
         }

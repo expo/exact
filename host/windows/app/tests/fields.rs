@@ -127,12 +127,17 @@ impl Window {
         self.display.host.field_text(self.node(name)).to_owned()
     }
 
-    fn down(&mut self, name: &str) -> (i32, i32) {
+    fn place(&self, name: &str) -> (i32, i32) {
         let node = self.node(name);
         let shown = self.display.host.presented().unwrap();
         let r = shown.controls.iter().find(|c| c.node == node).unwrap().rect;
-        self.send(Input::Down(r.x + 4, r.y + 4));
         (r.x + 4, r.y + 4)
+    }
+
+    fn down(&mut self, name: &str) -> (i32, i32) {
+        let (x, y) = self.place(name);
+        self.send(Input::Down(x, y));
+        (x, y)
     }
 
     fn click(&mut self, name: &str) {

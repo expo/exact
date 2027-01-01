@@ -449,10 +449,7 @@ impl Editor {
         control.finish_input(&window)?;
         let repeat = msg.lParam & (1 << 30) != 0;
         #[cfg_attr(not(feature = "copy-text"), allow(unused_mut))]
-        let mut message = match self.answer.get() {
-            Some(Offered::Heard) => port.targets.field_left(control.id, name, sample, repeat),
-            _ => port.targets.field_key(control.id, name, sample, repeat),
-        };
+        let mut message = self.left(port, control.id, name, sample, repeat);
         // A shortcut presses its button, which can save a file or copy text.
         #[cfg(feature = "copy-text")]
         if !repeat {
@@ -460,6 +457,21 @@ impl Editor {
         }
         port.post_field(message)?;
         Ok(true)
+    }
+
+    /// The message for a key that the editor leaves to the page, which may have heard it already.
+    fn left(
+        &self,
+        port: &Port,
+        field: Field,
+        key: &'static str,
+        held: crate::Held,
+        repeat: bool,
+    ) -> Message {
+        match self.answer.get() {
+            Some(Offered::Heard) => port.targets.field_left(field, key, held, repeat),
+            _ => port.targets.field_key(field, key, held, repeat),
+        }
     }
 
     /// Hold a key that the page hears before this field. True if the key now waits.
@@ -530,6 +542,17 @@ impl Editor {
         if !taken? {
             super::TranslateMessage(&msg);
             super::DispatchMessageW(&msg);
+            // A program can post keys. Those already in the queue are before the character of
+            // this one, which the editor needs first.
+            let mut typed = MSG::default();
+            let hwnd = Some(HWND(msg.hwnd));
+            while PeekMessageW(&mut typed, hwnd, WM_CHAR, WM_DEADCHAR, PM_REMOVE).as_bool() {
+                if typed.message == WM_QUIT {
+                    PostQuitMessage(typed.wParam.0 as i32);
+                    break;
+                }
+                DispatchMessageW(&typed);
+            }
         }
         Ok(())
     }
@@ -1090,10 +1113,7 @@ impl FieldHost for Window<'_> {
             locks: message_keys().locks,
             ..Default::default()
         };
-        let key = self
-            .port
-            .targets
-            .field_key(open.control.id, "Tab", held, false);
+        let key = (self.editor).left(self.port, open.control.id, "Tab", held, false);
         self.port.post_field(key)
     }
 

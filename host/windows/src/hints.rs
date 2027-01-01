@@ -58,8 +58,10 @@ impl Hints {
     pub(super) fn heed(&mut self, input: Input) -> Input {
         #[cfg(feature = "forms")]
         if let Input::Left(key, held, repeat) = input {
-            self.heed(Input::Stroke(key, held, repeat));
-            return input;
+            return match self.heed(Input::Stroke(key, held, repeat)) {
+                Input::Stroke(..) => input,
+                closed => closed,
+            };
         }
         self.pressed = matches!(input, Input::Down(..) | Input::Context(..));
         #[cfg(feature = "pointers")]
