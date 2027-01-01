@@ -1098,6 +1098,8 @@ pub unsafe fn exchange_origin_calls<T>(
     next: impl FnOnce(&mut T) -> Result<Batch, String>,
 ) -> Result<(), String> {
     let worker = raw.cast::<Worker>().as_mut().ok_or("missing app worker")?;
+    #[cfg(feature = "data-actor")]
+    engine(state).sync_auth_fence();
     #[cfg(any(
         exact_app_library,
         all(feature = "ibex-carrier", any(exact_app_http, test))

@@ -379,6 +379,11 @@ fn only_the_local_actor_reads_its_own_bearer() {
         let mut json: serde_json::Value =
             serde_json::from_slice(&fs::read(&manifest).unwrap()).unwrap();
         json["dataActor"] = serde_json::json!({"scope":"session-reset","sources":["statusCode"]});
+        if !account {
+            let notes = fs::read(root().join("apps/notes/release/app.json")).unwrap();
+            json["auth"] =
+                serde_json::from_slice::<serde_json::Value>(&notes).unwrap()["auth"].clone();
+        }
         fs::write(manifest, json.to_string()).unwrap();
         let entry = dir.join("app.contract");
         let source = fs::read_to_string(&entry).unwrap();
@@ -417,6 +422,51 @@ export async function statusCode(): Promise<number> {
             );
         } else {
             result.unwrap();
+            let manifest = contract::Manifest::read(dir).unwrap();
+            let refusal = admit_manifest(manifest, &plan, false, false, true, true)
+                .err()
+                .unwrap();
+            assert!(refusal.contains("Omit host packs"), "{refusal}");
         }
     }
+}
+
+#[test]
+fn a_served_collection_refuses_a_session_actor() {
+    let app = tempfile::tempdir().unwrap();
+    let dir = app.path();
+    fs::write(dir.join("app.json"), r#"{"app":{"id":"org.example.products","name":"Products"},"dataActor":{"scope":"session-reset","sources":["count"]}}"#).unwrap();
+    fs::write(
+        dir.join("app.ts"),
+        "export function count(): number { return 1 }",
+    )
+    .unwrap();
+    fs::write(
+        dir.join("app.contract"),
+        r#"type Product = { id: number }
+source products() -> Product[]:
+  url "https://products.example/items"
+collection items: Product key id from products():
+  order (id)
+component Products:
+  resource n = count() as shape number
+  view:
+    column:
+      text n
+      list virtualized=true height=240 estimated-item-height=48:
+        for item in items:
+          row height=48:
+            text item.id
+"#,
+    )
+    .unwrap();
+    let failure = compile_presented_app(dir, None, false)
+        .err()
+        .expect("served actor admitted");
+    assert!(
+        failure
+            .to_string()
+            .contains("On macOS use an origin collection"),
+        "{failure}"
+    );
 }

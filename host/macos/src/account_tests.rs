@@ -1344,7 +1344,7 @@ export async function visit(draft: string): Promise<number> {
             dir,
             Some(&compiled.map),
             &config,
-            true,
+            crate::select::Session::Account,
             release,
             None,
         )

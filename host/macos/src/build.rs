@@ -303,8 +303,16 @@ pub fn embedded_swift_mapped(
     if app.join("app.ts").is_file() {
         if exact_core_plan::has_app_sources(plan) {
             let widgets = exact_apple_tool::mac_widgets::select(app, plan)?;
-            crate::calls::compile_mapped(plan, app, map, &config, false, true, widgets.as_ref())
-                .map_err(|e| e.message)?;
+            crate::calls::compile_mapped(
+                plan,
+                app,
+                map,
+                &config,
+                crate::select::Session::Embedded,
+                true,
+                widgets.as_ref(),
+            )
+            .map_err(|e| e.message)?;
         }
     } else if app.join("app.ibc").is_file() {
         EmbeddedSwift::read_bytecode(&app.join("app.ibc"), plan)?;
@@ -387,14 +395,14 @@ fn compile_presentation(
     if preview.is_some() {
         let actor = manifest.data_actor();
         if !actor.is_empty() {
-            let (full, sites, origin, _) = compile_mapped_app(None, app_dir, inputs)?;
+            let (full, sites, origin, full_account) = compile_mapped_app(None, app_dir, inputs)?;
             let config = MacosAppConfig::load_mapped(app_dir, Some(&sites))?;
             let provider = crate::calls::compile_mapped(
                 &full,
                 app_dir,
                 Some(&sites),
                 &config,
-                origin.is_some(),
+                crate::select::Session::product(origin.is_some(), full_account.is_some()),
                 release,
                 None,
             )?;
@@ -705,7 +713,7 @@ fn build_compiled(
         app_dir,
         Some(&compiled.map),
         &config,
-        origin.is_some(),
+        crate::select::Session::product(origin.is_some(), compiled.account.is_some()),
         options.release,
         compiled.packages.declared_widgets(),
     )?;

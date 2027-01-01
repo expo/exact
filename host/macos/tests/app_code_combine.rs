@@ -794,10 +794,17 @@ async function join(): Promise<WebSocket> {
   })
   return open("room?ticket=" + new Uint8Array(ticket.body)[0])
 }
-export async function connect(): Promise<string> {
-  workspace = await open("workspace")
-  room = await join()
-  return "ready"
+export function connect(): AsyncIterator<string> {
+  let connected = false
+  return {
+    async next() {
+      if (connected) return { done: true as const, value: undefined }
+      workspace = await open("workspace")
+      room = await join()
+      connected = true
+      return { done: false as const, value: "ready" }
+    }
+  }
 }
 function read(socket: WebSocket): Promise<string> {
   return new Promise<string>(resolve => {

@@ -257,7 +257,7 @@ pub fn record_signing_plan(
             app_dir,
             Some(&map),
             &config,
-            origin,
+            crate::select::Session::product(origin, account.is_some()),
             options.release,
             packages.declared_widgets(),
         )?;

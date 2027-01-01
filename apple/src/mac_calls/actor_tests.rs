@@ -509,20 +509,6 @@ export function ordinary(step) { return step * 10 + (++count); }
     );
 
     // Queue the same answers at the collection boundary, then reset before delivery.
-    let plan = s.engine().unwrap().engine.shared_plan();
-    let exchange = |s: &mut Session, w: &mut Worker| unsafe {
-        exchange_origin_calls(
-            std::ptr::from_mut(w).cast(),
-            &plan,
-            s,
-            |s| &mut s.engine().unwrap().engine,
-            |s| {
-                s.settler()(s.engine()?);
-                s.ordinary_calls()
-            },
-        )
-        .unwrap();
-    };
     let (actor, ordinary) = save_with(&mut s, &mut w, &rx, true, &exchange);
     assert!(actor.starts_with("failed "), "{actor} / {ordinary}");
     assert_eq!(ordinary, "idle 61");
@@ -544,6 +530,8 @@ export function ordinary(step) { return step * 10 + (++count); }
         assert_eq!(save(s, w, rx, false).0, "idle 2");
     }
     press(&mut primary.0, "reset");
+    exchange(&mut other.0, &mut other.1);
+    assert!(!other.0.engine().unwrap().engine.sync_auth_fence());
     assert_eq!(app.auth_epoch(), 1);
     for (s, w, rx) in [&mut primary, &mut other] {
         pump(s, w);
@@ -1285,8 +1273,43 @@ fn read_status(s: &mut Session) -> String {
     text.join("")
 }
 
+fn exchange(s: &mut Session, w: &mut Worker) {
+    let plan = s.engine().unwrap().engine.shared_plan();
+    unsafe {
+        exchange_origin_calls(
+            std::ptr::from_mut(w).cast(),
+            &plan,
+            s,
+            |s| &mut s.engine().unwrap().engine,
+            |s| {
+                s.settler()(s.engine()?);
+                s.ordinary_calls()
+            },
+        )
+        .unwrap();
+    }
+}
+
+#[test]
+fn a_collection_iterator_guard_restarts_the_read() {
+    iterator_guard(exchange);
+    iterator_guard(|s, w| {
+        // The Mac host runs both pumps twice when the app also uses Swift modules.
+        for _ in 0..2 {
+            let pending = s.modules.get_or_insert_default();
+            let engine = &mut s.engine.as_mut().unwrap().engine;
+            assert!(pending.collect(engine, false).is_empty());
+            exchange(s, w);
+        }
+    });
+}
+
 #[test]
 fn an_iterator_guard_retires_the_worker_and_fences_other_windows() {
+    iterator_guard(|s, w| w.pump(s, false).unwrap());
+}
+
+fn iterator_guard(dispatch: fn(&mut Session, &mut Worker)) {
     let plan = contract::compile(GUARDED_READ).unwrap();
     let app = exact_core_engine::ExactApp::new(&plan);
     let module = compile_module(
@@ -1308,13 +1331,13 @@ export function notes() {
         .attach_app(app.clone(), true, || {});
     let pump = |s: &mut Session, w: &mut Worker| {
         rx.recv_timeout(std::time::Duration::from_secs(10)).unwrap();
-        w.pump(s, false).unwrap();
+        dispatch(s, w);
     };
-    worker.pump(&mut session, false).unwrap();
+    dispatch(&mut session, &mut worker);
     pump(&mut session, &mut worker);
     assert_eq!(read_status(&mut session), "ready/false/false");
     press_read(&mut session, "listen");
-    worker.pump(&mut session, false).unwrap();
+    dispatch(&mut session, &mut worker);
     pump(&mut session, &mut worker); // Open
     pump(&mut session, &mut worker); // Value
     assert_eq!(app.auth_epoch(), 1);
