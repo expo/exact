@@ -57,7 +57,9 @@ fn a_page_takes_changed_views_through_several_builds() {
             json!({"revision": "r-3", "paths": {"one": "regions/a.js", "two": "regions/b.js"}})
         );
     }
-    assert_eq!(third.views.answer("r-0"), None);
+    for revision in ["r-0", "r-4", "other-2", "r"] {
+        assert_eq!(third.views.answer(revision), None, "{revision}");
+    }
 }
 
 #[test]

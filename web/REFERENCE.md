@@ -766,11 +766,12 @@ named by its contents. Let browsers keep it for a year with
 not download it again. Send the file as the build wrote it: the page names its
 integrity, and the browser refuses a changed file.
 
-`exact dev web` splits the same shells, so the first page of a development
-build brings no other route's view either. A save that changes only views the
-open page has not loaded leaves the page alone: state, typed text and scroll
+`exact dev web` splits the same shells, and its first page leaves out the same
+views. A save that changes only views with files of their own, none of which the
+open page has loaded, leaves the page alone: state, typed text and scroll
 position stay, and the next visit draws the saved view. For example, with
-`/scores` open, this edit to another page keeps what you are doing:
+`/scores` open, this edit to another page whose view has its own file keeps what
+you are doing:
 
 ```text
 if page == "help":
@@ -778,8 +779,9 @@ if page == "help":
     text "Press Bump to count"   # edit this line, or add one below it
 ```
 
-The page reloads after a change to a view it has loaded, or to anything that
-every route runs, such as state, an action or the navigation around the views.
+The page reloads after a change to a view it has loaded, or to anything in the
+first script, such as state, an action, the navigation around the views or a view
+too small for a file of its own.
 An added element can also change a loaded view that comes later in the source,
 because elements are numbered in source order. An app whose views were too small
 to split when `exact dev` started keeps one script until you restart it.

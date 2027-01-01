@@ -12,8 +12,16 @@ use std::{
 #[derive(Clone, Debug)]
 pub(super) struct Views {
     paths: BTreeMap<String, String>,
-    /// The revisions whose pages differ from the served one in these addresses at most.
-    since: Vec<String>,
+    revision: String,
+    /// The first revision since which every published page differs from the served one in these
+    /// addresses at most.
+    since: String,
+}
+
+/// The run that published a revision, and its number in that run.
+fn published(revision: &str) -> Option<(&str, u64)> {
+    let (run, generation) = revision.rsplit_once('-')?;
+    Some((run, generation.parse().ok()?))
 }
 
 impl Views {
@@ -33,7 +41,8 @@ impl Views {
             });
         Some(Self {
             paths: paths.collect::<Option<_>>()?,
-            since: vec![revision.to_owned()],
+            revision: revision.to_owned(),
+            since: revision.to_owned(),
         })
     }
 
@@ -41,7 +50,8 @@ impl Views {
     pub(super) fn at(&self, revision: &str) -> Self {
         Self {
             paths: self.paths.clone(),
-            since: vec![revision.to_owned()],
+            revision: revision.to_owned(),
+            since: revision.to_owned(),
         }
     }
 
@@ -51,17 +61,18 @@ impl Views {
         if self.paths.keys().eq(before.paths.keys())
             && same_but_views((from, &before.paths), (to, &self.paths)).unwrap_or(false)
         {
-            self.since.splice(..0, before.since.iter().cloned());
+            self.since.clone_from(&before.since);
         }
     }
 
     /// The addresses for a page that shows `revision`, unless that page has to reload.
     pub(super) fn answer(&self, revision: &str) -> Option<String> {
-        let newest = self.since.last()?;
-        self.since
-            .iter()
-            .any(|r| r == revision)
-            .then(|| serde_json::json!({"revision": newest, "paths": self.paths}).to_string())
+        let (run, generation) = published(revision)?;
+        let (this_run, first) = published(&self.since)?;
+        let (_, newest) = published(&self.revision)?;
+        (run == this_run && (first..=newest).contains(&generation)).then(|| {
+            serde_json::json!({"revision": self.revision, "paths": self.paths}).to_string()
+        })
     }
 }
 

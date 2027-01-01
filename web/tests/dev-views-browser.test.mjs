@@ -1,7 +1,8 @@
 // `exact dev` splits the views of a client shell as a release does (LLP 1243.001 D6). The first
-// page brings no other view. A save that changes only views that the open page has not asked for
-// leaves the page as it is, with its state, and the next visit draws the saved view. A save that
-// changes anything that the page runs reloads it, so a page never mixes two builds.
+// page leaves out the views that have files of their own. A save that changes only views that the
+// open page has not asked for leaves the page as it is, with its state, and the next visit draws
+// the saved view. A save that changes anything that the page runs reloads it, so a page never mixes
+// two builds.
 import assert from 'node:assert/strict';
 import {afterAll, beforeAll, test} from 'bun:test';
 import {spawn} from 'node:child_process';

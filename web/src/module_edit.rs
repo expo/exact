@@ -112,6 +112,10 @@ impl Cache {
         self.last = (whole && site.route_loading.is_none()).then(|| (edit, copied(site)));
     }
 
+    pub(crate) fn forget(&mut self) {
+        self.last = None;
+    }
+
     /// The site of a build that differs from the last only in its module.
     pub(crate) fn reuse(
         &mut self,

@@ -858,14 +858,13 @@ pub(crate) fn split(
             }
         }
     }
-    let mut paths = templates.clone();
-    let sites = census.development.then(|| {
+    // No page runs this file, so it joins the others after their digests are taken.
+    let mut sites = Files::new();
+    if census.development {
         let table = serde_json::to_string(&census.sites).unwrap();
-        let mut file = Files::new();
-        paths.insert(SITES, chunk(&mut file, table));
-        file
-    });
-    let manifest = serde_json::to_string(&paths).unwrap();
+        templates.insert(SITES, chunk(&mut sites, table));
+    }
+    let manifest = serde_json::to_string(&templates).unwrap();
     let drawings = pressed(plan);
     let mouse = Mouse {
         event: drawings.in_control || plan.takes_mouse_record(),
@@ -1006,12 +1005,9 @@ pub(crate) fn split(
     if shell {
         manifest["client_shell"] = true.into();
     }
-    if let Some(mut file) = sites {
-        manifest["templates"][SITES] = format!("/{}", paths[SITES]).into();
-        files.append(&mut file);
-    }
     census.regions = Some(manifest);
     files.append(&mut region_files);
+    files.append(&mut sites);
     Ok(outcome)
 }
 

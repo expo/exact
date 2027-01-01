@@ -292,8 +292,6 @@ fn an_edit_updates_a_client_shell() {
             let (_, result) = app.built(None);
             let views = &result["regions"]["templates"];
             assert_eq!(views["page2"].is_string(), rows > 1, "{views}");
-            // The build after the first one no longer tries to split views this small.
-            app.built(None);
             for word in ["Welcome", "Good day", "Good night"] {
                 app.write("app.ts", &greet(word));
                 assert!(app.build().1, "{word} {rows}");

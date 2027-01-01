@@ -143,6 +143,14 @@ pub(crate) fn shared_constants<'a>(
     (declarations, names)
 }
 
+fn function_name(by_content: bool, at: usize, content: &[&str]) -> String {
+    if !by_content {
+        return format!("j{at}");
+    }
+    let digest = format!("{:x}", Sha256::digest(content.join("\0")));
+    format!("j{}", &digest[..12])
+}
+
 const FLAG_FACTORY: &str = "(k,$slot)=>";
 /// With fewer uses, a page with the shared handler is larger once compressed.
 const FLAG_USES: usize = 16;
@@ -279,24 +287,20 @@ impl ViewFunctions {
     }
 
     fn name(&self, at: usize, content: &[&str]) -> String {
-        if !self.by_content {
-            return format!("j{at}");
-        }
-        let digest = format!("{:x}", Sha256::digest(content.join("\0")));
-        format!("j{}", &digest[..12])
+        function_name(self.by_content, at, content)
     }
 
     fn intern(&mut self, params: String, body: String, view: bool) -> String {
-        let name = if view && self.by_content {
-            format!("jView{}", self.views)
-        } else {
-            self.name(self.bodies.len(), &[&params, &body])
-        };
         match self.interned.entry((params, body)) {
             Entry::Occupied(entry) => entry.get().clone(),
             Entry::Vacant(entry) => {
-                self.views += usize::from(view);
                 let (params, body) = entry.key();
+                let name = if view && self.by_content {
+                    format!("jView{}", self.views)
+                } else {
+                    function_name(self.by_content, self.bodies.len(), &[params, body])
+                };
+                self.views += usize::from(view);
                 self.bodies.push(view_function(&name, params, body));
                 entry.insert(name.clone());
                 name
