@@ -20,12 +20,14 @@ private func watchAccessFocus(_: some UIView) {}
 private func refreshPageTurn(_: some UIView) {}
 private func pagePressCompletion(_: some UIView, _: ExactSceneTarget) -> ((Bool) -> Void)? { nil }
 private func settlePageTurn(_: some UIView, _: Bool) {}
+private func settleControlKeys(_: some UIView, _: Bool) {}
 private func refreshListActions(_: some UIView, _: Revision?) {}
 private func settleListAction(_: some UIView, _: Bool) {}
 private func refreshAccessActions(_: some UIView, _: Revision) {}
 private func refreshAccessDetails(_: some UIView, _: Revision) {}
 private func refreshComboboxes(_: some UIView, _: Revision) {}
 private func refreshSpokenText(_: some UIView, _: Revision?) {}
+private func deferForSheetLayout(_: some UIView) -> Bool { false }
 private func settlingRotor(_: some UIView) -> Bool { false }
 private func flushOwnerLayout(_: some UIView, _: Revision) -> Bool { false }
 private func refreshUnpublishedPadding(_: some UIView) {}
@@ -107,7 +109,9 @@ extension SessionView {
         nextOpenFrame = nil
       }
     #endif
-    guard acknowledgement == nil, let session = session else {
+    // Taking a reply before UIKit measures the sheet would hold the window width
+    // until the presentation ends and we can acknowledge that revision.
+    guard acknowledgement == nil, let session, !deferForSheetLayout(self) else {
       drainImmediateCommands()
       rearmWakeIfClock()
       return
@@ -184,6 +188,7 @@ extension SessionView {
         if error.isEmpty { fieldCompletionInputsDrained(postedRuns) }
       #endif
       if error.isEmpty { applyFieldCommands(session, nil) }
+      if acknowledgement == nil { settleControlKeys(self, error.isEmpty) }
       #if RESIDENT
         if let opening, sequence == publication.sequence {
           nextOpenFrame = nil
@@ -266,6 +271,7 @@ extension SessionView {
       if finishCommands {
         settleSheetReturn(self, false)
         settlePageTurn(self, false)
+        settleControlKeys(self, false)
         completeModuleCommands(self, false)
         guard hatchSessionAlive(self, session) else { return }
       }

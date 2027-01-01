@@ -1,6 +1,10 @@
 import Foundation
 
-private final class Canvas {
+final class Canvas {
+  var ready = true
+  static func borrow(_ handle: OpaquePointer) -> Canvas {
+    Unmanaged<Canvas>.fromOpaque(UnsafeRawPointer(handle)).takeUnretainedValue()
+  }
   let streams = DispatchGroup()
   let drawing = NSLock()
   let resume = DispatchSemaphore(value: 0)
@@ -12,7 +16,7 @@ private final class BundleBytes {
   var data = Data()
 
   init(_ handle: OpaquePointer) {
-    canvas = Unmanaged<Canvas>.fromOpaque(UnsafeRawPointer(handle)).takeUnretainedValue()
+    canvas = Canvas.borrow(handle)
     canvas.streams.enter()
   }
 }
@@ -20,6 +24,7 @@ private final class BundleBytes {
 func exact_world_model_begin(
   _ canvas: OpaquePointer, _ place: UnsafePointer<UInt8>?, _ count: Int, _ limit: Int
 ) -> OpaquePointer? {
+  guard Canvas.borrow(canvas).ready else { return nil }
   precondition(limit == 96 << 20)
   let name = String(decoding: UnsafeBufferPointer(start: place, count: count), as: UTF8.self)
   precondition(["stage", "other"].contains(name))
@@ -42,8 +47,9 @@ func exact_world_model_append(_ handle: OpaquePointer, _ chunk: UnsafePointer<UI
   return file.data.count <= 3
 }
 
-func exact_world_model_finish(
+func exact_world_model_finish_with_clips(
   _ handle: OpaquePointer, _ load: Bool, _ context: UInt,
+  _ clip: (UInt, UnsafePointer<UInt8>?, Int, Double) -> Void,
   _ answer: (UInt, Bool, UnsafePointer<UInt8>?, Int) -> Void
 ) {
   precondition(!Thread.isMainThread)
@@ -60,6 +66,11 @@ func exact_world_model_finish(
     canvas.resume.wait()
   } else {
     precondition(file.data == (load ? Data([1, 2, 3]) : Data()))
+  }
+  if load {
+    for (name, seconds) in [("Left", 0.5), ("Look up ↑", 1.25), ("Right", 2.0)] {
+      Array(name.utf8).withUnsafeBufferPointer { clip(context, $0.baseAddress, $0.count, seconds) }
+    }
   }
   answer(context, load, nil, 0)
 }
@@ -108,6 +119,7 @@ private final class Download: URLProtocol {
 @main struct WorldModelsTests {
   @MainActor static func main() async {
     DispatchQueue.global().asyncAfter(deadline: .now() + 10) { exit(1) }
+    await checkModelCanvas()
     let policy = WorldModels.downloadConfiguration(.default)
     precondition(policy.timeoutIntervalForResource == 30)
     precondition(
@@ -149,6 +161,20 @@ private final class Download: URLProtocol {
     }
     precondition(replaced == 1 && world.streams.wait(timeout: .now()) == .success)
 
+    let clips = [
+      WorldModelClip(name: "Left", duration: 0.5),
+      WorldModelClip(name: "Look up ↑", duration: 1.25),
+      WorldModelClip(name: "Right", duration: 2),
+    ]
+    for url in [URL(string: "https://example.org/good"), nil] {
+      await withCheckedContinuation { done in
+        models.sendWithClips(canvas, place: "stage", url: url) { shown, list, error in
+          precondition(error == nil && shown == (url != nil))
+          precondition(list == (shown ? clips : []))
+          done.resume()
+        }
+      }
+    }
     let redirects = ["301", "302", "307", "308"].map { ($0, $0) }
     for (path, why) in [("missing", "404"), ("large.glb", "large.glb exceeds 96 MiB")] + redirects {
       await withCheckedContinuation { done in

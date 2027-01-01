@@ -125,6 +125,15 @@ const KINDS: &[Kind] = &[
         ..NOTHING
     },
     Kind {
+        name: "resource passed on, whose status is read there",
+        members: "  resource order = getOrder(\"7\") as shape Order else empty()\n",
+        owner: "      Show(order=§order)\n",
+        reader: "      Show(order=§order)\n",
+        injects: &[("order", "Order", "order")],
+        when: "§order.title != \"\"",
+        ..NOTHING
+    },
+    Kind {
         name: "mutation",
         members: "  state draft = \"\"\n  mutation saved as shape Saved\n  action save:\n    send saved = saveOrder(\"7\", draft)\n",
         owner: "      if pending(§saved):\n        text \"Saving\"\n      if failed(§saved):\n        text (failure(§saved)?.message ?? \"\")\n",
@@ -255,6 +264,9 @@ source saveOrder(id: string, title: string) -> Saved:
 /// Members of each kind, which no store is part of.
 const MORE: &str = "members Screen\n  state more = \"m\"\n  derive moreLong = more.length > 3\n  resource moreText = getText(more) as shape string else empty()\n  mutation moreSaved as shape string\n  action moreEdit(value: string):\n    more = value\n";
 
+/// Reads the status of the request that it is given.
+const SHOW: &str = "component Show(order: Order):\n  view:\n    column:\n      text order.title\n      if pending(order):\n        text \"Wait\"\n";
+
 fn form(text: &str, by_hand: bool) -> String {
     let mut out = String::new();
     let mut rest = text;
@@ -365,6 +377,8 @@ fn app(kind: &Kind, used: Use, screen: bool, by_hand: bool) -> Vec<(&'static str
         kind.reader
     );
     let reader = if reads { reader } else { String::new() };
+    let show = kind.owner.contains("Show(");
+    let reader = format!("{reader}\n{}", if show { SHOW } else { "" });
     let store = format!("store Desk():\n{}", kind.members);
     let store = if by_hand { String::new() } else { store };
     let routes = match (used, screen) {
@@ -417,6 +431,10 @@ fn app(kind: &Kind, used: Use, screen: bool, by_hand: bool) -> Vec<(&'static str
             let uses = match by_hand {
                 true => "use Order, Saved, Reader from \"./desk.contract\"\n",
                 false => "use Order, Saved, Reader, Desk from \"./desk.contract\"\n",
+            };
+            let uses = match show {
+                true => uses.replace("Reader", "Reader, Show"),
+                false => uses.to_owned(),
             };
             vec![
                 (

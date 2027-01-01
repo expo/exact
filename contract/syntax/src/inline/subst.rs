@@ -48,13 +48,13 @@ impl SubstitutionValue for Expr {
     }
 }
 
-/// A `refresh all` addresses the whole lifted resource. The other operations and the status reads
-/// address the member of their visit.
-/// For a row use remember the first such reference, including through a slot fill.
+/// A status read addresses the request for one visit or row. Record other operations
+/// on a row, even through a slot fill, so expansion can refuse them at the use.
 #[derive(Clone, Default)]
 pub(super) struct Resources {
     pub names: BTreeMap<String, String>,
-    /// The visit that owns the request, for each resource of a route's screen.
+    pub inputs: Option<Box<super::status::Inputs>>,
+    /// The visit ID or row key that owns each request.
     pub visits: BTreeMap<String, Expr>,
     pub row_operation: Option<std::rc::Rc<OnceCell<String>>>,
 }
@@ -104,19 +104,22 @@ impl<'m, T: SubstitutionValue> Subst<'m, T> {
     }
 
     pub(super) fn with_resources(mut self, resources: &'m Resources) -> Self {
-        if !resources.names.is_empty() {
+        if !resources.names.is_empty() || resources.inputs.is_some() {
             self.resources = Some(resources);
         }
         self
     }
 
-    fn resource_name(&self, name: &str) -> Option<&str> {
+    fn status_target(&self, name: &str) -> Option<&str> {
         if self.binders.iter().any(|(b, _)| b == name) {
             return None;
         }
-        let resources = self.resources?;
-        let root = resources.names.get(name)?;
-        if let Some(first) = &resources.row_operation {
+        self.resources?.names.get(name).map(String::as_str)
+    }
+
+    fn resource_name(&self, name: &str) -> Option<&str> {
+        let root = self.status_target(name)?;
+        if let Some(first) = &self.resources?.row_operation {
             first.get_or_init(|| name.to_owned());
         }
         Some(root)
@@ -378,12 +381,114 @@ pub(super) fn substituted<T: SubstitutionValue>(
     subst_expr(e, &mut Subst::new(map, records))
 }
 
+/// When a component rebuilds a record from one input, forward its
+/// fields directly. Only bypass reads of names. A computation can read
+/// the clock or spend list steps, so keep its evaluation and any let
+/// that shares it. Both constructors are checked at their own sites.
+fn repack<T: SubstitutionValue>(e: &Expr, s: &Subst<'_, T>) -> Option<Expr> {
+    fn read(arg: &Expr) -> Option<(&str, &str)> {
+        let Expr::NamedArg(_, value, _) = arg else {
+            return None;
+        };
+        let Expr::Member(base, field, _) = value.as_ref() else {
+            return None;
+        };
+        let Expr::Ident(name, _) = base.as_ref() else {
+            return None;
+        };
+        Some((name, field))
+    }
+
+    // Placement may already have bound the repeated input in a prop or derive.
+    let (body, binding) = match e {
+        Expr::Let {
+            name, value, body, ..
+        } => (body.as_ref(), Some((name, value.as_ref()))),
+        _ => (e, None),
+    };
+    let fields = match body {
+        Expr::Call(name, args, _) if s.records.contains(name) => args,
+        Expr::RecordUpdate { fields, .. } => fields,
+        _ => return None,
+    };
+    let (reader, _) = read(fields.first()?)?;
+    let source = match binding {
+        Some((bound, Expr::Ident(name, _))) if bound == reader => name.as_str(),
+        None => reader,
+        _ => return None,
+    };
+    let Replacement::Expr(input) = s.get(source)? else {
+        return None;
+    };
+    // Typed expansion needs the input ascription and the shape recorded
+    // at the original update span for Lean emission.
+    let Expr::Call(shape, values, _) = input else {
+        return None;
+    };
+    if !s.records.contains(shape) {
+        return None;
+    }
+    let (target, span, update) = match body {
+        Expr::Call(name, _, span) => (name, span, false),
+        Expr::RecordUpdate { base, span, .. } if matches!(base.as_ref(), Expr::Ident(name, _) if name == reader) => {
+            (shape, span, true)
+        }
+        _ => return None,
+    };
+    if !fields
+        .iter()
+        .skip(1)
+        .all(|field| read(field).is_some_and(|(base, _)| base == reader))
+    {
+        return None;
+    }
+    let mut by_name = std::collections::HashMap::with_capacity(values.len());
+    for (i, value) in values.iter().enumerate() {
+        let Expr::NamedArg(key, expr, _) = value else {
+            return None;
+        };
+        let mut root = expr.as_ref();
+        while let Expr::Member(base, ..) = root {
+            root = base;
+        }
+        if !matches!(root, Expr::Ident(..))
+            || by_name.insert(key.as_str(), (Some(i), expr)).is_some()
+        {
+            return None;
+        }
+    }
+    let mut args = if update {
+        values.to_vec()
+    } else {
+        Vec::with_capacity(fields.len())
+    };
+    for field in fields.iter() {
+        let Expr::NamedArg(name, _, at) = field else {
+            return None;
+        };
+        let (_, key) = read(field)?;
+        let arg = Expr::NamedArg(name.clone(), by_name.get(key)?.1.clone(), *at);
+        if update {
+            // Consume only the destination. A second write must reach the
+            // duplicate field check, while a swap still reads the original value.
+            let index = by_name.get_mut(name.as_str())?.0.take()?;
+            args[index] = arg;
+        } else {
+            args.push(arg);
+        }
+    }
+    Some(Expr::Call(target.clone(), args.into(), *span))
+}
+
 /// Substitute prop names by argument expressions. A curried handler
 /// `prop(args)` where the prop's argument is an action `f` or `f(a…)`
 /// becomes `f(a…, args)`.
 pub(super) fn subst_expr<T: SubstitutionValue>(e: &Expr, s: &mut Subst<'_, T>) -> Expr {
     if s.map.is_empty() && s.binders.is_empty() {
         return e.clone();
+    }
+    if let Some(record) = repack(e, s) {
+        return record;
     }
     match e {
         Expr::Ident(n, span) => match s.get(n) {
@@ -396,7 +501,7 @@ pub(super) fn subst_expr<T: SubstitutionValue>(e: &Expr, s: &mut Subst<'_, T>) -
         Expr::Call(n, args, span) => {
             if s.resources.is_some() && crate::scope::STATUS_CALLS.contains(&n.as_str()) {
                 if let [Expr::Ident(target, target_span), rest @ ..] = args.as_slice() {
-                    if let Some(lifted) = s.resource_name(target) {
+                    if let Some(lifted) = s.status_target(target) {
                         let mut values = vec![Expr::Ident(lifted.to_owned(), *target_span)];
                         values.extend(rest.iter().map(|arg| subst_expr(arg, s)));
                         values.extend(s.visit(target, None));
