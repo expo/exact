@@ -18,12 +18,19 @@ extension SessionView {
     }
   }
 
-  func applyRange(_ words: ArraySlice<(UInt32, UInt32)>, _ unsettled: Set<UInt32>) -> String {
+  func matchesRangeRevision(_ words: ArraySlice<(UInt32, UInt32)>) -> Bool {
+    let i = words.startIndex
+    return snapshot?.header.revision == (UInt64(words[i + 2].1) | UInt64(words[i + 3].1) << 32)
+  }
+
+  func applyRange(
+    _ words: ArraySlice<(UInt32, UInt32)>, _ unsettled: Set<UInt32>, checkedRevision: Bool = false
+  ) -> String {
     let i = words.startIndex
     let id = words[i].1
     let mode = words[i + 6].1
     guard mode == 0 || mode == 3 || mode == 4, !unsettled.contains(id),
-      snapshot?.header.revision == (UInt64(words[i + 2].1) | UInt64(words[i + 3].1) << 32),
+      checkedRevision || matchesRangeRevision(words),
       snapshot?.node(id)?.generation == words[i + 1].1,
       let field = views[id] as? any TextInputView, field.isFirstResponder
     else { return "unavailable" }

@@ -1,5 +1,13 @@
 import UIKit
 
+@MainActor func retiringSheet(_ host: SessionView, _ page: UIViewController) -> Bool {
+  guard let sheet = page.presentedViewController, sheet.sheetPresentationController != nil
+  else { return false }
+  return host.modals.isRetiring(sheet)
+}
+
+@inline(__always) private func finishSheetSelection(_: some UIView) {}
+
 @MainActor func presentedRouteView(_ host: SessionView) -> UIView? {
   guard let group = host.modals.order.last, let nav = host.modals.navigation[group],
     !host.modals.isRetiring(nav)
@@ -572,6 +580,7 @@ extension SessionView: UINavigationControllerDelegate, UISheetPresentationContro
     private func retiringDialog(_: UIViewController) -> Bool { false }
   #endif
   private func reconcileAfterModalRetirement() {
+    finishSheetSelection(self)
     guard snapshot != nil, !installing else { return }
     defer { retryPendingDialogs() }
     guard modals.needsEntryReconcile else { return presentWaitingModals() }

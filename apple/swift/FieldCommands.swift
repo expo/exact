@@ -2,6 +2,9 @@ import UIKit
 
 extension SessionView {
   // Concrete overloads are linked only for the commands the plan uses.
+  @inline(__always) private func holdSheetSelection<T>(_: T, _: UInt32, _: Set<UInt32>) -> Int? {
+    nil
+  }
   @inline(__always) private func applyEditorCommand<T>(_: T, _: UInt32) {}
   @inline(__always) private func applyWindowScheme<T>(_ argument: T) {}
   @inline(__always) private func replaceTextCommand<T>(_ batch: T) -> Bool { false }
@@ -30,6 +33,7 @@ extension SessionView {
   }
 
   @discardableResult func applyFocusCommand(_ kind: UInt32, _ argument: UInt32) -> Bool {
+    cancelSheetSelection(self)
     applyEditorCommand(kind, argument)
     applySurfaceCommand(self, kind, argument)
     if kind == 2 { return focusControlCommand(self, argument) }
@@ -72,7 +76,7 @@ extension SessionView {
     var explicit = false
     var start = commands.startIndex
     let unsettled = unsettledFields(self)
-    for index in commands.indices {
+    for index in commands.indices where index >= start {
       let (kind, argument) = commands[index]
       guard session == owner else { return true }
       let batch = commands[start...index]
@@ -81,6 +85,11 @@ extension SessionView {
       case 122...129: canvasCommand(self, kind, argument)
       case 1: applyWindowScheme(argument)
       case 2, 3, 60:
+        if kind == 2, let end = holdSheetSelection(commands[(index + 1)...], argument, unsettled) {
+          explicit = true
+          start = end
+          continue
+        }
         explicit = applyFocusCommand(kind, argument) || explicit
       case 16...47, 56, 101, Float.leastNormalMagnitude.bitPattern...:
         if !followReveal(batch) { revealElement(batch) }
@@ -136,3 +145,5 @@ private struct NoShareCommands {
 @inline(__always) private func motionCommand(_: some UIView, _: UInt32, _: UInt32) {}
 
 @inline(__always) private func restartWindow<T>(_: some UIView, _: T) -> Bool { false }
+
+@inline(__always) private func cancelSheetSelection(_: some UIView) {}
