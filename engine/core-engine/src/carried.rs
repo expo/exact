@@ -869,8 +869,6 @@ pub(super) fn pointer_target(
     node: u32,
     cursor: exact_schema::Cursor,
     pressable: bool,
-    #[cfg(all(exact_pointer_capture, exact_android_canvas, not(exact_host_appkit)))]
-    enclosing_contact: impl FnOnce() -> bool,
     sides: &mut exact_scene::Sides,
 ) {
     use exact_plan::{EventKind, NodesId};
@@ -901,11 +899,6 @@ pub(super) fn pointer_target(
         exact_schema::Cursor::Auto => "",
         _ => cursor.name(),
     };
-    #[cfg(all(exact_pointer_capture, exact_android_canvas, not(exact_host_appkit)))]
-    if flags[0] == 2 && flags[1] | flags[2] == 0 && enclosing_contact() {
-        // A capture-only child must leave a surrounding drag with its original holder.
-        return;
-    }
     let [down, motion, up, wheel, history] = flags;
     if down | motion | up | wheel | history != 0 || !cursor.is_empty() {
         let row = exact_scene::PointerTarget::new(node, down, motion, up, wheel, 0, 0);

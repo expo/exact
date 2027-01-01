@@ -152,6 +152,8 @@ const REVEAL_RESULTS: bool = cfg!(any(not(exact_core_product), exact_reveal_resu
 pub const SWIPE_TOGGLES: bool = cfg!(any(not(exact_core_product), exact_swipe_toggles));
 /// Whether this build sends the fields of an event record that only some apps read.
 pub const EVENT_FACTS: bool = cfg!(any(not(exact_core_product), exact_event_facts));
+/// A fixed plan with no capture listeners omits the capture route.
+pub const DOWN_CAPTURE: bool = cfg!(exact_pointer_capture);
 /// Whether a field gives an action its range and takes it back (LLP 1258.001 D3.2).
 const TEXT_RANGES: bool = cfg!(any(not(exact_core_product), exact_text_ranges));
 /// Whether an action can ask which elements are under a point.
@@ -1163,7 +1165,7 @@ impl Links {
                 .or_else(|| (routes && key == "command.stopPropagation").then_some(Lower::Metadata))
                 .or_else(|| metadata((apple || authored || matches!(host, AdmissionHost::AndroidCanvas | AdmissionHost::Gtk)) && matches!(key,
                     "handlers.event.pointerdown" | "handlers.event.pointermove" | "handlers.event.pointerup" | "handlers.event.pointercancel")))
-                .or_else(|| metadata(cfg!(exact_pointer_capture) && (apple || host == AdmissionHost::AndroidCanvas) && key == "handlers.event.pointerdowncapture"))
+                .or_else(|| metadata(DOWN_CAPTURE && (apple || host == AdmissionHost::AndroidCanvas) && key == "handlers.event.pointerdowncapture"))
                 // A list with `bind`, which the other hosts refuse, has it.
                 .or_else(|| metadata((apple || authored) && key == "handlers.event.delete"))
                 .or_else(|| metadata(appkit && (key == "timers.wait.2"

@@ -375,14 +375,19 @@ func macHasPointerTarget(_ snapshot: Snapshot, _ id: UInt32) -> Bool {
     return held === c
   }
 
-  private func captureListener(_ host: SessionView, _ hit: NSView) -> Listener? {
+  private func captureListener(_ host: SessionView, _ hit: NSView) -> (Listener, NSView)? {
     guard macDownCapture, let scene = host.snapshot else { return nil }
+    // A child can opt back into pointer events. Its ancestors still observe the down.
     for view in sequence(first: hit, next: \.superview) {
-      guard let box = view as? SceneBoxView, box.pointerTarget.captures,
-        let node = scene.node(box.nodeId)
+      let box = view as? SceneBoxView
+      guard
+        let id = box?.nodeId ?? macFormControlNodeId(view)
+          ?? macScrollDocumentContainer(view).flatMap(macScrollDocumentNode),
+        let row: ExactScenePointerTarget = scene.row(id, .pointertarget), row.down & 2 != 0,
+        macMounts(host, id, view), !scene.inert(id), let node = scene.node(id),
+        node.flags & SceneFlag.disabled == 0
       else { continue }
-      let listener = Listener(box, node)
-      if live(listener, host) != nil { return listener }
+      return (Listener(box, node), view)
     }
     return nil
   }
@@ -399,7 +404,7 @@ func macHasPointerTarget(_ snapshot: Snapshot, _ id: UInt32) -> Bool {
       node.flags & SceneFlag.disabled == 0, !scene.inert(id), !view.isHiddenOrHasHiddenAncestor
     else { return false }
     guard let row: ExactScenePointerTarget = scene.row(id, .pointertarget),
-      row.down != 0 || row.up & 1 != 0 || row.motion != 0
+      row.down & 1 != 0 || row.up & 1 != 0 || row.motion != 0
     else {
       track(false)
       return true
@@ -409,7 +414,7 @@ func macHasPointerTarget(_ snapshot: Snapshot, _ id: UInt32) -> Bool {
     c.slider = view
     held = c
     reach(host, c, event)
-    if row.down != 0 && captureListener(host, view) == nil {
+    if row.down & 1 != 0 && captureListener(host, view) == nil {
       post(host, c, view, .pointerdown, event, c.movement)
     }
     guard held === c else { return false }
@@ -526,7 +531,9 @@ func macHasPointerTarget(_ snapshot: Snapshot, _ id: UInt32) -> Bool {
       guard let hit = host.contentHit(at: event.locationInWindow) else { return false }
       // The engine runs both phases from one sample, even when the control cannot activate.
       let capture = captureListener(host, hit)
-      if let capture { post(host, capture, .pointerdown, event, MacMovement()) }
+      if let (listener, view) = capture {
+        post(host, listener, view, .pointerdown, event, MacMovement())
+      }
       guard let hit = hit as? SceneBoxView, !hit.isDisabled else { return false }
       let button = sequence(first: hit, next: \.enclosingBox).first {
         $0.isPressable && !$0.isDisabled && !$0.pointerEventsNone && !$0.isInert

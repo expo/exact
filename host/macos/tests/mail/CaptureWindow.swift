@@ -9,6 +9,7 @@ extension ExactMacAppDelegate {
     for (name, expected) in [
       ("leaf", "L"), ("border", " 80,25 "), ("move", "CD"), ("off", "CLD"),
       ("child", "CD"), ("none", "CD"), ("control", "D"), ("inert", ""), ("on", "BCD"),
+      ("range", "CD"), ("gain", "L"),
     ] {
       let before = log()
       guard let id = find(name), let view = host.views[id] else { fatalError("missing \(name)") }
@@ -18,13 +19,19 @@ extension ExactMacAppDelegate {
       }
       let rect = view.convert(view.bounds, to: nil)
       let point = NSPoint(x: rect.midX, y: rect.midY)
-      for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
-        window.sendEvent(
-          NSEvent.mouseEvent(
-            with: type, location: point, modifierFlags: [],
-            timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
-            context: nil, eventNumber: 1, clickCount: 1, pressure: type == .leftMouseDown ? 0.5 : 0)!
-        )
+      func mouse(_ type: NSEvent.EventType) -> NSEvent {
+        NSEvent.mouseEvent(
+          with: type, location: point, modifierFlags: [],
+          timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+          context: nil, eventNumber: 1, clickCount: 1, pressure: type == .leftMouseDown ? 0.5 : 0)!
+      }
+      // NSSlider reads the release inside mouseDown.
+      if view is SceneRangeView {
+        NSApp.postEvent(mouse(.leftMouseUp), atStart: true)
+        window.sendEvent(mouse(.leftMouseDown))
+      } else {
+        window.sendEvent(mouse(.leftMouseDown))
+        window.sendEvent(mouse(.leftMouseUp))
       }
       guard log() == before + expected else {
         fatalError("\(name) expected \(before + expected), heard \(log())")

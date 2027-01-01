@@ -31,4 +31,8 @@ component App:
         box width=160 height=50 pointerdown=down testId="inert"
       column pointerdowncapture=capture:
         button "On" width=160 height=50 pointerdown=down testId="on"
+      row:
+        column pointerdowncapture=capture:
+          input type="range" aria-label="Volume" pointerdown=down testId="range" width=160 height=28
+        input type="range" aria-label="Gain" pointerdowncapture=leaf testId="gain" width=160 height=28
       text log testId="log"

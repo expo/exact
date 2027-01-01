@@ -27,4 +27,6 @@ component App:
       box pointerup=release:
         box height=48 pointerdowncapture=down:
           text "Capture"
+      column pointerdowncapture=observe:
+        button "Shift" testId="shift" height=50 transform="translateY(10px)" pointerdown=identify("shift")
       text log testId="log"

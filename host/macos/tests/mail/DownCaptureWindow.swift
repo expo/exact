@@ -19,15 +19,24 @@ extension ExactMacAppDelegate {
     let first = card.convert(card.bounds, to: nil)
     for (index, expected) in [
       "card M I D P", "stop M P", "prevent M I D P", "off M I D", "plain M I",
+      "scroll", "pass P", "blocked", "group", "move D", "inside D",
     ].enumerated() {
       let point = NSPoint(x: first.midX, y: first.midY - CGFloat(index) * first.height)
-      for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
-        window.sendEvent(
-          NSEvent.mouseEvent(
-            with: type, location: point, modifierFlags: [],
-            timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
-            context: nil, eventNumber: 1, clickCount: 1, pressure: type == .leftMouseDown ? 0.5 : 0)!
-        )
+      func mouse(_ type: NSEvent.EventType) -> NSEvent {
+        NSEvent.mouseEvent(
+          with: type, location: point, modifierFlags: [],
+          timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+          context: nil, eventNumber: 1, clickCount: 1, pressure: type == .leftMouseDown ? 0.5 : 0)!
+      }
+      let down = mouse(.leftMouseDown)
+      let up = mouse(.leftMouseUp)
+      // The window can be inactive. Deliver an unclaimed click to its native responder.
+      if !window.isKeyWindow, let hit = host.contentHit(at: point) as? SceneControlView {
+        if !host.routePointer(down, from: window) { hit.mouseDown(with: down) }
+        if !host.routePointer(up, from: window) { hit.mouseUp(with: up) }
+      } else {
+        window.sendEvent(down)
+        window.sendEvent(up)
       }
       until(expected) { log() == expected }
     }

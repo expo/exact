@@ -977,7 +977,7 @@ fn three_listeners_hear_the_down_before_the_button() {
             );
         }
     };
-    // The five rows have the same height. The last two cannot be activated by accessibility.
+    // The rows have the same height. Some cannot be activated by accessibility.
     let card = wait("card", None);
     let (x, y) = card.center();
     let height = card.bounds.3 - card.bounds.1;
@@ -987,6 +987,12 @@ fn three_listeners_hear_the_down_before_the_button() {
         "prevent M I D P",
         "off M I D",
         "plain M I",
+        "scroll",
+        "pass P",
+        "blocked",
+        "group",
+        "move D",
+        "inside D",
     ]
     .into_iter()
     .enumerate()

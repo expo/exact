@@ -39,6 +39,23 @@ import UIKit
   view.removeGestureRecognizer(input)
 }
 
+// A disabled child can opt back into hit testing under a pointer-events="none"
+// ancestor. Keep it on the path without enabling the control.
+@MainActor func disabledCaptureHit(_ view: UIView, _ event: UIEvent?) -> Bool {
+  guard capturesDown(view), !view.isUserInteractionEnabled, !view.isHidden,
+    (event?.type ?? .touches) == .touches, let id = UInt32(exactly: view.tag)
+  else { return false }
+  for parent in sequence(first: view, next: \.superview) {
+    guard let observer = pointerInput(parent), observer.row.down & 2 != 0,
+      let host = observer.host, host.views[id] === view,
+      let scene = host.snapshot, let node = scene.node(id)
+    else { continue }
+    let effect: ExactSceneEffect? = scene.row(id, .effect)
+    return node.flags & SceneFlag.disabled != 0 && !scene.inert(id) && effect?.interactive != 0
+  }
+  return false
+}
+
 extension SessionView {
   func pointerGates(_ revision: SceneRevision, _ snapshot: Snapshot, _ gates: inout Set<UInt32>) {
     for row in revision.pointer_targets { gates.insert(row.node) }
@@ -56,7 +73,8 @@ extension SessionView {
   _ host: SessionView, _ snapshot: Snapshot, _ view: UIView, _ id: UInt32, _ enabled: Bool
 ) {
   guard enabled, let row: ExactScenePointerTarget = snapshot.row(id, .pointertarget),
-    (snapshot.row(id, .effect) as ExactSceneEffect?)?.interactive != 0
+    (capturesDown(view) && row.down & 2 != 0)
+      || (snapshot.row(id, .effect) as ExactSceneEffect?)?.interactive != 0
   else {
     detachPointer(view)
     return
@@ -150,7 +168,7 @@ extension SessionView {
       }
     }
     guard (holder ?? first) === self else { return nil }
-    return capture || row.down != 0
+    return capture || row.down & 1 != 0
   }
 
   override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent) {
