@@ -149,6 +149,8 @@ const changing = [
   ['column-count', 'columnCount', '', '3', '0', '2'],
   ['line-clamp', 'webkitLineClamp', '', '3', '-1', '2'],
   ['-webkit-text-stroke-width', 'webkitTextStrokeWidth', '', '4', '-1', '6'],
+  ['height', 'height', '', '40', '-1', '60'],
+  ['scale', 'scale', '', '0.5', '1 / 0', '2'],
 ];
 
 // Where the same line stands: in the view, in a part that opens later, or in a component.
@@ -168,6 +170,11 @@ const places = {
         for row in [1, 2] key=row:
           ${line(`n${i}`)}`,
   },
+  // A page with a gesture writes some styles through the helper of its motion.
+  gesture: {
+    state: '  state far = 0\n  action moved(dx: number, dy: number):\n    far = far + dx\n',
+    text: (i, line) => `        column pan=moved:\n          ${line(`n${i}`)}`,
+  },
   once: { uses: ['n'] },
   shared: { uses: ['n', '1'] },
 };
@@ -185,7 +192,7 @@ ${each(([, , , valid, invalid, later], i) => [['Valid', valid], ['Invalid', inva
   view:
     column:
       button "Show" press=show
-${state && '      text `${rows.length} rows`\n'}${each((_, i) => ['Valid', 'Invalid', 'Later']
+${source && '      text `${rows.length} rows`\n'}${each((_, i) => ['Valid', 'Invalid', 'Later']
     .map(name => `      button "${name} ${i}" press=set${name}${i}`).join('\n'))}
       if open:
 ${each((_, i) => `        text \`\${n${i}}\` testId="number-${i}"\n` +
@@ -211,7 +218,7 @@ for (const dev of [false, true]) {
           })];
         }), changing.map(([, property]) => property));
         expect(seen, place).toEqual(changing.map(([style, , , valid, , later]) => {
-          const unit = /opacity|index|weight|count|clamp/.test(style) ? '' : 'px';
+          const unit = /opacity|index|weight|count|clamp|scale/.test(style) ? '' : 'px';
           return ['1', valid, valid, later].map(n => [n, n + unit]);
         }));
       })));
