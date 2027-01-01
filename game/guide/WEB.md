@@ -425,8 +425,8 @@ component App:
 
 The list comes with the answer that says the model is drawn, in the order of the
 file. It is empty for a model with no animations and after `unloadModel`. A load
-that is refused leaves the old model in place, and its list too. [Android](SPATIAL.md#load-an-upload-into-a-running-renderer)
-returns the same list for a converted bundle at a direct HTTPS URL.
+that is refused leaves the old model in place, and its list too. [iOS, macOS and Android](SPATIAL.md#load-an-upload-into-a-running-renderer)
+return the same list for a converted bundle at a direct HTTPS URL.
 
 The game plays the one that the app names. The [animated
 preview](../fixtures/model-preview/animated/src/lib.rs) is a whole game for this
