@@ -109,9 +109,14 @@ fn a_scroller_that_reads_its_place_stays_inline() {
             "    list virtualized=true max-height=\"none\":\n      for i in [n] key=i:\n        text `${i}`\n",
         ),
         (
-            "a grouped list under a route",
-            "      column navigationKey=\"a\":\n        Box(n=1)\n        Box(n=2)\n",
-            "    list listStyle=\"inset-grouped\" height=90:\n      section:\n        text `${n}`\n",
+            "a grouped list with a value of the call on a row",
+            two,
+            "    list listStyle=\"inset-grouped\" height=90:\n      section:\n        row height=n:\n          text \"x\"\n",
+        ),
+        (
+            "a grouped list with a row that the call chooses",
+            two,
+            "    list listStyle=\"inset-grouped\" height=90:\n      section:\n        text \"x\"\n        if n > 1:\n          row:\n            text \"y\"\n",
         ),
         (
             "a safe area around the call",
@@ -619,7 +624,7 @@ fn children_lower_by_the_element_that_holds_them() {
     }
 }
 
-/// A route finds its scroller by id, and a grouped list in a route gives it its ground.
+/// A route finds its scroller by id, and takes the background of a grouped list through a call.
 #[test]
 fn the_scroller_of_a_route_stays_in_the_route() {
     let page = |route: &str, beside: &str| {
@@ -646,7 +651,7 @@ component App:
         ("", "", 2),
         (" navigationScroll=\"feed\"", "", 0),
         (" -exact-safe-area-ignore=\"container\"", "", 0),
-        ("", grouped, 0),
+        ("", grouped, 2),
     ] {
         let source = page(route, beside);
         let (plan, _) = accepted(&source);
@@ -1100,5 +1105,62 @@ component Feed(label: string):
             )
             .unwrap();
         }
+    }
+}
+
+/// The calls of `Box` that share a body in a native build and in a web build.
+fn shared_boxes(source: &str) -> [usize; 2] {
+    [false, true].map(|web| {
+        let (plan, _) = lowered_for(source, web);
+        let found = uses(&plan).into_iter().find(|(name, _)| *name == "Box");
+        found.map_or(0, |(_, calls)| calls)
+    })
+}
+
+/// A web page without routes keeps the sections of a copy as HTML, and no web list draws a swipe.
+#[test]
+fn a_grouped_list_shares_where_that_saves_bytes() {
+    let texts = "      section:\n        text name\n";
+    let rich = "      section:\n        header:\n          text name\n        row:\n          text \"Name\"\n          text name\n";
+    let grouped = "list height=90 listStyle=\"inset-grouped\":\n";
+    let slot = "      children\n";
+    let window = "list height=90 listStyle=\"none\" virtualized=true estimated-item-height=40:\n";
+    let section =
+        "          for n in range(9) key=n:\n            section:\n              text `${n}`\n";
+    let delete = "          for n in range(9) key=n:\n            row delete=drop(n):\n              text `${n}`\n";
+    let sections = grouped.replace(":\n", " virtualized=true estimated-item-height=40:\n");
+    for (list, body, children, routed, shared) in [
+        (grouped, texts, "", false, [2, 2]),
+        (grouped, texts, "", true, [2, 0]),
+        (grouped, rich, "", false, [2, 0]),
+        (grouped, rich, "", true, [2, 2]),
+        (
+            grouped,
+            slot,
+            "          section:\n            text \"x\"\n",
+            true,
+            [2, 2],
+        ),
+        (&sections, slot, section, false, [2, 2]),
+        (window, slot, delete, false, [2, 0]),
+    ] {
+        let call = match children {
+            "" => "        Box(name=\"a\")\n        Box(name=\"b\")\n".to_owned(),
+            _ => {
+                format!("        Box(name=\"a\"):\n{children}        Box(name=\"b\"):\n{children}")
+            }
+        };
+        let (routes, key) = match routed {
+            true => (
+                "routes nav:\n  home \"/\"\n",
+                " navigationKey=`${top(nav).id}`",
+            ),
+            false => ("", ""),
+        };
+        let declared = if children.is_empty() { "" } else { "  slot\n" };
+        let source = format!(
+            "{routes}component App:\n  state log = 0\n  action drop(n: number):\n    log = n\n  view:\n    column{key}:\n      column:\n{call}component Box(name: string):\n{declared}  view:\n    {list}{body}"
+        );
+        assert_eq!(shared_boxes(&source), shared, "{source}");
     }
 }

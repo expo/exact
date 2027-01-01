@@ -1052,7 +1052,7 @@ component Panel(title: string):
         children
 ```
 
-A build for any platform holds the body of `Panel` once for both uses. On native hosts, a row with `delete=` can share when every place that draws it treats it as a platform cell, or every place treats it as a card, and no use of the component has a part of a popover in its content. On the web, give the row a visible Delete button. A component whose whole view is a `list` holding only `children` can share one body for calls with sections and another for calls with ordinary rows. A grouped list can also share when it is the whole view, supplies its own sections of text rows and sits outside a route.
+A build for any platform holds the body of `Panel` once for both uses. On native hosts, a row with `delete=` can share when every place that draws it treats it as a platform cell, or every place treats it as a card, and no use of the component has a part of a popover in its content. On the web, give the row a visible Delete button. A component whose whole view is a `list` holding only `children` can share one body for calls with sections and another for calls with ordinary rows. The rules for a grouped list are below.
 
 A use gets a copy of its own when its content has a `list virtualized=true` or a component that has state and is copied itself. The keyed rows of a virtualized list are an exception, described below. A component directly in a `list` is copied unless the list has `listStyle="none"`. A native build also copies a component that has `children` in two places, if they are rows with the platform's look in only one of them, or if they are in different elements of the same `list`. If one of the places scrolls, it copies a use whose content has an element with a `position`, unless both places are directly in a `list` or a `scroll` and both or neither have a fixed height.
 
@@ -1112,14 +1112,42 @@ component Feed(title: string):
         children
 ```
 
-Each virtualized list needs `listStyle="none"` and an `estimated-item-height`. Put `children` inside the list. On the web the same [fixed views](#long-lists) can go beside `children` as beside a loop, in one arm or both. A list with a `class`, `display`, `scroll-snap-type`, `keep-mounted`, `bind`, `refresh` or a reorder handler is copied for each use, even with `display="block"`. Each use supplies one `for`, whose rows are a box, a text, an image, a link or a button. A use gets a copy of its own in these cases:
+Each virtualized list needs an `estimated-item-height` and a `listStyle`: `"none"` for rows of your own drawing, or a grouped style when each use supplies a `for` of `section`s. Put `children` inside the list. On the web the same [fixed views](#long-lists) can go beside `children` as beside a loop, in one arm or both. A list with a `class`, `display`, `scroll-snap-type`, `keep-mounted`, `bind`, `refresh` or a reorder handler is copied for each use, even with `display="block"`. Each use supplies one `for`, whose rows are a box, a text, an image, a link or a button. A use gets a copy of its own in these cases:
 
 - The row has a `position`, an offset, a `transform`, a `max-height`, or a `height` in percent.
 - The row has a computed `height`, and also a margin or a `min-height`, or the list has a border.
 
 A component with local state can be the row itself or appear just once inside the loop. The compiler expands the row so the list can measure it. The feeds still share their body unless the row owns a `mutation`, in which case each call gets a copy.
 
-One `if` can choose between two virtualized lists that each draw `children`. For example, set `scrollFollowEnd=true` on the list for a chat and leave it off the list for an inbox. Switching arms starts fresh rows with their initial state. To share the body, give both lists the same `estimated-item-height`, borders, padding, gaps, `scroll-start` and `scroll-restoration`. Otherwise each call keeps a copy. An `if` at the root needs four calls to share the component.
+A component can also hold a grouped list, around `children` or with sections of its own. Uses share it unless one of these applies:
+
+- A condition or an attribute in a section reads a prop. Text, `press`, `href` and `testId` can read props. Keep other choices in a state of the component.
+- A section holds a control or another component.
+- The list is a sidebar. A list around `children` also cannot have `compact`, `class`, `role` or `cardInset`.
+
+On the web, a list with sections of its own is shared where that makes the page smaller: in an app with routes when the sections hold more than text rows, and in a page without routes when they hold only text rows.
+
+A component that is itself a row of a platform-styled list is copied for each place that you write it. To keep one copy for many rows, write it once inside a `for` over the data:
+
+```contract
+type Person = { name: string, role: string }
+
+component App:
+  state people = [Person(name="Ada", role="Design"), Person(name="Lin", role="Sales")]
+  view:
+    list height=300 listStyle="inset-grouped":
+      section:
+        for person in people key=person.name:
+          PersonRow(person=person)
+
+component PersonRow(person: Person):
+  view:
+    row:
+      text person.name
+      text person.role color="-exact-secondary-label"
+```
+
+One `if` can choose between two virtualized lists that each draw `children`. For example, set `scrollFollowEnd=true` on the list for a chat and leave it off the list for an inbox. Switching arms starts fresh rows with their initial state. To share the body, give both lists the same `listStyle`, `estimated-item-height`, borders, padding, gaps, `scroll-start` and `scroll-restoration`. Otherwise each call keeps a copy. An `if` at the root needs four calls to share the component.
 
 If both lists can appear at once, each call keeps a copy. Build with `EXACT_FRAMING_CENSUS=1` to see the reason: `virtual-lists-differ` or `virtual-list-children-in-multiple-places`. A component that passes `children` through another component to the list can report `virtual-list-forwarded-children`.
 
