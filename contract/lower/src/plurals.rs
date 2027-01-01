@@ -208,18 +208,153 @@ const RULES: &[(&str, &[(&str, &str)])] = &[
     ),
 ];
 
+/// The ordinal rules of CLDR 49, for 1st and 2nd. A language that is not listed has only `other`.
+const ORDINAL_RULES: &[(&str, &[(&str, &str)])] = &[
+    ("bal fil fr ga hy lo mo ms ro tl vi", &[("one", "n = 1")]),
+    ("hu", &[("one", "n = 1,5")]),
+    ("es", &[("one", "n % 10 = 1,3 and n % 100 != 11")]),
+    ("af", &[("few", "n % 100 = 2..19")]),
+    ("ne", &[("one", "n = 1..4")]),
+    ("sv", &[("one", "n % 10 = 1,2 and n % 100 != 11,12")]),
+    ("be", &[("few", "n % 10 = 2,3 and n % 100 != 12,13")]),
+    ("uk", &[("few", "n % 10 = 3 and n % 100 != 13")]),
+    ("tk", &[("few", "n % 10 = 6,9 or n = 10")]),
+    ("kk", &[("many", "n % 10 = 6,9 or n % 10 = 0 and n != 0")]),
+    ("it lld sc vec", &[("many", "n = 8,11,80,800")]),
+    ("lij scn", &[("many", "n = 8,11,80..89,800..899")]),
+    (
+        "ka",
+        &[
+            ("one", "n = 1"),
+            ("many", "n = 0 or n % 100 = 2..20,40,60,80"),
+        ],
+    ),
+    (
+        "sq",
+        &[("one", "n = 1"), ("many", "n % 10 = 4 and n % 100 != 14")],
+    ),
+    (
+        "kw",
+        &[
+            ("one", "n % 100 = 1..4,21..24,41..44,61..64,81..84"),
+            ("many", "n % 100 = 5"),
+        ],
+    ),
+    (
+        "en",
+        &[
+            ("one", "n % 10 = 1 and n % 100 != 11"),
+            ("two", "n % 10 = 2 and n % 100 != 12"),
+            ("few", "n % 10 = 3 and n % 100 != 13"),
+        ],
+    ),
+    (
+        "bg",
+        &[
+            ("one", "n % 10 = 1 and n % 100 != 11"),
+            ("two", "n % 10 = 2 and n % 100 != 12"),
+            ("few", "n % 10 = 3,4 and n % 100 != 13,14"),
+        ],
+    ),
+    (
+        "mk",
+        &[
+            ("one", "n % 10 = 1 and n % 100 != 11"),
+            ("two", "n % 10 = 2 and n % 100 != 12"),
+            ("many", "n % 10 = 7,8 and n % 100 != 17,18"),
+        ],
+    ),
+    (
+        "kok mr",
+        &[("one", "n = 1"), ("two", "n = 2,3"), ("few", "n = 4")],
+    ),
+    (
+        "gd",
+        &[
+            ("one", "n = 1,11"),
+            ("two", "n = 2,12"),
+            ("few", "n = 3,13"),
+        ],
+    ),
+    (
+        "ca",
+        &[("one", "n = 1,3"), ("two", "n = 2"), ("few", "n = 4")],
+    ),
+    (
+        "az",
+        &[
+            ("one", "n % 10 = 1,2,5,7,8 or n % 100 = 20,50,70,80"),
+            (
+                "few",
+                "n % 10 = 3,4 or n % 1000 = 100,200,300,400,500,600,700,800,900",
+            ),
+            ("many", "n = 0 or n % 10 = 6 or n % 100 = 40,60,90"),
+        ],
+    ),
+    (
+        "gu hi",
+        &[
+            ("one", "n = 1"),
+            ("two", "n = 2,3"),
+            ("few", "n = 4"),
+            ("many", "n = 6"),
+        ],
+    ),
+    (
+        "as bn",
+        &[
+            ("one", "n = 1,5,7..10"),
+            ("two", "n = 2,3"),
+            ("few", "n = 4"),
+            ("many", "n = 6"),
+        ],
+    ),
+    (
+        "or",
+        &[
+            ("one", "n = 1,5,7..9"),
+            ("two", "n = 2,3"),
+            ("few", "n = 4"),
+            ("many", "n = 6"),
+        ],
+    ),
+    (
+        "cy",
+        &[
+            ("zero", "n = 0,7..9"),
+            ("one", "n = 1"),
+            ("two", "n = 2"),
+            ("few", "n = 3,4"),
+            ("many", "n = 5,6"),
+        ],
+    ),
+    (
+        "blo",
+        &[("zero", "n = 0"), ("one", "n = 1"), ("few", "n = 2..6")],
+    ),
+];
+
 type Rules = &'static [(&'static str, &'static str)];
 
-fn rules(locale: &str) -> Rules {
+fn rules(locale: &str, ordinal: bool) -> Rules {
     let tag = locale.to_ascii_lowercase();
     let language = tag.split('-').next().unwrap_or_default();
     [&tag, language]
         .iter()
         .find_map(|name| {
             let listed = |(names, _): &&(&str, Rules)| names.split(' ').any(|n| n == *name);
-            RULES.iter().find(listed)
+            match ordinal {
+                true => ORDINAL_RULES.iter().find(listed),
+                false => RULES.iter().find(listed),
+            }
         })
-        .map_or(&[("one", "n = 1")], |(_, rules)| rules)
+        .map_or_else(
+            || match ordinal {
+                true => &[][..],
+                false => &[("one", "n = 1")],
+            },
+            |(_, rules)| rules,
+        )
 }
 
 #[derive(Clone, PartialEq, Eq, PartialOrd, Ord)]
@@ -241,7 +376,7 @@ pub(crate) struct Arms<'a> {
 
 pub(crate) fn arms<'a>(key: &str, locale: &str, text: &'a str) -> Arms<'a> {
     // The loader refused every message that does not compile.
-    let Ok(Message::Match { arms, .. }) = compile_message(text) else {
+    let Ok(Message::Match { arms, ordinal, .. }) = compile_message(text) else {
         return Arms {
             texts: vec![(key.to_owned(), text)],
             ..Default::default()
@@ -266,7 +401,7 @@ pub(crate) fn arms<'a>(key: &str, locale: &str, text: &'a str) -> Arms<'a> {
         }
     }
     let mut missing = Vec::new();
-    for (category, rule) in rules(locale) {
+    for (category, rule) in rules(locale, ordinal) {
         match text(ArmKey::Category(category)) {
             Some(text) => arm(Test::Category(rule), category, text),
             None => missing.push(*rule),
