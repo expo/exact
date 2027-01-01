@@ -141,6 +141,9 @@ final class SessionView: UIView {
   var acknowledgement: Bool?
   var fill: (() -> Void)?
   func flushReports(finishedOnly: Bool) { fill?() }
+  var sample: (CGSize, UIEdgeInsets)?
+  var sampleResult: Int32 = 0
+  var takes = 0
   var refusals: [String] = []
   var events: [(UInt32, SceneNativeEvent)] = []
   var closes: [ExactSceneTarget] = []
@@ -173,6 +176,30 @@ extension DialogHost {
 final class TransitioningOwner: UIViewController {
   var fakeMoving = false
   override var isBeingPresented: Bool { fakeMoving }
+}
+
+struct ExactContentOwnerId {
+  let node: UInt32
+  let generation: UInt32
+}
+func exact_session_update_owner(
+  _: UnsafeMutableRawPointer, _: ExactContentOwnerId, _: UnsafeRawPointer?
+) -> Int32 { 0 }
+func usesOwnerKeyboard(_: SessionView) -> Bool { false }
+func watchOwnerEdge(_: UIView, changed: @escaping @MainActor () -> Void) {}
+
+extension SessionView {
+  var applyingRevision: Bool { false }
+  func sessionError() -> String { "sample refused" }
+  func submitControllerSample(
+    _: UIViewController, _ content: UIView, _: UInt32, _: UInt32, _: UnsafeMutableRawPointer,
+    safe: UIEdgeInsets, cover: Bool
+  ) -> Int32? {
+    guard !content.bounds.isEmpty else { return nil }
+    sample = (content.bounds.size, safe)
+    return sampleResult
+  }
+  func take(resizingDialog: Bool = false) { takes += 1 }
 }
 
 @MainActor func closeHeaderSearch(_ host: SessionView, _ id: UInt32) -> Bool { false }
@@ -242,19 +269,69 @@ struct DialogsMain {
 
   static func checkOpeningSheetLayout() {
     final class OpeningSheet: DialogHost.ContentController {
-      override var isBeingPresented: Bool { true }
+      var opening = true
+      weak var presenter: UIViewController?
+      override var isBeingPresented: Bool { opening }
+      override var presentingViewController: UIViewController? { presenter }
     }
-    let sheet = OpeningSheet()
-    sheet.modalPresentationStyle = .pageSheet
-    sheet.view = UIView(frame: CGRect(x: 0, y: 0, width: 653, height: 284))
-    var width: CGFloat = 951
-    sheet.report = { panel, _ in
-      width = panel.view.bounds.width
-      panel.lastLayout = (panel.view.bounds.size, panel.view.safeAreaInsets)
+    final class Presenter: UIViewController {
+      var finish: (() -> Void)?
+      override func present(
+        _ controller: UIViewController, animated: Bool, completion: (() -> Void)? = nil
+      ) {
+        (controller as! OpeningSheet).presenter = self
+        view.addSubview(controller.view)
+        finish = completion
+      }
     }
-    sheet.viewSafeAreaInsetsDidChange()
-    sheet.viewDidLayoutSubviews()
-    check(width == 653, "the first sheet layout left the window width for the next revision")
+    enum Layout: CaseIterable { case unchanged, refused, late, absent }
+    for layout in Layout.allCases {
+      let host = makeSheet()
+      let owner = Presenter()
+      let window = UIWindow(frame: UIScreen.main.bounds)
+      owner.view = host
+      window.rootViewController = owner
+      window.isHidden = false
+      defer { window.isHidden = true }
+      let sheet = OpeningSheet()
+      sheet.modalPresentationStyle = .pageSheet
+      sheet.view = UIView()
+      sheet.additionalSafeAreaInsets.bottom = 17
+      host.dialogues.controllers[1] = sheet
+      bindDialogOwner(host, sheet, 1)
+      host.dialogues.show(1, animated: false)
+      check(deferForSheetLayout(host), "the reply did not wait for a page sheet")
+      let size = CGSize(width: 653, height: 284)
+      sheet.view.bounds.size = .zero
+      sheet.viewDidLayoutSubviews()
+      check(host.takes == 0 && sheet.lastLayout == nil, "empty bounds released a reply")
+      if layout != .absent {
+        host.sampleResult = layout == .refused ? -1 : 0
+        sheet.view.bounds.size = size
+        if layout == .late {
+          sheet.opening = false
+          wait { host.sample != nil }
+        } else {
+          sheet.viewSafeAreaInsetsDidChange()
+          sheet.viewDidLayoutSubviews()
+        }
+        check(
+          host.sample?.0 == size,
+          "the first sheet layout left the window width for the next revision")
+        check(host.sample?.1 == sheet.view.safeAreaInsets, "the sheet lost its safe area")
+        if layout == .refused {
+          check(
+            host.refusals == ["sample refused"] && host.takes == 0,
+            "a refused sample released a reply")
+        } else {
+          check(host.takes == 1, "an unchanged sample stranded the reply: \(layout)")
+        }
+      }
+      sheet.opening = false
+      owner.finish?()
+      check(
+        host.takes == (layout == .refused ? 0 : 1), "wrong reply count at completion: \(layout)")
+    }
   }
 
   /// A sheet can be larger than its dialog. The dialog's surface continues through it.

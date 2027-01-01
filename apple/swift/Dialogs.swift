@@ -304,9 +304,6 @@ final class DialogHost: NSObject, UIPopoverPresentationControllerDelegate {
   }
   var waitingForRow: SheetOpener?
   var moving: Bool { controllers.values.contains { $0.isBeingPresented || $0.isBeingDismissed } }
-  var awaitingSheetLayout: Bool {
-    presented.keys.contains { (controllers[$0] as? ContentController)?.needsFirstLayout == true }
-  }
   /// No dialog is opening, closing or waiting to do so.
   var settled: Bool {
     !moving && pendingShowOrder.isEmpty && replacing.isEmpty
@@ -337,6 +334,7 @@ final class DialogHost: NSObject, UIPopoverPresentationControllerDelegate {
   class ContentController: UIViewController, UIGestureRecognizerDelegate {
     var modalPanel = false
     var opener: SheetOpener?
+    var deferredTake = false
     var lastLayout: (CGSize, UIEdgeInsets)?
     var report: ((ContentController, Bool) -> Void)?
     private var pending = false
@@ -955,6 +953,7 @@ final class DialogHost: NSObject, UIPopoverPresentationControllerDelegate {
           if let content = owner?.viewIfLoaded as? SceneContent {
             self.auditDialogInnerCover(content)
           }
+          if controller.deferredTake, let host = self.host { finishSheetLayout(host, controller) }
         }
       }
     } else if let alert = controller as? UIAlertController {
@@ -1369,6 +1368,8 @@ func retainDepartingDialogLayers(_ view: SessionView, replaced: [UInt32], animat
 ) {}
 @MainActor private func dialogMenuChanged(_: some AnyObject) {}
 @MainActor private func announceBanner(_: some UIView, _: UInt32) {}
+
+@MainActor private func finishSheetLayout(_: some UIView, _: DialogHost.ContentController) {}
 
 @MainActor private func bindDialogOwner(
   _: some UIView, _: DialogHost.ContentController, _: UInt32

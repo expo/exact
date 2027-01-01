@@ -1,5 +1,26 @@
 import UIKit
 
+@MainActor func deferForSheetLayout(_ host: SessionView) -> Bool {
+  let dialogs = host.dialogues
+  for id in dialogs.presented.keys {
+    if let sheet = dialogs.controllers[id] as? DialogHost.ContentController, sheet.needsFirstLayout
+    {
+      sheet.deferredTake = true
+      return true
+    }
+  }
+  return false
+}
+
+@MainActor func finishSheetLayout(_ host: SessionView, _ sheet: DialogHost.ContentController) {
+  // UIKit can finish presenting before a usable layout. Try the final bounds once.
+  sheet.report?(sheet, false)
+  if sheet.deferredTake {
+    sheet.deferredTake = false
+    host.take()
+  }
+}
+
 @MainActor func hasMeasuredDialog(_ host: SessionView) -> Bool {
   (host.dialogues.owner() as? DialogHost.ContentController)?.lastLayout != nil
 }
@@ -14,7 +35,6 @@ import UIKit
       let node = host.snapshot?.node(id), node.generation == generation,
       let content = controller.viewIfLoaded
     else { return }
-    let opening = controller.needsFirstLayout
     let result: Int32?
     if content.window == nil {
       // A covered sheet retains its allocation until UIKit releases its presenter.
@@ -34,9 +54,10 @@ import UIKit
       if result != nil { controller.lastLayout = (content.bounds.size, safe) }
     }
     guard let result else { return }
+    let deferred = controller.deferredTake
+    controller.deferredTake = false
     if result < 0 { return host.refuse(host.sessionError()) }
-    // Even an unchanged sample can release a reply that waited for the first layout.
-    if result > 0 || opening { host.take(resizingDialog: resizing) }
+    if result > 0 || deferred { host.take(resizingDialog: resizing) }
   }
 }
 

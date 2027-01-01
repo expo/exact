@@ -548,7 +548,8 @@ fn dialogs_update_disabled_in_place_and_retry_show_mid_transition() {
     let applier_src = fs::read_to_string(repo_root().join("apple/swift/Applier.swift")).unwrap();
     let anim_helpers = applier_helpers::extract_applier_animation_helpers(&applier_src);
     let dialogs_src = fs::read_to_string(repo_root().join("apple/swift/Dialogs.swift")).unwrap()
-        + &fs::read_to_string(repo_root().join("apple/swift/DialogPresentation.swift")).unwrap();
+        + &fs::read_to_string(repo_root().join("apple/swift/DialogPresentation.swift")).unwrap()
+        + include_str!("../../swift/DialogOwner.swift");
     let update_src = fs::read_to_string(repo_root().join("apple/swift/AlertUpdate.swift")).unwrap();
 
     let style = include_str!("../../swift/Style.swift");
@@ -628,6 +629,30 @@ fn dialogs_update_disabled_in_place_and_retry_show_mid_transition() {
             "if needsFirstLayout {",
             "if false {",
             "the first sheet layout left the window width for the next revision",
+        ),
+        (
+            "unchanged",
+            "if result > 0 || deferred {",
+            "if result > 0 {",
+            "an unchanged sample stranded the reply: unchanged",
+        ),
+        (
+            "late_sample",
+            "let deferred = controller.deferredTake",
+            "let deferred = controller.deferredTake && controller.isBeingPresented",
+            "an unchanged sample stranded the reply: late",
+        ),
+        (
+            "refused",
+            "return host.refuse(host.sessionError())",
+            "host.refuse(host.sessionError())",
+            "a refused sample released a reply",
+        ),
+        (
+            "completion",
+            "finishSheetLayout(host, controller)",
+            "",
+            "wrong reply count at completion: absent",
         ),
         (
             "disabled",

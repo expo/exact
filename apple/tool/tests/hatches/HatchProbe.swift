@@ -161,6 +161,10 @@ func stringBytes(_ body: (UnsafeMutablePointer<Int>) -> UnsafePointer<UInt8>?) -
   return String(decoding: UnsafeBufferPointer(start: ptr, count: count), as: UTF8.self)
 }
 
+@MainActor func deferForSheetLayout(_ host: SessionView) -> Bool {
+  host.dialogues.awaitingSheetLayout
+}
+
 final class DialogHost {
   func exposesLiveText(_: UInt32) -> Bool { false }
   var controllers: [UInt32: UIViewController] = [:]
@@ -189,6 +193,8 @@ final class SessionView: UIView {
   var hostStarted = true
   var nextOpenFrame: OpenPresentation?
   var hapticDrains = 0
+  let wake = Wake()
+  var fireWake: (() -> Void)?
   var session: UnsafeMutableRawPointer?
   var snapshot: Snapshot? = Snapshot()
   var acknowledgement: CFRunLoopObserver?
