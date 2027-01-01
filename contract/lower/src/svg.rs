@@ -593,7 +593,7 @@ impl Lowerer<'_> {
                     continue;
                 }
                 (Expr::Template(parts, _), None) if names => {
-                    if let Some(texts) = self.animation_template(parts, span, &[], &[]) {
+                    if let Some(texts) = self.animation_template(parts, span, None) {
                         for (text, at) in texts {
                             check(&text, at)?;
                         }
@@ -638,8 +638,7 @@ impl Lowerer<'_> {
         }
         if names {
             if let Expr::Template(parts, _) = body {
-                let params: Vec<_> = decl.params.iter().map(|p| p.name.as_str()).collect();
-                return self.animation_template(parts, body.span(), &params, args);
+                return self.animation_template(parts, body.span(), Some((decl, args)));
             }
         }
         None
@@ -651,8 +650,7 @@ impl Lowerer<'_> {
         &self,
         parts: &[TemplatePart],
         span: Span,
-        params: &[&str],
-        args: &[Expr],
+        bindings: Option<(&contract_syntax::FnDecl, &[Expr])>,
     ) -> Option<Vec<(String, Span)>> {
         let mut out = vec![(String::new(), span)];
         let mut chosen = false;
@@ -666,17 +664,20 @@ impl Lowerer<'_> {
                 }
                 TemplatePart::Expr(e) => e,
             };
-            let e = match e {
-                Expr::Ident(name, _) if !params.is_empty() => {
-                    args.get(params.iter().position(|p| *p == name)?)?
+            let e = match (e, bindings) {
+                (Expr::Ident(name, _), Some((decl, args))) => {
+                    args.get(decl.params.iter().position(|p| p.name == *name)?)?
                 }
                 _ => e,
             };
             let choices = match e {
-                Expr::Call(name, args, at) => self.chosen_calls(name, args, false).or_else(|| {
+                Expr::Call(name, args, at) => {
+                    // Enter a helper from the style, but never follow a cycle
+                    // through another helper body.
                     crate::keyframes::computed_string(e, &|key| self.fns.get(key).copied())
                         .map(|text| vec![(text, *at)])
-                }),
+                        .or_else(|| self.chosen_calls(name, args, bindings.is_none()))
+                }
                 _ => style_results(e)
                     .map(|result| {
                         let text = crate::values::constant_text(result)?;
@@ -684,19 +685,20 @@ impl Lowerer<'_> {
                     })
                     .collect::<Option<Vec<_>>>(),
             };
-            let Some(choices) = choices else {
-                if !out
-                    .iter()
+            let starts_word = || {
+                out.iter()
                     .all(|(s, _)| s.is_empty() || s.ends_with(char::is_whitespace))
-                {
+            };
+            let suffix = match parts.get(i + 1) {
+                Some(TemplatePart::Text(s)) => s.split(char::is_whitespace).next(),
+                None => Some(""),
+                _ => None,
+            };
+            let Some(choices) = choices else {
+                if !starts_word() {
                     return None;
                 }
-                let suffix = match parts.get(i + 1) {
-                    Some(TemplatePart::Text(s)) => s.split(char::is_whitespace).next()?,
-                    None => "",
-                    _ => return None,
-                };
-                match suffix {
+                match suffix? {
                     "" => (),
                     "s" | "ms" => {
                         for (s, _) in &mut out {
@@ -707,6 +709,20 @@ impl Lowerer<'_> {
                 }
                 continue;
             };
+            // A complete time cannot supply a name. Keep one time without
+            // replacing the name's source span or multiplying the choices.
+            if suffix == Some("")
+                && starts_word()
+                && choices
+                    .iter()
+                    .all(|(word, _)| exact_motion::word::time(word).is_some())
+            {
+                let (time, _) = choices.first()?;
+                for (s, _) in &mut out {
+                    s.push_str(time);
+                }
+                continue;
+            }
             if choices.len() > 1 {
                 if chosen || choices.len() > 64 {
                     return None;
