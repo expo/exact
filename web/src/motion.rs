@@ -546,13 +546,14 @@ impl Motion {
                 !plan.disabled_fieldsets().is_empty(),
             );
             for (choice, selected) in [
+                // Inside choices of `drag` and `rules`.
+                ("kneeRange", motion.knee_range),
                 // Inside a choice of `surface`.
                 ("drag", !motion.drags.is_empty()),
                 // Inside choices of `rules`.
                 ("knee", motion.cancel_press),
                 ("haptic", motion.swipe_haptic),
                 // Inside choices of `surface` and `percent`.
-                ("kneeRange", motion.knee_range),
                 (
                     "rules",
                     motion.cancel_press || motion.swipe_haptic || motion.knee_range,
