@@ -490,6 +490,15 @@ impl TerminalCompanion {
     }
 }
 
+/// The `ToggleEvent` of a popover that opened or closed.
+pub(crate) fn toggle_event(open: bool) -> exact_plan::Value {
+    let mut states = ["closed", "open"];
+    if !open {
+        states.reverse();
+    }
+    exact_plan::Value::record(states.map(exact_plan::Value::str).into())
+}
+
 /// Brings the menus that were shown up to date with those to show, and says whether the writing
 /// direction changed. An open menu that only moves is then the same menu and keeps its focus.
 pub fn turn(shown: &mut [Binding], next: &[Binding]) -> bool {
@@ -680,6 +689,11 @@ impl Binding {
     /// Whether the same live opener names the same menu. What the opener is called does not count.
     pub fn same_menu(&self, other: &Self) -> bool {
         (self.opener, self.root) == (other.opener, other.root)
+    }
+
+    /// Whether `node` opened it, and not a secondary click on `node`.
+    pub fn from_button(&self, node: u32) -> bool {
+        self.opener.node == node && self.anchor.is_none()
     }
 
     /// The node and the generation that take the focus back when this popover closes with it.
