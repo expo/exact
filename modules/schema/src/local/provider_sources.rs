@@ -327,7 +327,7 @@ pub(super) fn add_sources(
                     }
                     let host = target.as_str();
                     let mut reason = if matches!(target, Target::Linux | Target::Windows) {
-                        format!("{} needs a {host} implementation. Put compiled code in modules/{slug}/{host}/app.rs or share modules/{slug}/app.rs across hosts", schema.package_id)
+                        format!("{} needs a {host} implementation under modules/{slug}/{host}/app.rs or a shared entry in modules/{slug}/app.rs", schema.package_id)
                     } else {
                         format!("{} needs a {host} implementation under modules/{slug}/{host}/", schema.package_id)
                     };
