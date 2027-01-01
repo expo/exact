@@ -533,7 +533,6 @@ fn check_update_styles(
     plan: &Plan,
 ) -> Result<(), String> {
     use exact_core_plan::AdmissionSite;
-    use sha2::{Digest, Sha256};
 
     let (links, host) = contract::target_links("macos", plan);
     links.admit_update::<true, { u32::MAX }>(host, plan)?;
@@ -545,20 +544,26 @@ fn check_update_styles(
     if required.is_empty() {
         return Ok(());
     }
-    let own = fs::read(bootstrap.with_file_name("plan.bin")).map_err(|e| {
-        format!("Cannot check Mac styles ({e}). Supply the shipped .app or keep plan.bin beside delivery.json.")
+    let name = delivery::mac_plan_name(installed);
+    let own = fs::read(bootstrap.with_file_name(name)).map_err(|e| {
+        format!("Cannot check Mac styles ({e}). Supply the shipped .app or keep {name} beside delivery.json.")
     })?;
-    let digest = format!("host.macos.v1.plan:{:x}", Sha256::digest(&own));
-    if !installed.contains(&digest) {
-        return Err("Use plan.bin and delivery.json from the same shipped Mac app.".into());
+    if !installed.contains(&delivery::mac_plan_binding(name, &own)) {
+        return Err(format!(
+            "Use {name} and delivery.json from the same shipped Mac app."
+        ));
     }
-    exact_core_link::each_appkit_style(
-        &crate::bundle_plan::decode(&own)?,
-        false,
-        &mut |_, key| {
-            required.remove(key);
-        },
-    )?;
+    let shipped = if name == "origin.plan" {
+        use exact_plan::collection::{Admission, CollectionPlan};
+        CollectionPlan::decode(&own, Admission::Open)
+            .map_err(|e| e.to_string())?
+            .into_plan()
+    } else {
+        crate::bundle_plan::decode(&own)?
+    };
+    exact_core_link::each_appkit_style(&shipped, false, &mut |_, key| {
+        required.remove(key);
+    })?;
     if let Some(id) = required.values().min() {
         let location = AdmissionSite::Binding(*id)
             .style_location(plan)
@@ -1192,21 +1197,25 @@ fn build_compiled(
     } else {
         None
     };
+    if let Some(bytes) = &ibc {
+        fs::write(resources_dir.join("app.ibc"), bytes).map_err(|e| e.to_string())?;
+    }
+    let (plan_name, bytes) = match origin {
+        Some(envelope) => ("origin.plan", envelope),
+        None => ("plan.bin", compiled.plan_bytes.as_slice()),
+    };
     let delivery_json = crate::links::updates::record_host(
         delivery_json,
         &selected,
         &resources_dir,
-        (plan, &compiled.plan_bytes),
+        (plan, bytes),
         &vectors,
         is_update,
         app_code_digest.as_deref(),
     )?;
     apple_tool!("write Mac update manifest" =>
-        delivery::record(&resources_dir, delivery_json.as_deref(), "plan.bin",
-            &compiled.plan_bytes, ibc.as_deref(), None));
-    if let Some(bytes) = &ibc {
-        fs::write(resources_dir.join("app.ibc"), bytes).map_err(|e| e.to_string())?;
-    }
+        delivery::record(&resources_dir, delivery_json.as_deref(), plan_name,
+            bytes, ibc.as_deref(), None));
     if signed {
         let child = declared_helper.map(|path| contents_dir.join(path));
         signer.sign(

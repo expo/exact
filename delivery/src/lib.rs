@@ -454,6 +454,10 @@ fn feature_host(envelope: &BinaryEnvelope) -> Option<&'static FeatureHost> {
 /// Checks a manifest with its assets, which the receipt of an installed release leaves out.
 fn check_envelope(manifest: &BundleManifest, envelope: &BinaryEnvelope) -> Result<()> {
     check_needs(manifest, envelope)?;
+    #[cfg(any(target_os = "macos", target_os = "linux", windows))]
+    if envelope.linked_capabilities.contains(MAC_ORIGIN) {
+        check_mac_files(&envelope.linked_capabilities, manifest).map_err(Error::Envelope)?;
+    }
     let files = feature_host(envelope).map_or(&IOS_FILES[..], |host| host.files);
     let lacks = |file: &&HostFile| {
         let kept = file.kept && envelope.linked_capabilities.contains(file.feature);
@@ -657,14 +661,21 @@ impl FeatureHost {
     /// of the plan, and the name and digest of each other file. They are never a need.
     pub fn plan_files(&self, assets: &BTreeMap<String, Blob>) -> BTreeSet<String> {
         let names = self.files.iter().map(|file| file.asset);
-        let names = names.chain([self.asset]);
-        let digest = |name| Some((name, encode_hex(assets.get(name)?.sha256)));
-        let files = names.filter_map(digest);
-        let name = |(name, digest)| match name == self.asset {
-            true => format!("{}{digest}", self.plan),
-            false => format!("{}{name}#{digest}", self.plan),
-        };
-        files.map(name).collect()
+        let script = self.name == MAC_HOST && assets.contains_key("origin.plan");
+        names
+            .chain([self.asset])
+            .chain(script.then_some("app.ibc"))
+            .filter_map(|name| Some(self.binding(name, assets.get(name)?.sha256)))
+            .collect()
+    }
+
+    fn binding(&self, name: &str, digest: BlobDigest) -> String {
+        let digest = encode_hex(digest);
+        if name == self.asset {
+            format!("{}{digest}", self.plan)
+        } else {
+            format!("{}{name}#{digest}", self.plan)
+        }
     }
 }
 
@@ -709,7 +720,8 @@ pub const ANDROID_APP_CODE: &str = "host.android.v1.app-code#";
 /// The same for a Linux build.
 pub const LINUX_APP_CODE: &str = "host.linux.v1.app-code#";
 /// Bindings and tables compiled into the binary, and what a refusal calls them.
-const FIXED_TABLES: [(&str, &str); 9] = [
+const FIXED_TABLES: [(&str, &str); 10] = [
+    ("Mac collection layout", "host.macos.v1.collection#"),
     ("route settings", IOS_ROUTES),
     ("route settings", MAC_ROUTES),
     ("workspace Save binding", MAC_WORKSPACE_SAVE),
@@ -729,6 +741,51 @@ pub const MAC_HOST: &str = "host.macos.v1";
 /// The Mac host takes [`VECTORS`] from the release. `host.macos.v1.vectors` names its drawing
 /// code, which earlier binaries have too.
 pub const MAC_VECTORS: &str = "host.macos.v1.vectors-file";
+pub const MAC_ORIGIN: &str = "host.macos.v1.origin";
+
+/// A local collection carries its plan inside the envelope. No second plan can drift from it.
+pub fn mac_plan_name(capabilities: &BTreeSet<String>) -> &'static str {
+    if capabilities.contains(MAC_ORIGIN) {
+        "origin.plan"
+    } else {
+        "plan.bin"
+    }
+}
+
+#[cfg(any(target_os = "macos", target_os = "linux", windows))]
+fn check_mac_files(
+    installed: &BTreeSet<String>,
+    manifest: &BundleManifest,
+) -> std::result::Result<(), String> {
+    let [host, _] = &FEATURE_HOSTS;
+    let assets = &manifest.assets;
+    let files = manifest
+        .linked_capabilities
+        .iter()
+        .filter(|name| name.starts_with(host.plan));
+    if installed.contains(MAC_ORIGIN) != manifest.linked_capabilities.contains(MAC_ORIGIN)
+        || assets.contains_key("origin.plan") == assets.contains_key("plan.bin")
+        || !installed.contains(MAC_HOST)
+        || !manifest.linked_capabilities.contains(MAC_HOST)
+        || !assets.contains_key(mac_plan_name(installed))
+        || !assets.contains_key(VECTORS)
+        || !files.eq(&host.plan_files(assets))
+    {
+        return Err(format!(
+            "use linked_capabilities, {} and vectors.bin from the same Mac build",
+            mac_plan_name(installed)
+        ));
+    }
+    if installed.contains("host.macos.v1.core.ibex_carrier") && !assets.contains_key("app.ibc") {
+        return Err("the installed Mac app requires app.ibc".into());
+    }
+    Ok(())
+}
+
+pub fn mac_plan_binding(name: &str, bytes: &[u8]) -> String {
+    FEATURE_HOSTS[0].binding(name, sha256_bytes(bytes))
+}
+
 pub const MAC_PLAN: &str = "host.macos.v1.plan:";
 pub const ANDROID_HOST: &str = "host.android.v1";
 pub const ANDROID_PLAN: &str = "host.android.v1.plan:";
@@ -743,11 +800,18 @@ pub const FEATURE_HOSTS: [FeatureHost; 2] = [
         name: MAC_HOST,
         plan: MAC_PLAN,
         asset: "plan.bin",
-        files: &[HostFile {
-            feature: MAC_VECTORS,
-            asset: VECTORS,
-            kept: true,
-        }],
+        files: &[
+            HostFile {
+                feature: MAC_VECTORS,
+                asset: VECTORS,
+                kept: true,
+            },
+            HostFile {
+                feature: MAC_ORIGIN,
+                asset: "origin.plan",
+                kept: true,
+            },
+        ],
         starts_embedded: false,
     },
     FeatureHost {
@@ -787,7 +851,13 @@ pub fn plan_asset_names(manifest: &BundleManifest) -> impl Iterator<Item = &'sta
     FEATURE_HOSTS
         .iter()
         .filter(|h| h.target == manifest.target)
-        .map(|h| h.asset)
+        .map(|h| {
+            if h.name == MAC_HOST {
+                mac_plan_name(&manifest.linked_capabilities)
+            } else {
+                h.asset
+            }
+        })
         .chain(
             ["hello.plan", "origin.plan"]
                 .into_iter()

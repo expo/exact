@@ -653,11 +653,10 @@ pub unsafe extern "C" fn exact_delivery_check_plan(
     holder
         .perform(|session, _refusals| {
             let store = session.store();
-            let name = if cfg!(target_os = "macos") {
-                "plan.bin"
-            } else {
-                "hello.plan"
-            };
+            #[cfg(target_os = "macos")]
+            let name = store.mac_plan_name();
+            #[cfg(not(target_os = "macos"))]
+            let name = "hello.plan";
             let result = store.staged_asset(id, name).and_then(|plan| {
                 let bytes = plan.as_ref();
                 if accepts(bytes.as_ptr(), bytes.len()) {

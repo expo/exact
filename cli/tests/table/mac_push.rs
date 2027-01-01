@@ -467,3 +467,158 @@ fn restart(cancel: bool) {
         if cancel { "stayed" } else { "two windows" }
     );
 }
+
+#[test]
+#[ignore = "runs a signed update and two refused starts of an installed Mac collection"]
+fn mac_collection_update_keeps_records_through_recovery() {
+    let app = Scratch::new(&[]);
+    let dir = &app.0;
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let id = format!("org.example.rooms{}", std::process::id());
+    let config = json!({
+        "domain":id, "channel":"direct", "target":"macos-arm64",
+        "origin": format!("http://{}/update.json", listener.local_addr().unwrap()),
+        "runtime_abi":1, "plan_format":7, "schema_version":1
+    });
+    fs::write(dir.join("config.json"), config.to_string()).unwrap();
+    let manifest = json!({"app":{"id":id, "name":"Rooms"},
+        "host":{"macos":{"updates":{"expressions":"any"}}}});
+    fs::write(dir.join("app.json"), manifest.to_string()).unwrap();
+    let edit = |view: &str, script: &str, room: &str| {
+        fs::write(
+            dir.join("app.ts"),
+            format!("export function heading(): string {{ return \"{script}\" }}"),
+        )
+        .unwrap();
+        fs::write(
+            dir.join("app.contract"),
+            format!(
+                r#"type Room = {{ id: string, title: string }}
+collection rooms: Room key id origin:
+  order (id)
+component Rooms:
+  resource title = heading() as shape string
+  action add:
+    write rooms.add(Room(title="{room}"))
+  view:
+    column:
+      text "{view}"
+      if current(title):
+        text title testId="title"
+      button "Add room" press=add testId="add"
+      list virtualized=true height=200 estimated-item-height=48:
+        for room in rooms:
+          row height=48:
+            text room.title testId=room.title
+"#
+            ),
+        )
+        .unwrap();
+    };
+    let run = |line: &str| {
+        let args = line
+            .split_whitespace()
+            .map(String::from)
+            .collect::<Vec<_>>();
+        let out = exact_cli::run(&args, dir);
+        assert_eq!(out.verdict, Verdict::Pass, "{line}: {:?}", out.findings);
+    };
+    run("keys config.json --out private");
+    fs::copy(dir.join("private/delivery.json"), dir.join("delivery.json")).unwrap();
+    edit("Before", "One", "General");
+    run("build macos --release --out installed");
+    let launch = |probe: &str| {
+        let mut cmd = Command::new(dir.join("installed/Rooms.app/Contents/MacOS/Rooms"));
+        cmd.env("HOME", dir)
+            .env("CFFIXED_USER_HOME", dir)
+            .args(["--exact-background", "--exact-probe"])
+            .arg(dir.join(probe));
+        cmd
+    };
+    let check = |name: &str, expected: &[&str]| {
+        let data: Value = serde_json::from_slice(&fs::read(dir.join(name)).unwrap()).unwrap();
+        assert_eq!(data["script"]["missed"], json!([]), "{data}");
+        for text in expected {
+            assert!(
+                data["texts"].as_array().unwrap().contains(&json!(text)),
+                "{text}: {data}"
+            );
+        }
+    };
+    edit("After", "Two", "Random");
+    run("push macos --against installed/Rooms.app --keys private/release --commit second --sequence 2 --out origin");
+    let mut files = BTreeMap::from([(
+        "/update.json".into(),
+        fs::read(dir.join("origin/update.json")).unwrap(),
+    )]);
+    for blob in fs::read_dir(dir.join("origin/blobs")).unwrap() {
+        let file = blob.unwrap();
+        files.insert(
+            format!("/blobs/{}", file.file_name().to_str().unwrap()),
+            fs::read(file.path()).unwrap(),
+        );
+    }
+    listener.set_nonblocking(true).unwrap();
+    let record = dir.join(format!(
+        "Library/Application Support/{id}/ExactDelivery/record.json"
+    ));
+    let mut running = Running(
+        launch("installed.json")
+            .args([
+                "--exact-script",
+                "wait-for:title:10000;press:add;wait-for:General:10000",
+            ])
+            .spawn()
+            .unwrap(),
+    );
+    let deadline = Instant::now() + Duration::from_secs(30);
+    while !dir.join("installed.json").is_file() {
+        assert!(running.0.try_wait().unwrap().is_none() && Instant::now() < deadline);
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    check("installed.json", &["Before", "One", "General"]);
+    let deadline = Instant::now() + Duration::from_secs(30);
+    loop {
+        let boot: Value = serde_json::from_slice(&fs::read(&record).unwrap()).unwrap();
+        if boot["a"]["i"] == 2 {
+            break;
+        }
+        assert!(
+            running.0.try_wait().unwrap().is_none() && Instant::now() < deadline,
+            "{boot}"
+        );
+        serve_one(&listener, &files, false);
+    }
+    drop(running);
+    drop(listener);
+    let probe = |name: &str, steps: &str, expected: &[&str]| {
+        assert!(launch(name)
+            .args(["--exact-exit-after-probe", "--exact-script", steps])
+            .status()
+            .unwrap()
+            .success());
+        check(name, expected);
+    };
+    probe(
+        "updated.json",
+        "wait-for:title:10000;press:add;wait-for:Random:10000",
+        &["After", "Two", "General", "Random"],
+    );
+    for _ in 0..2 {
+        let refused = launch("refused.json")
+            .arg("--exact-origin-dir")
+            .arg(dir.join("config.json"))
+            .output()
+            .unwrap();
+        let message = String::from_utf8_lossy(&refused.stderr);
+        assert!(
+            !refused.status.success() && message.contains("origin refusal"),
+            "{message}"
+        );
+    }
+    probe(
+        "recovered.json",
+        "wait-for:title:10000;wait-for:Random:10000",
+        &["Before", "One", "General", "Random"],
+    );
+}

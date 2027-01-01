@@ -126,6 +126,7 @@ pub fn target_flags(plan: &CoreArchivePlan) -> Vec<&'static str> {
         (plan.app_download && plan.ibex_carrier, "exact_app_download"),
         // An account app keeps secrets too, and its door owns the carrier.
         (plan.app_secrets, "exact_app_secrets"),
+        (plan.mac_updates, "exact_origin_updates"),
     ]));
     flags
 }
@@ -204,7 +205,7 @@ pub fn build_target_origin_archive_with_options(
     timer: bool,
     plan: &CoreArchivePlan,
 ) -> Result<(PathBuf, String, String)> {
-    let selected = OriginArchive::for_envelope(envelope)?;
+    let selected = OriginArchive::for_envelope(envelope)?.with_updates(plan.mac_updates);
     let mut flags = target_flags(plan);
     let directory = target_directory(out, selected, timer, plan, &flags);
     let dir_str = directory

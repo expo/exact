@@ -990,3 +990,25 @@ fn a_local_collection_measures_native_views() {
         .unwrap();
     assert_eq!((field.width, field.height), (45., 90.));
 }
+
+#[test]
+fn a_mac_update_must_open_the_installed_collection_before_it_can_run() {
+    let source = CLOCK_FIXTURE.replace("  order (updatedAt desc)", "  order (id)");
+    let installed = clock_fixture(&source);
+    let check = |candidate: &[u8]| {
+        let mut links = OriginRegistry::core();
+        links.select_lists();
+        accepts_update(
+            Product::for_plan(&installed.plan, links),
+            &installed.envelope,
+            candidate,
+        )
+    };
+    let update = clock_fixture(&source.replace("Sample", "New sample"));
+    check(&update.envelope).unwrap();
+    assert!(check(&update.plan.plan().encode()).is_err());
+    let changed = clock_fixture(&source.replace("updatedAt", "createdAt"));
+    assert!(check(&changed.envelope).unwrap_err().contains("layout"));
+    let reordered = clock_fixture(CLOCK_FIXTURE);
+    assert!(check(&reordered.envelope).is_err());
+}

@@ -326,9 +326,23 @@ pub fn prepare(
     Ok(Some(bytes))
 }
 
+fn has_delivery_file(path: &Path) -> Result<bool> {
+    match fs::symlink_metadata(path) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(false),
+        Ok(_) if path.is_file() => Ok(true),
+        _ => Err(format!(
+            "Supply a readable file at {} or remove it to disable signed updates.",
+            path.display()
+        )
+        .into()),
+    }
+}
+
 fn read(app_dir: &Path) -> Result<Option<exact_delivery::DeliveryBootstrap>> {
     let path = contract::delivery_file(app_dir);
-    return_if!(!path.is_file() => Ok(None));
+    if !has_delivery_file(&path)? {
+        return Ok(None);
+    }
     let file = path.display();
     let raw = fs::read(&path)
         .map_err(|e| format!("read {file}: {e}; supply a readable delivery.json"))?;
@@ -710,7 +724,26 @@ pub fn record_mac_host<'a>(
     file_grants(caps, MAC_HOST, bundle, source)?;
     caps.extend(linked.into_iter().map(|name| format!("{MAC_HOST}.{name}")));
     let [host, _] = &FEATURE_HOSTS;
-    let files = [(host.asset, plan), (VECTORS, vectors)];
+    if caps.contains(exact_delivery::MAC_ORIGIN) {
+        if caps.contains("host.macos.v1.core.ibex_carrier") {
+            caps.insert(mac_plan_binding(
+                "app.ibc",
+                &fs::read(bundle.join("app.ibc"))?,
+            ));
+        }
+        let opened = crate::selection::open_collection(plan)?;
+        let layout = exact_engine_origin::installation_layout(&opened)?;
+        let clock = exact_engine_origin::ClockEntries::for_plan(&opened).bits();
+        let stamps = exact_engine_origin::notebook_write_stamps(&opened);
+        caps.insert(format!(
+            "{MAC_HOST}.collection#{}",
+            digest(format!("{layout} {clock} {stamps}"))
+        ));
+    }
+    let files = [
+        (exact_delivery::mac_plan_name(caps), plan),
+        (VECTORS, vectors),
+    ];
     caps.extend(
         host.plan_files(
             &files
@@ -732,11 +765,16 @@ pub(crate) fn check_ios(
     check_request(plan, key, missing, linked)
 }
 
+pub use exact_delivery::{mac_plan_binding, mac_plan_name};
+
 pub fn check_mac(
     plan: &exact_plan::Plan,
     app_dir: &Path,
     standalone: bool,
 ) -> Option<(&'static str, String)> {
+    if let Err(error) = has_delivery_file(&contract::delivery_file(app_dir)) {
+        return Some(("delivery.json", error.to_string()));
+    }
     let (key, missing) = if exact_core_plan::calls_command(plan, exact_core_plan::MAC_RELAUNCH) {
         ("command.relaunch", "To use relaunch() on macOS, add a signed delivery.json beside app.contract and build a standalone app.")
     } else {

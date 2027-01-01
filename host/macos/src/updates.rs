@@ -174,6 +174,32 @@ pub(super) fn emit_workspace_check(
     if !delivery {
         return;
     }
+    if selected.origin {
+        header.push_str(
+            "bool exact_origin_check_update(const uint8_t *, size_t, const uint8_t *, size_t);\n",
+        );
+        swift.push_str(include_str!(
+            "../../../apple/delivery/swift/StageCheck.swift"
+        ));
+        swift.push_str(
+            r#"
+func deliveryStageRefusal(_ plan: Data) -> String? { deliverySessionRefusal(plan) }
+func deliverySessionRefusal(_ plan: Data) -> String? {
+  guard let url = Bundle.main.url(forResource: "origin", withExtension: "plan"),
+    let installed = try? Data(contentsOf: url, options: .mappedIfSafe)
+  else { return "Cannot read the installed origin.plan." }
+  let accepted = installed.withUnsafeBytes { old in
+    plan.withUnsafeBytes { new in
+      exact_origin_check_update(old.bindMemory(to: UInt8.self).baseAddress, old.count,
+                                new.bindMemory(to: UInt8.self).baseAddress, new.count)
+    }
+  }
+  return accepted ? nil : "The update must keep the installed collection layout and links."
+}
+"#,
+        );
+        return;
+    }
     header.push_str("size_t exact_apple_check_update(const uint8_t *, size_t, const uint8_t *, size_t, uint8_t *, size_t);\n");
     swift.push_str(include_str!(
         "../../../apple/delivery/swift/StageCheck.swift"
@@ -323,7 +349,14 @@ extension SessionView {
     }
 }
 
-pub(super) fn emit(swift: &mut String, delivery: bool, ibex: bool, framed: bool, vectors: bool) {
+pub(super) fn emit(
+    swift: &mut String,
+    delivery: bool,
+    ibex: bool,
+    framed: bool,
+    vectors: bool,
+    origin: bool,
+) {
     if vectors {
         emit_vectors(swift, delivery);
     }
@@ -339,8 +372,26 @@ extension ExactMacAppDelegate {
   }
 }
 "#];
+        origin && delivery => [r#"
+private final class MacOriginSlot {}
+private let originKey = unsafeBitCast(MacOriginSlot.self, to: UnsafeRawPointer.self)
+@MainActor func macOriginPlanPath() -> String? {
+  if let app = NSApp.delegate as? ExactMacAppDelegate,
+    let path = objc_getAssociatedObject(app, originKey) as? String { return path }
+  return Bundle.main.path(forResource: "origin", ofType: "plan")
+}
+"#] else if origin { r#"
+func macOriginPlanPath() -> String? { Bundle.main.path(forResource: "origin", ofType: "plan") }
+"# } else { "" };
         true => ["@MainActor func loadMacLaunchPlan(_ app: ExactMacAppDelegate, embedded: Data) -> Data {\n"];
-        delivery => [r#"  if let host = DeliveryHost.launchBundled() {
+        delivery && origin => ["  if let path = DeliveryHost.originPlanPath(attachedTo: app",
+            if ibex { ", withScript: true, pinScript: app.pinBytecode" } else { "" },
+            r#") {
+    objc_setAssociatedObject(app, originKey, path as NSString, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
+    return embedded
+  }
+"#];
+        delivery && !origin => [r#"  if let host = DeliveryHost.launchBundled() {
     DeliveryHost.attach(host, to: app)
 "#,
             if ibex { r#"    if let pair = DeliveryHost.loadPlanAndAsset(attachedTo: app, planName: "plan.bin", assetName: "app.ibc") {
@@ -960,4 +1011,24 @@ fn signed_mac_updates_refuse_every_style_gap_in_target_admission() {
     let valid = contract::compile(&source(r#""-21474836.47%""#)).unwrap();
     let selected = crate::select::select_for_plan(&valid, &config, true);
     evaluator_features(&selected, &valid, true).unwrap();
+}
+
+#[test]
+#[cfg(unix)]
+fn a_delivery_path_that_cannot_supply_a_file_is_never_an_opt_out() {
+    let root = tempfile::tempdir().unwrap();
+    let file = root.path().join("delivery.json");
+    let plan = contract::compile("component App:\n  view:\n    text \"Rooms\"\n").unwrap();
+    let refuse = || {
+        let errors = crate::admit_plan(&plan, root.path(), false).unwrap_err();
+        assert!(
+            errors.iter().any(|r| r.message.contains("delivery.json")),
+            "{errors:?}"
+        );
+    };
+    std::fs::create_dir(&file).unwrap();
+    refuse();
+    std::fs::remove_dir(&file).unwrap();
+    std::os::unix::fs::symlink("missing", &file).unwrap();
+    refuse();
 }

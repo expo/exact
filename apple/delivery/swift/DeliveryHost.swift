@@ -513,6 +513,7 @@ public final class DeliveryHost: @unchecked Sendable {
     attachedTo owner: AnyObject,
     name: String = "origin.plan",
     withScript: Bool = false,
+    pinScript: ((Data) -> Void)? = nil,
     directory: URL = FileManager.default.temporaryDirectory,
     open: () -> DeliveryHost? = DeliveryHost.launchBundled
   ) -> String? {
@@ -523,18 +524,19 @@ public final class DeliveryHost: @unchecked Sendable {
       let plan = files[name]
     else { return nil }
     do {
-      let file: URL
+      let root = directory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+      try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false)
+      host.queue.sync { host.originDirectories.append(root) }
+      let file = root.appendingPathComponent("origin.plan")
+      try plan.write(to: file, options: .atomic)
       if withScript {
         guard let script = files["app.ibc"] else { throw Self.err("missing app.ibc") }
-        let root = directory.appendingPathComponent(UUID().uuidString, isDirectory: true)
-        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false)
-        host.queue.sync { host.originDirectories.append(root) }
-        try script.write(to: root.appendingPathComponent("app.ibc"), options: .atomic)
-        file = root.appendingPathComponent("origin.plan")
-      } else {
-        file = directory.appendingPathComponent("ExactDelivery-\(name)")
+        if let pinScript {
+          pinScript(script)
+        } else {
+          try script.write(to: root.appendingPathComponent("app.ibc"), options: .atomic)
+        }
       }
-      try plan.write(to: file, options: .atomic)
       return file.path
     } catch {
       NSLog("ExactDelivery: running the embedded release: %@", error.localizedDescription)

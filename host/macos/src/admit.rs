@@ -93,6 +93,8 @@ pub(crate) fn collection_product(
         "Remove beforeunload and cancelClose() from the macOS collection. They require a standalone app.");
     let Some(account) = account_origin::select(dir, collection)? else {
         let name = &collection.declaration().name;
+        reject_if!(collection.declaration().served.is_some() && contract::delivery_file(dir).is_file() =>
+            "Signed Mac updates require a device-local collection. Remove delivery.json or use a local origin.");
         let windows = exact_core_plan::native_tables::plan_uses_window_links(plan)
             || exact_core_link::plan_uses_open_window(plan)
             || !plan.route_windows.is_empty();
@@ -248,10 +250,7 @@ pub(super) fn plan_refusals(
     use exact_schema::{NodeType, PropId};
 
     let mut refusals = std::collections::BTreeMap::new();
-    if is_origin && contract::delivery_file(app_dir).is_file() {
-        let key = "delivery.json";
-        refusals.insert(key.to_owned(), keyed(key, "Mac signed updates require an app without collections. Remove delivery.json or move the collection out of this build."));
-    } else if let Some((key, message)) =
+    if let Some((key, message)) =
         exact_apple_tool::build::delivery::check_mac(plan, app_dir, !is_origin && !account)
     {
         refusals.insert(key.to_owned(), keyed(key, message));
