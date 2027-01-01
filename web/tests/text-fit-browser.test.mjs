@@ -276,3 +276,24 @@ test('a fitted paragraph grows past the panel at its limit and refits on resize'
     return [window.find('Last line'), window.find('Last line')];
   })).toEqual([true, false]);
 }));
+
+test('a minimum leaves room for padding and yields to a taller box', () => open('minimum', `component App:
+  state high = 96.1
+  action grow:
+    high = 160
+  view:
+    column width=200:
+      button "Grow" testId="to-grow" press=grow
+      text "a\\nb\\nc\\nd" white-space="pre-wrap" testId="lines" min-height="2lh" font-size=24 text-fit="shrink 75%"
+      text "a\\nb\\nc\\nd" white-space="pre-wrap" testId="relative" min-height="3rem" font-size=24 text-fit="shrink 75%"
+      text "a\\nb\\nc\\nd" white-space="pre-wrap" testId="fixed" height=160 min-height=40 font-size=24 text-fit="shrink 75%"
+      column height=160:
+        text "a\\nb\\nc\\nd" white-space="pre-wrap" testId="growing" flex-grow=1 min-height=40 font-size=24 text-fit="shrink 75%"
+      text "a\\nb\\nc\\nd" white-space="pre-wrap" testId="padded" box-sizing="border-box" padding=16 min-height=high flex-shrink=0 font-size=24 text-fit="shrink 75%"
+`, [], async page => {
+  await frames(page);
+  const cards = ['fixed', 'growing', 'padded', 'lines', 'relative'];
+  expect(await Promise.all(cards.map(id => size(page, id)))).toEqual([24, 24, 18, 24, 18]);
+  await press(page, 'grow');
+  expect(await size(page, 'padded')).toBe(24);
+}));

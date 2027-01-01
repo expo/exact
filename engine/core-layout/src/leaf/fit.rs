@@ -7,7 +7,7 @@ use alloc::{boxed::Box, rc::Rc, string::String};
 use core::cell::RefCell;
 use exact_core::{
     layout_seam::{FontSize, LayoutDriver, LayoutKind, MeasureFont, OwnedTextRun},
-    style_ir::{named::FontStart, ComputedStyle, StyleValue, TypographyRows},
+    style_ir::{named::FontStart, ComputedStyle, TypographyRows},
 };
 use exact_layout::{LayoutUnit, LeafFailure, LeafMetrics, MeasureLeaf};
 use exact_scene::text::line_offer;
@@ -182,6 +182,15 @@ impl FittingLeaf {
     /// and one more where the longest word is too wide at the authored size.
     fn shrunk_lines(&self, own: i32, room: Room) -> Result<Smaller, LeafFailure> {
         let width = room[0];
+        // When the lines at the limit made the box taller, fitting to their own
+        // height could enlarge the font again without changing the line count.
+        if room[1] != ANY && room[1] > self.target {
+            if let Some(text) = self.shrunk([width, self.target])? {
+                if text.drawn.units() == self.least && lines_at(&text.drawn, width)? >= room[1] {
+                    return Ok(Some(text));
+                }
+            }
+        }
         // A line at its own size may use the extra unit of `line_offer`. One at a smaller size
         // stays inside the box, so a host never breaks it again where it draws the text.
         let inside = (width - 1).max(0);
@@ -265,15 +274,14 @@ impl MeasureLeaf for FittingLeaf {
     }
     #[cfg(any(not(exact_core_product), exact_geometry_observers))]
     fn cuts_text(&self, room: [LayoutUnit; 2], ellipsis: bool) -> Result<bool, LeafFailure> {
-        let [width, height] = room.map(LayoutUnit::raw);
-        let shrunk = self.shrunk([width, height.min(self.target)])?;
+        let shrunk = self.shrunk(room.map(LayoutUnit::raw))?;
         let text = shrunk.as_deref().unwrap_or(&self.own);
         text.drawn.cuts_text(room, ellipsis)
     }
     fn measure(&self, known: [Option<LayoutUnit>; 2]) -> Result<LeafMetrics, LeafFailure> {
         let asked = &self.own.drawn.base.asked;
-        // The solver decides the height from the width alone. The settled box has both.
-        let height = asked.height.take().unwrap_or(ANY).min(self.target);
+        // The settled box can be taller when the parent assigns extra space.
+        let height = asked.height.take().unwrap_or(self.target);
         let shrunk = match known[0] {
             Some(width) => self.shrunk([width.raw(), height])?,
             None => None,
@@ -332,10 +340,7 @@ pub(super) fn shrinking(
         own: SizedText::new(base, typography, runs),
         start: style.text.start,
         least: grid_size(least),
-        target: match style.limits[0][1] {
-            StyleValue::Length(height) if height > 0 => height,
-            _ => ANY,
-        },
+        target: style.text_fit_height().unwrap_or(ANY),
         shrunk: Default::default(),
     }))
 }

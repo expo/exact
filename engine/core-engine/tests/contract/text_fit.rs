@@ -739,3 +739,36 @@ fn scroll_reaches_the_last_line_at_the_fit_limit() {
     present(&mut engine, &mut scene);
     assert_eq!(drawn(&mut engine, &scene, "card"), (24., [90., 144.]));
 }
+
+#[test]
+fn fitting_uses_the_content_height_and_respects_a_larger_box() {
+    for (style, expected) in [
+        ("min-height=40 height=160", 24.),
+        ("min-height=40 flex-grow=1", 24.),
+        ("min-height=48.1", 18.),
+        (r#"min-height=48 line-height="22px" width=100"#, 18.),
+        ("min-height=96 padding-top=16 padding-bottom=16", 19.203125),
+        (
+            r#"min-height=96 box-sizing="border-box" padding-top=16 padding-bottom=16"#,
+            18.,
+        ),
+        (
+            r#"min-height=96 box-sizing="border-box" border-top-width=32 border-style="solid""#,
+            18.,
+        ),
+        ("min-height=\"3rem\"", 18.),
+        ("min-height=\"25%\"", 24.),
+        ("min-height=\"2lh\"", 24.),
+    ] {
+        let source = format!(
+            r#"component App:
+  view:
+    column height=160 width=90:
+      text "abcdefghi-abcdefghi-abcdefghi-abcdefghij" testId="card" font-size=24 {style} flex-shrink=0 text-fit="shrink 75%"
+"#
+        );
+        let (mut engine, scene) = open_ios(&source).unwrap();
+        let card = drawn(&mut engine, &scene, "card");
+        assert_eq!(card.0, expected, "{style} {card:?}");
+    }
+}

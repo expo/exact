@@ -53,6 +53,10 @@ function fit(text){
       animation:'none',padding,width,height:'auto',minWidth:0,maxWidth:'none',minHeight:0,maxHeight:'none'},more);
     return copy;
   });
+  // A minimum in lh depends on the lines themselves. The word copy needs only
+  // its width, so use a zero line height there to detect that dependency.
+  copies[2].style.minHeight=text.style.minHeight;
+  copies[2].style.lineHeight=0;
   text.after(...copies);
   const copied=copies.map(copy=>[copy,...copy.querySelectorAll('*')]);
   const [shown,all,word]=copies.map(copy=>getComputedStyle(copy));
@@ -75,11 +79,18 @@ function fit(text){
     if(size<most)parts.forEach((part,i)=>write(part,'font-size',points[i]*pixels(size)/points[0]+'px'));
     return size;
   };
-  // The parent sizes the box by the text that fits its width. Then the height of the box counts.
-  const wide=draw(largest(most,'Infinity'));
-  // A positive minimum gives the lines a target even when the box can grow past it.
-  const target=style.minHeight.endsWith('px')&&parseFloat(style.minHeight);
-  draw(largest(wide,target||style.height));
+  // Size an automatic box from the lines that fit its minimum. A fixed or stretched
+  // box can have more room once the parent has laid it out.
+  const target=style.minHeight.endsWith('px')&&word.minHeight===style.minHeight&&parseFloat(style.minHeight);
+  const wide=largest(most,'Infinity');
+  const initial=draw(target?largest(wide,target):wide);
+  const height=style.height;
+  // At the limit the lines themselves can account for all the extra height.
+  if(!target||over(height,target)&&(initial!==least||over(height,shown.height))){
+    const final=largest(wide,height);
+    if(final===most&&initial<most)for(const part of parts)write(part,'font-size');
+    else draw(final);
+  }
   for(const copy of copies)copy.remove();
 }
 function refit(texts){
