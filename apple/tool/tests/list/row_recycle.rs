@@ -1165,10 +1165,24 @@ fn tablist_reuse() -> Result<()> {
     for key in ["leaving", "entering", "pairedIn", "pairedOut"] {
         assert_eq!(report[key], 0, "{report}");
     }
-    for key in ["retainedIn", "retainedOut", "textIn", "textOut"] {
+    for key in [
+        "retainedIn",
+        "retainedOut",
+        "textIn",
+        "textOut",
+        "pooledWrapper",
+    ] {
         assert_eq!(report[key], false, "{report}");
     }
-    for key in ["focused", "fieldOut", "fieldIn", "mounted"] {
+    for key in [
+        "focused",
+        "fieldOut",
+        "fieldIn",
+        "mounted",
+        "unnamed",
+        "newImage",
+        "flattened",
+    ] {
         assert_eq!(report[key], true, "{report}");
     }
     assert!(report["plain"].as_u64().unwrap() >= 3);

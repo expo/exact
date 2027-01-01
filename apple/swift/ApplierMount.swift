@@ -144,7 +144,8 @@ extension SessionView {
     #endif
   }
   func update(
-    _ id: UInt32, skipAccess: Bool = false, hold: (UIView) -> Bool = { _ in false },
+    _ id: UInt32, skipAccess: Bool = false, pool: Bool = true,
+    hold: (UIView) -> Bool = { _ in false },
     onViewSwap: () -> Void = {}
   ) {
     guard let snapshot = snapshot, let n = snapshot.node(id) else { return }
@@ -159,10 +160,10 @@ extension SessionView {
     applyViewlessHint(n, snapshot)
     switch presentationTier(n, snapshot) {
     case .nothing:
-      removePresentation(id, hold: hold)
+      removePresentation(id, pool: pool, hold: hold)
     case .layer:
       #if APPEARANCE
-        if views[id] != nil { removePresentation(id, hold: hold) }
+        if views[id] != nil { removePresentation(id, pool: pool, hold: hold) }
         let item = layers[id] ?? returningLayer(self, id) ?? takePooledLayer() ?? CALayer()
         suppressLayerActions(item)
         layers[id] = item
@@ -184,7 +185,7 @@ extension SessionView {
       #if ACCESSIBILITY
         type = separatorViewType(self, id, type)
         type = progressType(n) ?? type
-        if recreatesOnState(id) { remove(id) }
+        if recreatesOnState(id) { remove(id, pool: pool) }
       #endif
       type = keySurfaceType(self, n, type)
       #if TYPOGRAPHY
@@ -201,7 +202,7 @@ extension SessionView {
       if let held = views[id], Swift.type(of: held) != type || hatchBindingLost(self, id, held) {
         // A side row can change the view class without changing the node or its frame.
         onViewSwap()
-        remove(id)
+        remove(id, pool: pool)
       }
       #if APPEARANCE
         if layers[id] != nil && views[id] == nil { removePresentation(id) }

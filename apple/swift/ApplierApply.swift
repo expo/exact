@@ -558,7 +558,7 @@ extension SessionView {
       let prev = trackViews ? views[id] : nil
       let border = whole ? 0 : scrollBorder(views[id])
       joining(joins && !arriving.contains(id)) {
-        update(id, skipAccess: gated) { view in
+        update(id, skipAccess: gated, pool: tabs.canPool(id)) { view in
           #if APPEARANCE
             guard !view.subviews.isEmpty else { return false }
             wrappers.append((id, view))
@@ -781,7 +781,7 @@ extension SessionView {
     #if APPEARANCE
       for (id, view) in wrappers {
         removeEmptyMaterial(from: view)
-        detachView(id, view, pool: view.subviews.isEmpty)
+        detachView(id, view, pool: view.subviews.isEmpty && tabs.canPool(id))
       }
     #endif
     #if SCROLL || NOTES

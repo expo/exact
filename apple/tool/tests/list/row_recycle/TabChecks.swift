@@ -4,17 +4,17 @@ import UIKit
   guard host.accessibilityIdentifier == nil else { return }
   host.accessibilityIdentifier = "checking"
   Task { @MainActor in
-    func buttons() -> [String: UIControl] {
+    @MainActor func buttons() -> [String: UIControl] {
       var result: [String: UIControl] = [:]
       for case let button as UIControl in host.views.values {
         if let name = button.accessibilityLabel { result[name] = button }
       }
       return result
     }
-    func words() -> UIView? {
+    @MainActor func words() -> UIView? {
       host.views.values.first { ($0 as? UILabel)?.text == "Words" }
     }
-    func wait(_ name: String) async throws -> [String: UIControl] {
+    @MainActor func wait(_ name: String) async throws -> [String: UIControl] {
       let until = CACurrentMediaTime() + 20
       repeat {
         let current = buttons()
@@ -29,11 +29,28 @@ import UIKit
       let tabs = try await wait("One")
       let note = tabs["Note"]!
       let inList = words()!
+      guard let wrapper = inList.superview,
+        let image = host.views.values.first(where: {
+          $0 is UIImageView && $0.accessibilityLabel == "Card"
+        })
+      else { throw NSError(domain: "Missing wrapper or image", code: 1) }
+      let imageID = UInt32(image.tag)
+      tabs["Hide"]!.sendActions(for: .touchUpInside)
+      _ = try await wait("Hidden")
+      report["unnamed"] = !image.isAccessibilityElement && host.views[imageID] === image
       report["focused"] = note.becomeFirstResponder()
       tabs["One"]!.sendActions(for: .touchUpInside)
       let plain = try await wait("Rice")
       report["fieldOut"] = plain["Note"]! === note && note.isFirstResponder
       let outOfList = words()!
+      let card = host.views[imageID]
+      report["newImage"] = card !== image && card?.accessibilityLabel == "Card"
+      report["flattened"] = wrapper.window == nil && outOfList.window != nil
+      var reused = host.views.values.contains(wrapper)
+      while let box = host.takePooledView(type(of: wrapper)) {
+        if box === wrapper { reused = true }
+      }
+      report["pooledWrapper"] = reused
       let mounted = plain["Fixed"]!.window != nil && outOfList.window != nil
       plain["Rice"]!.sendActions(for: .touchUpInside)
       let again = try await wait("Two")
@@ -52,7 +69,7 @@ import UIKit
       else {
         throw NSError(domain: "Missing list", code: 1)
       }
-      func window(_ row: Int) async throws -> Set<UIControl> {
+      @MainActor func window(_ row: Int) async throws -> Set<UIControl> {
         list.setContentOffset(CGPoint(x: 0, y: row * 32), animated: false)
         let current = try await wait("Item \(row)")
         return Set(current.filter { $0.key.hasPrefix("Item ") }.values)
