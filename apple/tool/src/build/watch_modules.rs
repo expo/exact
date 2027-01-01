@@ -1,4 +1,4 @@
-//! Local Swift providers of the watch plan (LLP 1126.002 D9).
+//! Swift providers of the watch plan (LLP 1126.002 D9).
 use super::*;
 use exact_module_schema::{codegen, local, ModuleSchema, Target};
 use std::collections::BTreeMap;
@@ -22,7 +22,23 @@ impl Modules {
             return Ok(());
         }
         if !local::app_owned(id) {
-            return Err(String::new());
+            // Resolve precisely the slices selected by the plan. The watch SDK checks their
+            // Swift against the watch deployment target at link time.
+            let package = local::provider_interface(id);
+            let provider = native_views::local::apple_provider(app, Target::Ios, plan, id)
+                .map_err(|e| format!("{package} on watchOS: {}", e.message))?;
+            if !provider.schema.views.is_empty()
+                || provider.sources.is_empty()
+                || provider.temporary_files
+                || provider.picked_files
+            {
+                return Err(format!("{package} needs a phone view or file provider. Move this call to the phone entry."));
+            }
+            self.purposes.extend(provider.access.optional_purposes);
+            self.purposes.extend(provider.access.purposes);
+            self.providers
+                .insert(id.into(), (provider.schema, provider.sources));
+            return Ok(());
         }
         let slug = local::slug(id)?;
         let path = format!("modules/{slug}/watchos");
@@ -164,7 +180,7 @@ impl Modules {
             String::from("import Foundation\nimport ExactModules\nimport ExactAppModules\n");
         let mut cases = String::new();
         for (id, (schema, files)) in &self.providers {
-            let module = codegen::pascal_slug(id);
+            let module = codegen::pascal_slug(&schema.package_id);
             let provider = codegen::swift_provider(&module);
             let name = format!("Watch{module}");
             let slices: Vec<_> = schema.slices.iter().map(|s| s.name.as_str()).collect();
@@ -181,7 +197,9 @@ impl Modules {
             fs::write(&file, bindings)?;
             let mut sources = files.clone();
             sources.push(file);
-            compile(&name, &sources)?;
+            compile(&name, &sources).map_err(|why|Failure::check(format!(
+                "{} cannot build for watchOS. Move the call to the phone entry or supply a watchOS provider.\n{why}", schema.package_id
+            )))?;
             writeln!(imports, "import {name}").unwrap();
             writeln!(cases,"case {id:?}: return try await {module}Invoke(instance({module}Provider()), operation, context, bytes, publish)").unwrap();
         }

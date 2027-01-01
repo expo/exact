@@ -23,6 +23,30 @@ pub(super) fn swift_bindings(
     Ok(())
 }
 
+pub(in crate::build) fn apple_provider(
+    app: &Path,
+    target: Target,
+    plan: &Plan,
+    id: &str,
+) -> Result<local::AppleProvider, local::AppleAccessError> {
+    let schemas = (
+        exact_pkg_media::schema,
+        exact_pkg_notifications::schema,
+        exact_pkg_in_app_browser::schema,
+        exact_pkg_clipboard::schema,
+        exact_pkg_contacts::schema,
+        exact_pkg_device::schema,
+        exact_pkg_local_auth::schema,
+        exact_pkg_local_network::schema,
+        exact_pkg_location::schema,
+        exact_pkg_sign_in::schema,
+        exact_pkg_passkeys::schema,
+        exact_pkg_photos::schema,
+        exact_pkg_background::schema,
+    );
+    local::apple_provider(app, target, plan, id, &root(), schemas)
+}
+
 pub(super) fn resolve_packages(
     plan: &Plan,
     app: &Path,
@@ -43,22 +67,7 @@ pub(super) fn resolve_packages(
         .filter_map(|n| exact_core_link::reader::illustration(plan, &n).map(|pair| pair.0))
         .collect();
     for id in ids {
-        let schemas = (
-            exact_pkg_media::schema,
-            exact_pkg_notifications::schema,
-            exact_pkg_in_app_browser::schema,
-            exact_pkg_clipboard::schema,
-            exact_pkg_contacts::schema,
-            exact_pkg_device::schema,
-            exact_pkg_local_auth::schema,
-            exact_pkg_local_network::schema,
-            exact_pkg_location::schema,
-            exact_pkg_sign_in::schema,
-            exact_pkg_passkeys::schema,
-            exact_pkg_photos::schema,
-            exact_pkg_background::schema,
-        );
-        let mut provider = local::apple_provider(app, target, plan, id, &root(), schemas)?;
+        let mut provider = apple_provider(app, target, plan, id)?;
         let mut schema = provider.schema.clone();
         if schema.package_id == local::media::PACKAGE_ID {
             for view in &mut schema.views {

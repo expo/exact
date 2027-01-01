@@ -156,11 +156,7 @@ impl Loader<'_, '_> {
     pub(super) fn load_implicit_packages(&mut self) -> Result<(), Vec<crate::CompileError>> {
         if self.sources.manifest.is_none() {
             let mut clipboard = false;
-            if self
-                .root_given
-                .file_name()
-                .is_some_and(|name| name == "app.contract")
-            {
+            if self.root_given.ends_with("app.contract") {
                 if let Ok((manifest, bytes)) =
                     crate::Manifest::read_with_source_in(self.app_root, self.cx.policy.as_mut())
                 {
@@ -173,6 +169,10 @@ impl Loader<'_, '_> {
                     self.load_data_packages(&module, None, None)?;
                 }
                 self.load_compiled_packages(None)?;
+            } else if self.cx.page_target.as_deref() == Some("watchos")
+                && !self.app_root.join("watchos.ts").is_file()
+            {
+                self.load_compiled_packages(Some("watchos"))?;
             }
             let tags = self
                 .units
