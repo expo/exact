@@ -758,7 +758,32 @@ component App:
           text last
 ```
 
-- iOS also draws a native menu in a routed navigation bar (`header` `row role="group"` inside a `navigationKey`).
+On iOS, a button in a route’s native `header` can open its own menu. Put the menu beside the header in the same navigation entry. Give each action a `press` handler and use `popovertargetaction="hide"` to dismiss the menu.
+
+For an icon-only button, put `aria-label` on the button and let the bar size the symbol. The button already presents the image as decoration. Adding `aria-hidden`, `width` or `height` to the image makes the button custom, so the native bar cannot use it to open a menu.
+
+```contract
+routes nav:
+  home "/"
+component App:
+  state favorite = false
+  action toggleFavorite:
+    favorite = !favorite
+  view:
+    main:
+      for e in stack(nav) key=e.id:
+        column navigationKey=`${e.id}`:
+          header:
+            h2 "Event"
+            button popovertarget="event-detail-menu" popovertargetaction="show" aria-label="More":
+              image "symbol:ellipsis"
+          column id="event-detail-menu" popover="auto" role="menu" aria-label="Event actions":
+            button role="menuitem" press=toggleFavorite popovertarget="event-detail-menu" popovertargetaction="hide":
+              text (favorite ? "Remove from favorites" : "Add to favorites")
+          if favorite:
+            text "Favorite"
+```
+
 - A long-press menu is the same column, named by `contextPopover` on the element, with a `contextmenu` action. The web, macOS, Linux, Windows and Android draw it on elements, and iOS draws it on `row`, `column`, `box` and `link` elements and on [tabs](#open-a-menu-from-a-tab). On iOS and macOS, a [list with `bind`](#long-and-grouped-lists) can name the menu without a `contextmenu` action when a button in the menu takes a `ListActionEvent`: that button acts on the selected rows, or on the pressed row alone if it is not selected. On macOS a Control-click opens it as a right click does. On Linux and Windows a held finger, the Menu key and Shift+F10 open it too. The keys open it for the element that has the keyboard focus or the closest one around it.
 - A button can act on a tap and open a menu on a hold. Keep its `press` action and name the menu in `contextPopover`, without `contextmenu`: `button "Back" press=previous contextPopover="history"`. On iOS this works in a routed `header` and in the page, and on Android wherever the button is. On the web, macOS, Linux and Windows a right click opens the menu.
 - Write `modal` on a route to open a [sheet](navigation.md#sheets) on the web, iOS, macOS and Android. `contract vocab modal` shows one.
