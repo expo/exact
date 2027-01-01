@@ -1160,26 +1160,29 @@ fn ignore(p: Page, n: number, flag: bool, busy: bool) -> bool = web(p)
 component App:
   resource page = exactPage() as shape Page
   state busy = false
+  derive native = busy && page.platform == "ios"
   action run:
     if web(page):
       show()
   view:
     column class=(web(page) ? Big : none):
       text label(page)
+      if ignore(page, -1, !false, native):
+        text "named"
       if ignore(page, -1, !false, busy):
         text "runtime"
 "#;
         let file = crate::parse(source).unwrap();
         for (platform, words, action) in [
-            ("web", "browser if runtime", "run: show"),
-            ("ios", "native if runtime", "run:"),
+            ("web", "browser if named if runtime", "run: show"),
+            ("ios", "native if named if runtime", "run:"),
         ] {
             assert_eq!(shown(&file, platform).as_deref(), Some(words));
             assert_eq!(actions(&file, platform).as_deref(), Some(action));
             let selected = select_platform(&file, platform, &KNOWN, &[]).unwrap();
             let open = undecided_platform(&selected, platform, &KNOWN);
-            assert_eq!(open.len(), 1);
-            assert!(open[0].reason.contains("`busy`"));
+            assert_eq!(open.len(), 2);
+            assert!(open.iter().all(|u| u.reason.contains("`busy`")));
             let mut exprs = selected.components[0].view[0].exprs();
             assert!(!exprs.any(|e| matches!(e, Expr::Ternary(..))));
         }
