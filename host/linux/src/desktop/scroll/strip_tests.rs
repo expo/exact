@@ -281,6 +281,43 @@ fn a_change_of_direction_keeps_the_first_card_in_view() {
     );
 }
 
+/// One press turns the strip, puts a card in front and widens every card.
+fn turn_and_widen(options: &str, name: &str) {
+    let source = mirrored(&PAGE.replace("OPTIONS", options)).replace(
+        "  action widen\n",
+        "  action widen\n    leftward = !leftward\n    before = before + 1\n",
+    );
+    in_window(name, contract::compile(&source).unwrap(), async {
+        let hand = Hand::opened("Card 0").await;
+        let port = port_of(&hand, "Card 0");
+        rests(&hand, &port, 0, 0, 100).await;
+        go(&port, 877. * 114.);
+        rests(&hand, &port, 877, 0, 100).await;
+        press(&hand, "Widen");
+        hand.eventually(|_| !from_right(&port)).await;
+        rests(&hand, &port, 877, 0, 150).await;
+        hand.0.close();
+    });
+}
+
+#[test]
+#[ignore = "requires an isolated X11 display with xdotool"]
+fn a_turn_with_new_cards_keeps_the_first_card_in_view() {
+    turn_and_widen(
+        "",
+        "scroll::strip_tests::a_turn_with_new_cards_keeps_the_first_card_in_view",
+    );
+}
+
+#[test]
+#[ignore = "requires an isolated X11 display with xdotool"]
+fn a_turn_with_new_cards_keeps_the_card_that_a_strip_snapped_to() {
+    turn_and_widen(
+        r#"scroll-snap-type="x mandatory""#,
+        "scroll::strip_tests::a_turn_with_new_cards_keeps_the_card_that_a_strip_snapped_to",
+    );
+}
+
 #[test]
 #[ignore = "requires an isolated X11 display with xdotool"]
 fn a_reveal_keeps_the_padding_of_the_strip_and_the_margin_of_the_card_clear() {

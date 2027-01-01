@@ -3,7 +3,7 @@ use super::keyed_tests::{port_of, press, rests};
 use super::*;
 use crate::desktop::layers::{
     bounds,
-    tests::{in_window, labelled, Hand},
+    tests::{alone, in_window, labelled, Hand},
 };
 
 const PORT: i32 = 300;
@@ -505,6 +505,71 @@ fn seeded_a_sideways_scroll_that_nothing_reads_opens_at_its_end() {
                 assert!(!frames.is_empty() && frames.iter().all(|left| left[edge] == 0.));
             }
             hand.0.close();
+        },
+    );
+}
+
+/// Two frames arrive before GTK measures the strip. The second one has more cards, in front of the
+/// reader or behind.
+#[test]
+#[ignore = "requires an isolated X11 display with xdotool"]
+fn a_strip_that_only_follows_its_end_opens_where_it_starts() {
+    let page = |extent: i32, shift: f64, leftward: bool, follows: bool| worker::Port {
+        extent: (extent, 60),
+        hide_bars: false,
+        leftward,
+        joins_press: false,
+        pictured: false,
+        quiet: None,
+        across: true,
+        end: worker::End {
+            follows,
+            page: 300,
+            ..Default::default()
+        },
+        rows: Some(Box::new(MountedRows {
+            bounds: (0, extent),
+            shift,
+        })),
+        program: None,
+        snap: Default::default(),
+    };
+    alone(
+        "scroll::end_tests::a_strip_that_only_follows_its_end_opens_where_it_starts",
+        async {},
+        |_| {
+            gtk4::init().unwrap();
+            let cases = [(false, true), (true, true), (true, false)];
+            let places = cases.map(|(leftward, follows)| {
+                [0., 40.].map(|shift| {
+                    let (tx, _actions) = std::sync::mpsc::channel();
+                    let target = Target {
+                        visit: 1,
+                        node: 1,
+                        generation: 1,
+                    };
+                    let strip = Scroll::new(target, tx);
+                    strip.apply(&page(5000, 0., leftward, follows));
+                    strip.apply(&page(6000, shift, leftward, follows));
+                    let window = Window::builder().default_width(300).default_height(60);
+                    let window = window.child(&strip.window).build();
+                    window.present();
+                    let axis = strip.window.hadjustment();
+                    while axis.page_size() == 0. {
+                        glib::MainContext::default().iteration(true);
+                    }
+                    let most = axis.upper() - axis.page_size();
+                    window.destroy();
+                    if leftward {
+                        most - axis.value()
+                    } else {
+                        axis.value()
+                    }
+                })
+            });
+            assert_eq!(places, [[0., 40.]; 3]);
+            while glib::MainContext::default().iteration(false) {}
+            Ok(())
         },
     );
 }

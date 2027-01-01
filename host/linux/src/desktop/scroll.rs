@@ -581,6 +581,12 @@ impl Scroll {
         shifted: bool,
     ) -> Option<f64> {
         let leftward = port.across && port.leftward;
+        // Until GTK has measured a strip, all three are 0, and so is this.
+        let travelled = if leftward {
+            axis.upper() - axis.page_size() - axis.value()
+        } else {
+            axis.value()
+        };
         let old = self.rows.end.replace(Some(end));
         let opens = port.end.opens
             && match port.rows {
@@ -589,7 +595,7 @@ impl Scroll {
             };
         let follows = port.end.follows
             && (shifted || old != Some(end))
-            && old.is_some_and(|old| if leftward { axis.value() } else { old - axis.value() } < 1.);
+            && old.is_some_and(|old| old - travelled < 1.);
         let end = if leftward { 0. } else { end };
         (opens || follows).then_some(end)
     }
@@ -642,7 +648,8 @@ impl Scroll {
         let leftward = port.across && port.leftward;
         let upper = f64::from(extent).max(axis.page_size());
         let grown = match next {
-            Some(_) if leftward && axis.page_size() > 0. => upper - axis.upper(),
+            // GTK puts a strip that it has yet to measure at its start, unless its rows moved.
+            Some(_) if leftward && (axis.page_size() > 0. || moved != 0.) => upper - axis.upper(),
             _ => 0.,
         };
         let end = (f64::from(extent) - page).max(0.);
