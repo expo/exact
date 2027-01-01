@@ -68,12 +68,17 @@ extension TextAreaProbeMain {
   }
 
   static func checkHintChoices(_ host: SessionView, _ scene: Snapshot) {
-    for field in [InsetTextField(), InsetSearchTextField()] as [UITextField] {
-      checkHintChoices(host, scene, field)
+    // Without a `::placeholder` rule UIKit alone supplies the attributes of the hint.
+    for size: UInt32 in [16, 0] {
+      for field in [InsetTextField(), InsetSearchTextField()] as [UITextField] {
+        checkHintChoices(host, scene, field, size)
+      }
     }
   }
 
-  static func checkHintChoices(_ host: SessionView, _ scene: Snapshot, _ field: UITextField) {
+  static func checkHintChoices(
+    _ host: SessionView, _ scene: Snapshot, _ field: UITextField, _ size: UInt32
+  ) {
     field.frame = CGRect(x: 0, y: 0, width: 360, height: 48)
     host.addSubview(field)
     defer {
@@ -85,8 +90,8 @@ extension TextAreaProbeMain {
     host.views[1] = field
     scene.nodes[1] = ExactSceneNode(node: 1, generation: 1, flags: SceneFlag.editable)
     scene.placeholders[1] = "Search by title or author\nSearch\nFind"
-    scene.hints[1]!.editor_events = (16 << 9) | (1 << 17)
-    scene.fonts[1] = 33
+    scene.hints[1]!.editor_events = (size << 9) | (1 << 17)
+    scene.fonts[1] = size == 0 ? 16 : 33
     scene.insets[1] = ExactSceneFieldInsets(node: 1, top: 0, right: 10, bottom: 0, left: 10)
     host.fieldFace(1)
     field.accessibilityLabel = "Catalog"
@@ -120,6 +125,24 @@ extension TextAreaProbeMain {
     field.text = ""
     resize(field is UISearchTextField ? 200 : 100, "Search")
     resize(360, "Search by title or author")
+    // A stacked mark raises the line. Clearing it rewrites the paragraph of the empty field.
+    field.text = "ก็่้"
+    field.layoutIfNeeded()
+    let line = field.defaultTextAttributes[.paragraphStyle] as? NSParagraphStyle
+    check((line?.minimumLineHeight ?? 0) > 0, "the stacked mark did not raise the line")
+    field.text = ""
+    resize(field is UISearchTextField ? 200 : 100, "Search")
+    resize(360, "Search by title or author")
+    if size == 0 {
+      // The hint follows a new editor font after a switch, also when it has its own colour.
+      scene.hints[1]!.coloured = 1
+      defer { scene.hints[1]!.coloured = 0 }
+      host.fieldFace(1)
+      resize(field is UISearchTextField ? 200 : 100, "Search")
+      field.font = field.font!.withSize(24)
+      field.layoutIfNeeded()
+      check(sizedHint(field) == nil, "hint kept the size of an earlier editor font")
+    }
     scene.hints[1]!.editor_events = 0
     scene.placeholders[1] = "Ordinary"
     host.fieldFace(1)

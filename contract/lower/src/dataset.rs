@@ -698,6 +698,7 @@ impl Lowerer<'_> {
             || contract_syntax::input_control(tag, attrs).is_some()
             || self.in_header
             || self.bottom_toolbar_parent
+            || self.menu_parent == Some(crate::menu_rows::Parent::Alert)
             || attrs.iter().any(|a| {
                 a.name == "-exact-text-axis"
                     || a.name == "field-sizing"

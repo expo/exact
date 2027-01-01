@@ -100,6 +100,20 @@ fn seeded_sources(
         "expected Search, saw Search by title or author",
     );
     seed(
+        "search-hint-width",
+        "HintChoices.swift",
+        "field is UISearchTextField",
+        "!$active && field is UISearchTextField",
+        "expected Search by title or author, saw Find",
+    );
+    seed(
+        "last-hint",
+        "HintChoices.swift",
+        "?? fallback",
+        "?? ($active ? choices[0] : fallback)",
+        "expected Find, saw Search by title or author",
+    );
+    seed(
         "plain-hint",
         "HintSize.swift",
         "guard size > 0 else",
