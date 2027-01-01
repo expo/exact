@@ -42,7 +42,9 @@
       host.take()
       return .terminateNow
     }
-    if let window = host.window as? ExactWindow, !window.isVisible || window.isMiniaturized {
+    if let window = host.window as? ExactWindow,
+      !window.isVisible || window.isMiniaturized || (macosHasMultiWindow && quit != nil)
+    {
       showMacWindow(window)
     }
     if macDefersQuit, let quit {
@@ -109,8 +111,30 @@
 @MainActor func reviewMacQuit(_ completion: @escaping @MainActor (Bool) -> Void)
   -> NSApplication.TerminateReply
 {
-  guard let host = (NSApp.delegate as? ExactMacAppDelegate)?.sessionView, !host.retired else {
+  if !macosHasMultiWindow {
+    guard let host = (NSApp.delegate as? ExactMacAppDelegate)?.sessionView, !host.retired else {
+      return .terminateNow
+    }
+    return MacUnloadReview.review(host, quit: completion)
+  }
+  // AppKit's orderedWindows omits hidden windows. Session IDs stay stable
+  // when bringing a window forward changes the order.
+  var pending = NSApp.windows.compactMap { ($0 as? ExactWindow)?.sessionView }
+    .sorted { $0.sessionId > $1.sessionId }
+  func advance() -> NSApplication.TerminateReply {
+    while let host = pending.popLast() {
+      if host.retired { continue }
+      let reply = MacUnloadReview.review(host) { approved in
+        guard approved else {
+          completion(false)
+          return
+        }
+        let next = advance()
+        if next != .terminateLater { completion(next == .terminateNow) }
+      }
+      if reply != .terminateNow { return reply }
+    }
     return .terminateNow
   }
-  return MacUnloadReview.review(host, quit: completion)
+  return advance()
 }

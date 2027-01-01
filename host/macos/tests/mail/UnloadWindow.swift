@@ -13,7 +13,8 @@ extension ExactMacAppDelegate {
         _ = RunLoop.main.run(mode: .default, before: Date().addingTimeInterval(0.05))
       }
     }
-    func press(_ name: String) {
+    func press(_ name: String, in target: SessionView? = nil) {
+      let host = target ?? host
       until(name) {
         guard let id = host.testIds.first(where: { $0.value == name })?.key else { return false }
         return host.performAccessiblePress(id)
@@ -100,6 +101,34 @@ extension ExactMacAppDelegate {
       press("finish")
       until("approved close hides") { !window.isVisible }
       showMacWindow(window)
+    }
+    if !kept {
+      press("new")
+      func auxiliary() -> ExactWindow? {
+        NSApp.windows.compactMap { $0 as? ExactWindow }.first {
+          $0 !== window && $0.sessionView?.firstFrameTime != nil
+        }
+      }
+      until("second window") { auxiliary() != nil }
+      let second = auxiliary()!
+      let other = second.sessionView!
+      check(allowsMacClose(second), "a clean window saw the first draft")
+      press("edit", in: other)
+      second.performClose(nil)
+      press("stay", in: other)
+      for approve in [false, true] {
+        let count = replies.count
+        check(reviewMacQuit { replies.append($0) } == .terminateLater)
+        press("finish")
+        press(approve ? "finish" : "stay", in: other)
+        until("both reviews") { replies.count > count }
+        check(replies.count == count + 1 && replies.last == approve)
+        check(!host.retired && !other.retired)
+      }
+      replies.removeLast(2)
+      press("save", in: other)
+      second.performClose(nil)
+      until("clean auxiliary close") { other.retired }
     }
     check(reviewMacQuit { replies.append($0) } == .terminateLater)
     check(!allowsMacClose(window))
