@@ -494,12 +494,78 @@ test('a keyed editor owns the draft, read and hint deadline', async () => {
   });
 }, 30000);
 
-test('a keyed request takes the draft of the current mount', async () => {
+// A constant initializer leaves the page fewer reasons to give each row a full key.
+for (const initial of ['id', '""']) test(`a keyed request takes the draft of the current mount, first ${initial}`, async () => {
   const source = editor('keyed')
     .replace('  task later mount:\n    after(3000, reveal)\n', '')
-    .replace('state reply = ""', 'state reply = id')
-    .replace('loadNote(id)', 'loadNote(reply)');
+    .replace('state reply = ""', `state reply = ${initial}`)
+    .replace('loadNote(id)', 'loadNote(reply)')
+    .replace('example/{id}', 'example/x{id}');
+  const first = id => initial === 'id' ? id : '';
   await exerciseSource(source, [[], ['--dev']], async (page, {click, edit, show}) => {
+    const paths = [];
+    await page.route('https://notes.example/**', route => {
+      const title = new URL(route.request().url()).pathname.slice(1);
+      paths.push(title);
+      return route.fulfill({json:{title}});
+    });
+    const fresh = id => show(`${first(id)}||x${first(id)}|false`);
+    await page.goto('https://app.test/');
+    await click('A');
+    await fresh('A');
+    await edit('Reply').fill('draft');
+    await show('draft||xdraft|false');
+    await click('Rename');
+    await click('B');
+    await fresh('B');
+    await click('A');
+    await fresh('A');
+    expect(paths).toEqual(['x' + first('A'), 'xdraft', 'x' + first('B'), 'x' + first('A')]);
+  });
+}, 30000);
+
+test('a replaced keyed editor ignores the end of its save', async () => {
+  const source = rows
+    .replace('      for id in (both ? ["one", "two"] : ["one"]) key=id:\n        Editor(id=id)', '      Editor(id="one") key=both')
+    .replace('component App:', 'source load(id: string) -> string:\n  url "https://notes.example/{id}"\ncomponent App:')
+    .replace('  state note', '  resource preview = load(id)\n  task bell mount:\n    after(100, done)\n  state note');
+  await exerciseSource(source, [[], ['--dev']], async (page, {click, show}) => {
+    await page.clock.install({time:0});
+    await page.clock.pauseAt(1000);
+    const first = Promise.withResolvers(), second = Promise.withResolvers();
+    const reads = [first, second];
+    await page.route('https://notes.example/**', route => { reads.shift().resolve(route); });
+    await page.goto('https://app.test/');
+    await first.promise;
+    const held = await save(page, 'one');
+    await page.clock.runFor(50);
+    await click('Toggle');
+    await second.promise;
+    await show('false|false||');
+    await held.fulfill({status:500});
+    await page.clock.runFor(99);
+    await show('false|false||');
+    await page.clock.runFor(1);
+    await show('false|false||one');
+    expect(reads).toEqual([]);
+  });
+}, 30000);
+
+test('a reader inside a keyed editor follows its draft under a match', async () => {
+  const source = editor('keyed')
+    .replace('component App:', 'enum Mode = Open | Closed\ncomponent App:')
+    .replace('      if selected != "":\n        Editor', '      match (selected == "" ? Mode.Closed : Mode.Open):\n        Closed:\n          text "Closed"\n        Open:\n          Editor')
+    .replace('key=selected', 'key=(selected == "A" ? 1 : 2)')
+    .replace('  resource note = loadNote(id)\n  state reply = ""', '  state reply = id')
+    .replace('      text `', `      Preview(reply=reply, hint=hint)
+
+component Preview(reply: string, hint: string):
+  resource note = loadNote(reply)
+  view:
+    text \``);
+  await exerciseSource(source, [[], ['--dev']], async (page, {click, edit, show}) => {
+    await page.clock.install({time:0});
+    await page.clock.pauseAt(1000);
     const paths = [];
     await page.route('https://notes.example/**', route => {
       const title = new URL(route.request().url()).pathname.slice(1);
@@ -509,13 +575,16 @@ test('a keyed request takes the draft of the current mount', async () => {
     await page.goto('https://app.test/');
     await click('A');
     await show('A||A|false');
-    await edit('Reply').fill('draft');
-    await show('draft||draft|false');
+    await edit('Reply').fill('edited');
+    await show('edited||edited|false');
     await click('Rename');
+    await page.clock.runFor(3000);
+    await show('edited|second|edited|false');
     await click('B');
     await show('B||B|false');
-    await click('A');
-    await show('A||A|false');
-    expect(paths).toEqual(['A', 'draft', 'B', 'A']);
+    await click('Close');
+    await click('B');
+    await show('B||B|false');
+    expect(paths).toEqual(['A', 'edited', 'B', 'B']);
   });
 }, 30000);

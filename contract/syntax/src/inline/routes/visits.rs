@@ -71,8 +71,8 @@ pub(in crate::inline) fn visit_inputs(
                         continue;
                     }
                     errors.push(match source == owner {
-                        true if authored(&name) == authored(&r.name) => own(r),
-                        true => later(r, &name),
+                        true if authored(&name) == authored(&r.name) => own(r, keyed),
+                        true => later(r, &name, keyed),
                         false => refuse("unless it is an earlier resource of this visit"),
                     });
                     continue 'request;
@@ -155,27 +155,37 @@ fn authored(name: &str) -> &str {
     name.split(['#', '@']).next().unwrap()
 }
 
-fn own(r: &crate::ast::ResourceDecl) -> super::SyntaxError {
+fn kind(keyed: bool) -> &'static str {
+    if keyed {
+        "Keyed"
+    } else {
+        "Route"
+    }
+}
+
+fn own(r: &crate::ast::ResourceDecl, keyed: bool) -> super::SyntaxError {
     let resource = r.name.split('#').next().unwrap();
     super::SyntaxError {
         id: "syntax-child-request-state",
         message: format!(
-            "Route resource `{resource}` cannot read its own answer or status to decide what it \
-             asks. Keep what it needs in a state, or read another resource declared above it."
+            "{} resource `{resource}` cannot read its own answer or status to decide what it \
+             asks. Keep what it needs in a state, or read another resource declared above it.",
+            kind(keyed)
         ),
         span: r.span,
     }
 }
 
-fn later(r: &crate::ast::ResourceDecl, read: &str) -> super::SyntaxError {
+fn later(r: &crate::ast::ResourceDecl, read: &str, keyed: bool) -> super::SyntaxError {
     let resource = r.name.split('#').next().unwrap();
     let input = read.split('#').next().unwrap();
     super::SyntaxError {
         id: "syntax-child-request-state",
         message: format!(
-            "Route resource `{resource}` reads `{input}`, which is declared below it. The requests \
-             of a screen run in the order of their declarations, so declare `{input}` above \
-             `{resource}`."
+            "{} resource `{resource}` reads `{input}`, which is declared below it. The requests of \
+             a {} run in the order of their declarations, so declare `{input}` above `{resource}`.",
+            kind(keyed),
+            if keyed { "call" } else { "screen" }
         ),
         span: r.span,
     }

@@ -908,11 +908,12 @@ pub(super) fn lift(
         let reads = lifted.request_reads();
         if let Some(index) = row.as_ref().and_then(|row| row.index.as_ref()) {
             if reads.contains(index) {
-                ctx.refuse(
-                    "syntax-child-request-state",
-                    format!("Row resource `{}` needs a key and inputs from the row item or the root. Use the item instead of the row index or another row answer.", r.name),
-                    r.span,
-                );
+                let message = if keyed {
+                    format!("Keyed resource `{}` cannot read an answer or its status from the same call. Use the call's props, its own state or a value from the root.", r.name)
+                } else {
+                    format!("Row resource `{}` needs a key and inputs from the row item or the root. Use the item instead of the row index or another row answer.", r.name)
+                };
+                ctx.refuse("syntax-child-request-state", message, r.span);
                 return None;
             }
         }

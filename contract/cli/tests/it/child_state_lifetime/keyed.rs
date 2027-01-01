@@ -330,3 +330,84 @@ fn keyed_editor_reads_its_own_draft_with_or_without_a_timer() {
         assert_eq!(text(&r, "status"), "A||-|false");
     }
 }
+
+#[test]
+fn keyed_request_follows_every_condition_around_the_call() {
+    let source = EDITOR
+        .replace(
+            "  state label",
+            "  state wide = true\n  derive shown = selected != \"\"\n  state label",
+        )
+        .replace(
+            "  action rename:",
+            "  action widen:\n    wide = !wide\n  action rename:",
+        )
+        .replace(
+            "    column:\n      button \"A\"",
+            "    column:\n      button \"Wide\" press=widen testId=\"wide\"\n      button \"A\"",
+        )
+        .replace(
+            "      if selected != \"\":\n        Editor(id=selected, label=label) key=selected",
+            "      if wide:\n        if shown:\n          Editor(id=selected, label=label) key=\"one\"",
+        )
+        .replace("state reply = \"\"", "state reply = label")
+        .replace("loadNote(id)", "loadNote(reply)");
+    let mut r = boot(&source);
+    let ask = |r: &mut Runner<Items>, value: &str| {
+        let requests = r.take_requests();
+        assert_eq!(requests.len(), 1, "{value}");
+        assert!(requests[0].request.url.ends_with(value), "{requests:?}");
+        requests[0].ticket
+    };
+    let edit = |r: &mut Runner<Items>| {
+        let key = r.kernel().find_by_test_id("reply")[0];
+        let field = r.kernel().node_by_key(key).unwrap().id;
+        r.dispatch(field, Event::Input("draft".into())).unwrap();
+    };
+    press(&mut r, "a").unwrap();
+    ask(&mut r, "/first");
+    for (hide, show, label) in [
+        ("close", "a", "first"),
+        ("wide", "wide", "first"),
+        ("close", "b", "second"),
+        ("wide", "wide", "second"),
+    ] {
+        edit(&mut r);
+        let draft = ask(&mut r, "/draft");
+        press(&mut r, hide).unwrap();
+        assert!(!r.holds(draft) && r.take_requests().is_empty(), "{hide}");
+        if label == "second" {
+            press(&mut r, "rename").unwrap();
+            assert!(r.take_requests().is_empty(), "{hide}");
+        }
+        press(&mut r, show).unwrap();
+        ask(&mut r, &format!("/{label}"));
+        assert!(text(&r, "status").starts_with(&format!("{label}|")));
+    }
+}
+
+#[test]
+fn keyed_request_refusals_name_the_keyed_resource() {
+    for (note, message) in [
+        ("loadNote(id) when !pending(more)", "from the same call"),
+        (
+            "loadNote(id) when own\n  derive own = !pending(note)",
+            "cannot read its own answer or status",
+        ),
+        (
+            "loadNote(id) when later\n  derive later = !pending(more)",
+            "requests of a call run in the order",
+        ),
+    ] {
+        let source = EDITOR.replace(
+            "loadNote(id)\n",
+            &format!("{note}\n  resource more = loadNote(id)\n"),
+        );
+        let error = contract::compile(&source).unwrap_err();
+        assert_eq!(error.id, "syntax-child-request-state", "{error}");
+        assert!(
+            error.message.starts_with("Keyed resource `note`") && error.message.contains(message),
+            "{error}"
+        );
+    }
+}
