@@ -678,8 +678,10 @@ component App:
     engine.open("/").unwrap();
     take_and_ack(&mut engine);
     let node = find_node(&mut engine, "load");
-    assert_eq!(engine.post(Event::Press { node }), Verdict::Queued);
-    assert_eq!(engine.run(), Verdict::Accepted);
+    for _ in 0..2 {
+        assert_eq!(engine.post(Event::Press { node }), Verdict::Queued);
+        assert_eq!(engine.run(), Verdict::Accepted);
+    }
     assert!(engine.take_calls().is_empty());
     app.broadcast_fence(2, "/".into());
     assert!(engine.sync_auth_fence());

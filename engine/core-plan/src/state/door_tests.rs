@@ -1033,3 +1033,19 @@ component Tally(by: number):
         assert!(view.contains(text), "{view}");
     }
 }
+
+#[cfg(exact_fenced_sends)]
+#[test]
+fn a_live_refusal_does_not_hide_the_next_parallel_send() {
+    let mut s = recovery("parallel");
+    let first = ask(&mut s);
+    let second = ask(&mut s);
+    let through = s.send_count();
+    let mut row = 0;
+    assert_eq!(s.fenced_send(&mut row, through, &[]).unwrap().0, first);
+    assert_eq!(
+        s.fenced_send(&mut row, through, &[first]).unwrap().0,
+        second
+    );
+    assert!(s.fenced_send(&mut row, through, &[first, second]).is_none());
+}

@@ -153,6 +153,19 @@ pub(crate) enum SurfaceCommand {
     },
 }
 
+#[cfg(all(exact_fenced_sends, any(exact_world_models, exact_world_motion)))]
+impl SurfaceCommand {
+    pub(crate) fn belongs_to(&self, ticket: u64) -> bool {
+        match self {
+            Self::Post(_) => false,
+            #[cfg(exact_world_models)]
+            Self::Model(send) => send.capability.ticket() == ticket,
+            #[cfg(exact_world_motion)]
+            Self::Motion { capability, .. } => capability.ticket() == ticket,
+        }
+    }
+}
+
 impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     CoreEngine<DATA, EDITS, ROUTES, SELECT>
 {

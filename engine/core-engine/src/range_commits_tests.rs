@@ -408,3 +408,29 @@ fn a_reader_press_supplies_the_selection_only_to_an_unbound_parameter() {
         ["read", "second", "5-10: 漢字 (1)"].map(|text| (Verdict::Accepted, text.to_owned()))
     );
 }
+
+#[test]
+fn sibling_login_withdraws_an_undelivered_edit() {
+    let mut app = open();
+    let shared = ExactApp::new(contract::compile(APP).unwrap());
+    app.host.attach_app(shared.clone(), true, || {});
+    app.post(
+        "note",
+        NativeEvent::SelectionChange,
+        2,
+        "1 3 none change #4.9.7\nxxab",
+    );
+    app.host.post(Event::Native {
+        target: exact_scene::Target::new(app.revision, app.node("save"), 1),
+        kind: NativeEvent::Activate,
+        request: 0,
+        value: String::new(),
+    });
+    assert_eq!(app.host.run(), Verdict::Accepted);
+    app.host.collect_range_commits();
+    assert_eq!(app.host.window.command_calls.len(), 1);
+    shared.broadcast_fence(9, "/".into());
+    assert!(app.host.sync_auth_fence());
+    assert!(app.show().is_empty());
+    assert!(app.host.window.command_calls.is_empty());
+}

@@ -630,13 +630,12 @@ book! {
         &self,
         index: &mut usize,
         through: u64,
+        skipped: &[Capability],
         actor: Option<&dyn Fn(exact_plan::StrId) -> bool>,
     ) -> Option<(Capability, exact_plan::StrId)> {
-        // A failure can release the next send in this same queue. Leave the
-        // cursor here until every earlier send in the row has ended.
         while let Some(row) = self.mutations.get(*index) {
             for &(cap, id) in &row.active {
-                if id.accepted > through {
+                if id.accepted > through || skipped.contains(&cap) {
                     continue;
                 }
                 if let Some(Target::Mutation { source, fetch, .. }) = self.target(cap) {
@@ -650,7 +649,11 @@ book! {
         None
     }
 
-    // Failing a queue head can issue its successor before the host drains work.
+    #[cfg(exact_fenced_sends)]
+    fn armed_send(&self, row: usize) -> Option<Due> {
+        self.mutations.get(row)?.armed.map(|(_, due)| due)
+    }
+
     #[cfg(exact_fenced_sends)]
     fn withdraw_unissued(&mut self, cap: Capability) -> bool {
         let before = self.http.len();

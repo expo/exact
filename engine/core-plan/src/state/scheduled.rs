@@ -39,6 +39,19 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
     }
 }
 
+#[cfg(exact_fenced_sends)]
+impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
+    /// A timer waiting on presentation can precede both the handler and the queue head.
+    pub fn step_fenced_send(
+        &mut self,
+        row: usize,
+        queue: bool,
+    ) -> Option<Result<Vec<SlotsId>, ActionError>> {
+        let due = self.data()?.armed_send(row)?;
+        (matches!(due, Due::Queue(_)) == queue).then(|| step(self, self.now_ms, due))
+    }
+}
+
 fn book<const DATA: bool, const SELECT: u32>(
     session: &mut Session<DATA, SELECT>,
 ) -> &mut dyn exact_core_data::Book {

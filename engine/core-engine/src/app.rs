@@ -885,8 +885,9 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     fn fail_fenced_sends(&mut self, through: u64) {
         use exact_engine_api::{CallFailure, CallFailureKind, FailureKind, Reply};
         let mut row = 0;
+        let mut skipped = Vec::new();
         while let Some(session) = self.session.as_mut() {
-            let Some((record, unsent)) = session.fenced_send(&mut row, through) else {
+            let Some((record, unsent)) = session.fenced_send(&mut row, through, &skipped) else {
                 break;
             };
             let reply = if let Some(exact_core_plan::WorkTarget::Mutation {
@@ -910,21 +911,30 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                     "Login changed",
                 )))
             };
+            // Projecting the preceding failure can already have collected this head.
+            #[cfg(any(exact_world_models, exact_world_motion))]
+            self.window
+                .surface_messages
+                .retain(|cmd| !cmd.belongs_to(record.ticket()));
+            #[cfg(exact_activities)]
+            self.window
+                .activity_sends
+                .retain(|send| send.ticket != record.ticket());
             let cap = self.capability(record);
             let verdict = self.deliver_reply(&cap, reply);
-            if verdict != exact_engine_api::Verdict::Accepted {
-                if self.accepts_reply(&cap) {
-                    row += 1;
-                    continue;
-                }
-                // A refused handler spends its reply but defers the next head.
-                // Open it here so a later clock cannot send it under the new login.
-                if let Some(session) = self.session.as_mut() {
-                    if matches!(session.due(), Some((_, exact_core_plan::Due::Queue(i))) if i == row)
-                    {
-                        let opened = session.run_due();
-                        self.record_root_state(opened);
-                    }
+            if verdict != exact_engine_api::Verdict::Accepted && self.accepts_reply(&cap) {
+                skipped.push(record);
+                continue;
+            }
+            // A refused handler can leave the queue armed. Finish this row without
+            // firing unrelated timers or continuations ahead of it.
+            for queue in [false, true] {
+                if let Some(step) = self
+                    .session
+                    .as_mut()
+                    .and_then(|s| s.step_fenced_send(row, queue))
+                {
+                    self.record_root_state(step);
                 }
             }
         }
@@ -949,6 +959,21 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         self.calls.clear_decoder();
         #[cfg(exact_live_streams)]
         self.calls.live.reset();
+        #[cfg(any(not(exact_core_product), exact_text_ranges))]
+        {
+            fn keep<I, T, F>(cmd: &crate::HostCommand<I, T, F>) -> bool {
+                !matches!(cmd, crate::HostCommand::CommitRange(_))
+            }
+            let window = &mut self.window;
+            window
+                .command_calls
+                .retain(|(name, _)| *name != exact_plan::COMMIT_TEXT_RANGE);
+            window.pending_host_commands.retain(keep);
+            window.resolved_host_commands.retain(keep);
+            if let Some((_, commands)) = &mut window.in_flight_host_commands {
+                commands.retain(keep);
+            }
+        }
         #[cfg(exact_activities)]
         self.window.activity_sends.clear();
         #[cfg(any(exact_world_models, exact_world_motion))]
@@ -1398,4 +1423,47 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         }
         Ok(())
     }
+}
+
+#[cfg(test)]
+#[test]
+fn sibling_login_finishes_a_refused_queue_before_an_overdue_timer() {
+    use exact_engine_api::{Calls, Engine, Event, Verdict};
+    let plan = contract::compile(
+        r#"component App:
+  state ticks = 0
+  mutation saved as shape number queue
+    on failed(e):
+      ticks = range(ticks + 0.5).length
+  task timer mount:
+    after(10, tick)
+  action tick:
+    ticks = ticks + 1
+  action save:
+    send saved = saveOne()
+  view:
+    button "Save" press=save testId="save"
+"#,
+    )
+    .unwrap();
+    let mut host = crate::kept_tests::booted(&plan);
+    let app = ExactApp::new(plan);
+    let node = host.node("save");
+    let engine = &mut host.engine;
+    engine.attach_app(app.clone(), true, || {});
+    for _ in 0..2 {
+        engine.post(Event::Press { node });
+        assert_eq!(engine.run(), Verdict::Accepted);
+    }
+    assert_eq!(engine.take_calls().len(), 1);
+    engine.session.as_mut().unwrap().advance(20.).unwrap();
+    app.broadcast_fence(99, "/".into());
+    assert!(engine.sync_auth_fence());
+    assert_eq!(
+        engine.slot_by_name("ticks"),
+        Some(&exact_plan::Value::Number(0.))
+    );
+    engine.post(Event::Press { node });
+    assert_eq!(engine.run(), Verdict::Accepted);
+    assert_eq!(engine.take_calls().len(), 1);
 }

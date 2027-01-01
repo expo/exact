@@ -59,7 +59,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         let state = self.state.as_ref()?;
         let &(_, through) = state.reset_at.as_deref()?;
         let actor = |id| actor(self.plan.str(id));
-        let (cap, source) = self.data()?.old_send(row, through, Some(&actor))?;
+        let (cap, source) = self.data()?.old_send(row, through, &[], Some(&actor))?;
         Some((cap, self.plan.str(source)))
     }
 

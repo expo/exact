@@ -711,6 +711,19 @@ impl Worker {
         Ok(())
     }
 
+    #[cfg(exact_app_library)]
+    fn sync_library(&mut self, engine: &Interim, fenced: bool) {
+        if !self.libraries.has_plan() {
+            self.libraries.set_plan(engine.plan());
+            self.libraries
+                .init_account(engine.navigation_epoch(), engine.account_seal());
+        } else {
+            self.libraries
+                .sync_account(engine.navigation_epoch(), engine.account_seal(), fenced);
+        }
+        self.libraries.retain(|cap| engine.accepts_reply(cap));
+    }
+
     fn pump(&mut self, session: &mut Session, flush_latest: bool) -> Result<(), String> {
         let (turns, hook) = (session.turns, session.settle);
         let (_fenced, _) = fence(
@@ -721,18 +734,7 @@ impl Worker {
         #[cfg(exact_app_library)]
         {
             let engine = &mut session.engine()?.engine;
-            if !self.libraries.has_plan() {
-                self.libraries.set_plan(engine.plan());
-                self.libraries
-                    .init_account(engine.navigation_epoch(), engine.account_seal());
-            } else {
-                self.libraries.sync_account(
-                    engine.navigation_epoch(),
-                    engine.account_seal(),
-                    _fenced,
-                );
-            }
-            self.libraries.retain(|cap| engine.accepts_reply(cap));
+            self.sync_library(engine, _fenced);
         }
         #[cfg(all(feature = "ibex-carrier", any(exact_app_http, test)))]
         {
@@ -801,8 +803,12 @@ impl Worker {
             )?;
             #[cfg(exact_app_library)]
             {
+                let (fenced, _) = fence(
+                    session.engine()?,
+                    |s| &mut s.engine,
+                    |s, _| turns.settle(s, hook),
+                );
                 let engine = &mut session.engine()?.engine;
-                let fenced = engine.sync_auth_fence();
                 _worker.libraries.sync_account(
                     engine.navigation_epoch(),
                     engine.account_seal(),
@@ -1049,15 +1055,10 @@ pub unsafe fn exchange_origin_calls<T>(
     next: impl FnMut(&mut T) -> Result<Batch, String>,
 ) -> Result<(), String> {
     let worker = raw.cast::<Worker>().as_mut().ok_or("missing app worker")?;
-    fence(state, &engine, &settle);
+    let (_fenced, _) = fence(state, &engine, &settle);
     let current = &*engine(state);
     #[cfg(exact_app_library)]
-    {
-        if !worker.libraries.has_plan() {
-            worker.libraries.set_plan(current.plan());
-        }
-        worker.libraries.retain(|cap| current.accepts_reply(cap));
-    }
+    worker.sync_library(current, _fenced);
     #[cfg(all(feature = "ibex-carrier", any(exact_app_http, test)))]
     worker.http.retain(|cap| current.accepts_reply(cap));
     let _ = (current, flush_latest);
