@@ -13,6 +13,7 @@ paths = [
     "js/ts-build/src/exact-actor.mjs",
     "apple/glass/ButtonConfiguration.swift",
     "apple/glass/GlassHost.swift",
+    "apple/tool/tests/gestures/down-capture",
     "apple/tool/tests/navigation/visit_picker.contract",
     "apps/hello",
     "apps/notes",
