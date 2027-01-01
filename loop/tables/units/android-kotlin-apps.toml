@@ -9,6 +9,11 @@ daily = true
 platform = "macos"
 package = "exact-android"
 paths = ["android/hybrid", "android/tool", "app-library", "services", "modules/packages/background", "tools/browser/cargo.rs"]
-requires = ["command -v adb", 'test -x "$EXACT_JAVA_HOME/bin/javac"', 'test -x "$EXACT_KOTLIN_HOME/bin/kotlinc"']
+requires = [
+    "command -v adb",
+    'test -x "$EXACT_JAVA_HOME/bin/javac"',
+    'test -x "$EXACT_KOTLIN_HOME/bin/kotlinc"',
+    'root="$HOME/.cache/exact/ts-tools/esbuild-0.28.2-tsc-7.0.2"; test -x "$root/bin/esbuild" && { test -x "$root/lib/tsc" || test -x "$root/bin/tsc" || test -x "$root/node_modules/@typescript/typescript-darwin-arm64/lib/tsc"; }',
+]
 
 reason = "Run app.kt in release APKs on fresh emulators: with five Android packages, with a version that conflicts with one of Exact's, and with every service of compiled app code."

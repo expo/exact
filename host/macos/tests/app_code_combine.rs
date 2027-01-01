@@ -748,7 +748,7 @@ mod socket;
 fn local_rows_between_actor_frames() {
     let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let address = listener.local_addr().unwrap();
-    let dir = tempfile::tempdir().unwrap();
+    let dir = build_folder();
     let app = dir.path();
     fs::write(app.join("app.json"), r#"{"app":{"id":"org.example.live","name":"Live"},"dataActor":{"scope":"session-reset","sources":["connect","next"]}}"#).unwrap();
     fs::write(
@@ -956,7 +956,7 @@ let exactApp = exactExport(Counts.self, "updates")
 "#,
     )
     .unwrap();
-    let out = tempfile::tempdir().unwrap();
+    let out = build_folder();
     let product = build_app(
         app,
         &MacosBuildOptions {

@@ -7,7 +7,7 @@ gate = false
 daily = true
 platform = "macos"
 package = "exact-cli"
-paths = ["cli", "apple/tool", "game"]
+paths = ["cli", "apple", "game"]
 requires = [
     "xcrun --sdk appletvsimulator --show-sdk-path",
     "xcrun --find metal",

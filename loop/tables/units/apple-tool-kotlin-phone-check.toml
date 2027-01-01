@@ -10,6 +10,11 @@ daily = true
 platform = "macos"
 package = "exact-apple-tool"
 paths = ["apple", "app-library", "services", "modules/packages/background"]
-requires = ["xcrun --find simctl", "xcrun --sdk iphoneos --show-sdk-path", 'test -x "$EXACT_KOTLIN_NATIVE_HOME/bin/konanc"']
+requires = [
+    "xcrun --find simctl",
+    "xcrun --sdk iphoneos --show-sdk-path",
+    'test -x "$EXACT_KOTLIN_NATIVE_HOME/bin/konanc"',
+    'root="${EXACT_TS_TOOLS_DIR:-${XDG_CACHE_HOME:-$HOME/.cache}/exact/ts-tools/esbuild-0.28.2-tsc-7.0.2}"; test -x "$root/bin/esbuild" && { test -x "$root/lib/tsc" || test -x "$root/bin/tsc" || test -x "$root/node_modules/@typescript/typescript-darwin-arm64/lib/tsc"; }',
+]
 
 reason = "Run every service of compiled app code from app.kt in a release app on a fresh iOS simulator, and check the platform of the device build."

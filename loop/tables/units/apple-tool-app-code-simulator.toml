@@ -10,6 +10,12 @@ daily = true
 platform = "macos"
 package = "exact-apple-tool"
 paths = ["apple", "app-library", "delivery", "game", "services", "modules/packages/background"]
-requires = ["xcrun --find simctl", "xcrun --find swiftc", "xcrun --sdk iphoneos --show-sdk-path"]
+requires = [
+    "xcrun --find simctl",
+    "xcrun --find swiftc",
+    "xcrun --find metal",
+    "xcrun --sdk iphoneos --show-sdk-path",
+    'root="${EXACT_TS_TOOLS_DIR:-${XDG_CACHE_HOME:-$HOME/.cache}/exact/ts-tools/esbuild-0.28.2-tsc-7.0.2}"; test -x "$root/bin/esbuild" && { test -x "$root/lib/tsc" || test -x "$root/bin/tsc" || test -x "$root/node_modules/@typescript/typescript-darwin-arm64/lib/tsc"; }',
+]
 
 reason = "Run compiled app code on fresh iOS simulators: app.rs beside a collection, background tasks, a data actor, signed updates and a 3D world; app.swift with four kinds of Swift package; and every service of app.swift."
