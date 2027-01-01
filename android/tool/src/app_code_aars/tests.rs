@@ -1005,10 +1005,29 @@ fn kotlin_merge_records_the_component_digest_of_the_module_marker() {
         format!("exact.android.app.{marker}"),
     ]
     .into();
-    let receipt = crate::hybrid_verify::check_play_providers(&stage, &dex)
+    let mut receipt = crate::hybrid_verify::check_play_providers(&stage, &dex)
         .unwrap()
         .unwrap();
     assert_eq!(receipt.module_components, Some(digest));
+
+    let check_apk = |receipt: &KotlinAarsReceipt, components| {
+        verify_components_and_services(
+            &dex,
+            Some(EMPTY_MODULES),
+            None,
+            None,
+            Some(components),
+            &BTreeMap::new(),
+            None,
+            Some(receipt),
+        )
+    };
+    check_apk(&receipt, digest).unwrap();
+    receipt.module_components = None;
+    check_apk(&receipt, digest).unwrap();
+    assert!(check_apk(&receipt, [0; 32])
+        .unwrap_err()
+        .contains("provider DEX"));
 }
 
 #[test]

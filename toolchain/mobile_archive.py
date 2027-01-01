@@ -133,8 +133,10 @@ def archive_libraries(base, names):
         if KOTLIN in names:
             for name in kotlin.get("assets", {}):
                 check(not is_host_asset(name), f"host asset {name} in {KOTLIN}")
-            classes = {cls for path in names if re.fullmatch(r"dex/classes[0-9]*\.dex", path)
-                       for cls in dex_classes(z.read(path))}
+            dex = {path for path in names if path.startswith("dex/")}
+            check("dex/classes.dex" in dex and all(f"dex/classes{i}.dex" in dex for i in range(2, len(dex) + 1)),
+                  "Android DEX files must be contiguous. Use classes.dex, classes2.dex, and so on.")
+            classes = {cls for path in dex for cls in dex_classes(z.read(path))}
             check(b"LExactAppEntry;" in classes, f"{KOTLIN} requires app.kt in DEX")
             actual = {name[len(SERVICES):] for name in names if name.startswith(SERVICES)}
             check(isinstance(services, dict) and services.keys() <= actual, f"missing service of {KOTLIN}")

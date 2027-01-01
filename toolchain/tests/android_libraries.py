@@ -295,6 +295,10 @@ class AndroidLibraries:
                                "dex/classes2.dex": dex(["sdk.First", "sdk.Required",
                                                        "exact.android.app.ExactConsumerRelease_" + marker])}
             self.preview_module(root, meta, mixed)
+            gap = mixed.copy()
+            gap["dex/classes3.dex"] = gap.pop("dex/classes2.dex")
+            with self.assertRaisesRegex(ValueError, "contiguous"):
+                self.preview_module(root, meta, gap)
             for name, path, data in [("assets/map/Style.json", "assets/map/Style.json", b"style"),
                                      ("libRender.so", "lib/arm64-v8a/libRender.so", b"render")]:
                 keep_files = json.dumps(["digest", [], [], {name: release.digest(data)}])

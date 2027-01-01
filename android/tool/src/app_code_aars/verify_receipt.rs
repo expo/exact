@@ -118,21 +118,23 @@ pub(crate) fn verify_components_and_services(
     let mut remaining_services = services.clone();
     subtract_services(dex_classes, &mut remaining_services, kaars)?;
 
-    if let Some(expected_hex) = &kaars.components {
+    let module_components = if let Some(expected_hex) = &kaars.components {
         let got = components.map(|h| hex(&h));
         reject_if!(got.as_ref() != Some(expected_hex) =>
             "Android manifest components disagree with {RECEIPT_ASSET} (expected {expected_hex}, got {got:?}).");
+        kaars.module_components
     } else {
-        reject_if!(kaars.module_components != components =>
+        reject_if!(kaars.module_components.is_some() && kaars.module_components != components =>
             "Android module components disagree with {RECEIPT_ASSET}. Rebuild the app.");
-    }
+        components
+    };
 
     crate::native_views::check_release_class(
         dex_classes,
         modules,
         resource_inventory,
         notice_digest,
-        kaars.module_components,
+        module_components,
         &remaining_services,
         keep,
     )
