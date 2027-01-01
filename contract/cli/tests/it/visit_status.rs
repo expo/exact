@@ -165,3 +165,62 @@ component App:
         assert_eq!(refused.id, "type-refresh-not-resource", "{refused}");
     }
 }
+
+#[test]
+fn a_forwarded_read_keeps_only_the_requested_visit_status() {
+    let screen = SCREEN.replace("text hits", "Forward(answer=hits):\n        Status()");
+    let source = format!(
+        r#"{screen}
+component Forward(answer: string):
+  slot:
+    latest = answer
+  view:
+    children
+
+component Status:
+  inject:
+    latest: string
+  view:
+    text (current(latest) ? latest : "Waiting")
+"#
+    );
+    for app in [&source, &seconded(&source)] {
+        assert_eq!(slots(app), [VisitStatus::Current]);
+        assert!(slots(&app.replace("current(latest)", "true")).is_empty());
+    }
+}
+
+#[test]
+fn status_requires_a_resource_at_the_call_site() {
+    let source = r#"component App:
+  state draft = "a"
+  view:
+    Status(value=draft)
+
+component Status(value: string):
+  view:
+    text (pending(value) ? "Waiting" : value)
+"#;
+    let shadow = SCREEN.replace(
+        "text hits",
+        "for hits in [q] key=hits:\n        Status(value=hits)",
+    );
+    let shadow = format!("{shadow}\ncomponent Status(value: string):\n  view:\n    text (failed(value) ? \"Error\" : value)");
+    for (app, name, id) in [
+        (source, "draft", "type-pending-argument"),
+        (shadow.as_str(), "hits", "type-failed-argument"),
+    ] {
+        let err = contract::compile(app).unwrap_err();
+        assert_eq!(err.id, id, "{err}");
+        for part in ["`Status`", &format!("`{name}`"), "Pass a resource name"] {
+            assert!(err.message.contains(part), "{err}");
+        }
+    }
+
+    let missing = source.replace("Status(value=draft)", "Status()").replace(
+        "Status(value: string):",
+        "Status:\n  inject:\n    value: string",
+    );
+    let err = contract::compile(&missing).unwrap_err();
+    assert_eq!(err.id, "syntax-missing-provide", "{err}");
+}

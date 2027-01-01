@@ -185,6 +185,10 @@ impl Ctx<'_> {
 }
 
 impl Row {
+    pub(super) fn key(&self) -> &Expr {
+        self.each.key.as_ref().expect("a keyed row")
+    }
+
     /// The key owns the request. The index only selects its answer from
     /// the family in current view order. Leave other loops unchanged.
     pub(super) fn answer(
@@ -830,9 +834,7 @@ fn row_refusal(r: &ResourceDecl) -> Option<String> {
         } else {
             "Remove the test. A read without `when` is never idle."
         };
-        return Some(format!(
-            "Row resource `{name}` exposes only its value, so `{name} is Idle` is unavailable. {remedy}"
-        ));
+        return Some(format!("A row cannot test `{name} is Idle`. {remedy}"));
     }
     if r.keep
         || r.pages.is_some()
