@@ -378,6 +378,8 @@ pub(in crate::build) fn yield_unwinder(object: &Path, mut bytes: Vec<u8>) -> Res
 #[cfg(target_os = "macos")]
 fn weaken_unwinder(object: &mut [u8]) -> Option<()> {
     const SYMBOLS: usize = 2;
+    const EXPORTED_SECTION: u8 = 0x0e | 0x01; // N_SECT | N_EXT
+    const WEAK_DEF: u8 = 0x80;
     let word = |object: &[u8], at: usize| {
         let bytes = object.get(at..at + 4)?.try_into().ok()?;
         Some(u32::from_le_bytes(bytes) as usize)
@@ -393,12 +395,14 @@ fn weaken_unwinder(object: &mut [u8]) -> Option<()> {
         let (symbols, names) = (symbols?, names?);
         for symbol in (0..count?).map(|index| symbols + index * 16) {
             let name = names + word(object, symbol)?;
-            let debugging = object.get(symbol + 4)? & 0xe0 != 0;
-            if !debugging && object.get(name..)?.starts_with(unwinder.as_bytes()) {
-                object[symbol + 6] |= 0x80;
+            let kind = *object.get(symbol + 4)?;
+            if kind == EXPORTED_SECTION && object.get(name..)?.starts_with(unwinder.as_bytes()) {
+                let entry = object.get_mut(symbol..symbol + 16)?;
+                entry[6] |= WEAK_DEF;
                 return Some(());
             }
         }
+        return None;
     }
     None
 }

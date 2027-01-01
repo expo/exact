@@ -686,6 +686,11 @@ pub extern "C" fn exact_world_close() {}
     let error = share(&private).unwrap_err().to_string();
     assert!(error.contains("_rust_eh_personality"), "{error}");
 
+    // The prelink lists local names before the exported definition.
+    let local = "static void __attribute__((used)) rust_eh_personality(void) {}";
+    fs::write(dir.join("local.c"), local)?;
+    build("xcrun", &["clang", "-c", "local.c"])?;
+    build("xcrun", &["ar", "rcs", "libworld.a", "local.o"])?;
     let world = share(&archive)?;
     let globals = xcrun(&["nm", "-gUm"], &[&world])?;
     assert!(
@@ -727,14 +732,8 @@ int main(void) {
     Ok(())
 }
 
-/// Wave 0 linked-binary falsification gate (LLP 1221.000 D3.3): builds a real
-/// release world staticlib with `overflow-checks = true` + `panic = "unwind"`,
-/// prelinks it with `xcrun ld -r -exported_symbol _exact_world_*`, verifies
-/// zero leaked global symbols, links it alongside a second C object defining
-/// conflicting `_rust_eh_personality` and `___rust_alloc` (simulating `#![no_std]`
-/// `apple/src/no_std_rt.rs`), runs the linked Mach-O executable, triggers a
-/// release integer overflow inside a tick, and proves the host process stays
-/// alive and reads the terminal refusal via `exact_world_take_refusal`.
+/// The C host supplies the conflicting personality and allocator of a no_std
+/// app. After a tick overflows, it must still read the world's refusal (LLP 1221.000 D3.3).
 #[cfg(target_os = "macos")]
 #[test]
 fn darwin_ld_r_isolates_unwind_world_and_contains_release_overflow() {
