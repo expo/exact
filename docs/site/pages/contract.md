@@ -10,7 +10,7 @@ This guide teaches the current syntax, Contract Slate v1, one topic at a time. E
 - [Expressions and functions](#expressions-and-functions): operators, `match`, `fn` and list methods.
 - [State, derives and actions](#state-derives-and-actions): what an action reads and writes, and the limits on one evaluation.
 - [Views and repeated content](#views-and-repeated-content): elements, conditions, loops, styles and events.
-- [Components, providers and slots](#components-providers-and-slots): props, `provide` and `inject`, and `slot`.
+- [Components, providers and slots](#components-providers-and-slots): props, `provide` and `inject`, `store`, and `slot`.
 - [Routes and overlays](#routes-and-overlays): screens, Back, redirects, sheets, alerts and menus.
 - [Resources and mutations](#resources-and-mutations): HTTP sources, replies, build-time data and collections.
 - [Time and localization](#time-and-localization): timers, the date and translated text.
@@ -1009,6 +1009,103 @@ Write `dense: bool = false` under `inject:` to give `Label` 12 points of padding
 
 Defaults can read only file-level names, just like prop defaults. The compiler checks the default even if every use has a provider. Without a default, every use needs a provider. Injected actions take no default.
 
+### Keep one feature in a store
+
+A `store` declares the state, derived values, resources, mutations and actions of one feature in one place. A component that owns one writes `store basket = Basket("Ada")`. Provide and inject it whole, by its name, and read its members with a dot. The type of each comes from the store.
+
+Only the store's own actions change it. Write an action for each change, such as `write` here, and call it from a component. A field takes `value=basket.note` and `input=basket.write`, because `bind=basket.note` is refused, as is an assignment or a `send` outside the store.
+
+A store in the root lasts as long as the app. Every screen uses the same one:
+
+```contract
+store Basket(owner: string):
+  state dishes: string[20] = []
+  state note = ""
+  derive title = `${owner}: ${dishes.length}`
+  action add(dish: string):
+    dishes = dishes.append(dish)
+  action write(value: string):
+    note = value
+
+routes nav:
+  menu "/" Menu
+  order "/order" Order
+
+component App:
+  store basket = Basket("Ada")
+  provide:
+    basket
+  view:
+    main:
+      text basket.title
+      outlet
+
+component Menu:
+  inject:
+    basket: Basket
+  view:
+    column:
+      button "Add soup" press=basket.add("Soup")
+      link "Order" href=path("order")
+
+component Order:
+  inject:
+    basket: Basket
+  view:
+    input value=basket.note input=basket.write aria-label="Note for the kitchen"
+```
+
+A store on a route's screen lasts as long as the visit. Each visit has its own, and Back shows it as it was. Its arguments can read the route's parameters:
+
+```contract
+source getNote(id: string) -> string:
+  url "https://notes.example/{id}"
+source putNote(id: string, text: string) -> string:
+  method "POST"
+  url "https://notes.example/{id}"
+  body json
+
+store NoteDesk(id: string):
+  state draft = ""
+  resource note = getNote(id) as shape string
+  mutation saved as shape string refreshes note
+  action edit(value: string):
+    draft = value
+  action save:
+    send saved = putNote(id, draft)
+
+routes nav:
+  home "/" Home
+  note "/notes/:id" NoteScreen
+
+component App:
+  view:
+    main:
+      outlet
+
+component Home:
+  view:
+    link "First note" href=path("note", "1")
+
+component NoteScreen(id: string):
+  store desk = NoteDesk(id)
+  provide:
+    desk
+  view:
+    Editor()
+
+component Editor:
+  inject:
+    desk: NoteDesk
+  view:
+    column:
+      text (pending(desk.note) ? "Loading" : desk.note)
+      input value=desk.draft input=desk.edit aria-label="Note"
+      button "Save" press=desk.save disabled=pending(desk.saved)
+```
+
+Only the root and the screen of a route can own a store. A store can stand in a file of its own, which `use NoteDesk from "./note.contract"` names. Its `source` declarations stay in the app's root file. The [reference](contract-grammar.md#store) lists what a store cannot hold. In a [test](testing.md), `expect state basket.note == "no salt"` reads a member of a store in the root.
+
 ### Slots
 
 A component that says `slot` takes the elements indented under its use, and shows them where its view says `children`. A layout is written once, and each screen fills it.
@@ -1524,7 +1621,9 @@ component App:
           text `Reading from ${server}`
 ```
 
-- The argument is an `https` address with an optional port and path, such as `https://two.example:8443/base`. Use an ASCII host without empty labels or `xn--` labels, or an IP address. Enclose an IPv6 address in brackets. Use a port from 1 to 65535. In the path, follow each `%` with two hexadecimal digits. Exact removes one trailing `/`. A user name, a query or a path segment of `.` or `..` (even with `%2e` for a dot) makes the source fail with `error` before it sends anything.
+- The argument is an `https` address with an optional port and path, such as `https://two.example:8443/base`. Use an ASCII host without empty labels, or an IP address. Enclose an IPv6 address in brackets. Use a port from 1 to 65535. In the path, follow each `%` with two hexadecimal digits. Exact removes one trailing `/`. A user name, a query or a path segment of `.` or `..` (even with `%2e` for a dot) makes the source fail with `error` before it sends anything.
+- For an international name, pass its ASCII spelling (Punycode). For example, enter `https://xn--mller-kva.example` for `https://müller.example`. Exact refuses the unencoded name. Each `xn--` label can be at most 63 characters long, including the prefix.
+- An invalid server leaves a write's last successful answer in place. Check `failure` before showing that answer. With `queue`, the failure waits for earlier writes. Even with `keep`, Exact saves no request for the invalid server.
 - `body json` leaves the parameter out, as it does one that only a `header` names.
 - The app's grant is `net.fetch https:`, which allows every `https` server. If you declare `app App uses [...]`, include `http("https:")`. Leave `connect-src` out of `host.web.csp`, which takes only the addresses of servers you know.
 - On a page with `render=request`, the browser makes the request, and each request whose argument depends on its answer. A visitor could otherwise choose an address that only your server can reach.
@@ -2862,7 +2961,7 @@ Call `setLocale("de")` in an action to choose German. A native app keeps the cho
 
 If no table matches or the chosen table lacks a key, Exact uses the base text. The base is `en` unless `app.json` names another with `"strings": { "base": "de" }`. The compiler checks each `t` call against the base table. It rejects translations that add an unknown key (`strings-unknown-key`) or placeholder (`strings-placeholder`).
 
-A web page carries the base table and shows its text first. If the selected table differs from the base, the page fetches `exact-texts/<locale>.json`, which has the texts and the formats of that language. It keeps the file, so switching back asks for nothing. The labels, dates, numbers, `exactTime().resolvedLocale` and the document’s `lang` change together when the page accepts the table. If any table reads right to left, `dir` follows the selected table. Use `t` in the view. A root state initializer cannot read the browser locale at startup.
+A standalone web app with one script and several languages loads the selected language from `exact-texts/<locale>.json` before drawing if its base keys and messages total at least 4,096 bytes. Smaller base tables stay in the script. In `exact dev web` and on [pages rendered with answers](../../@main/web/REFERENCE.md#request-rendering), even a small base table has its own file. The selected file includes the base text for any missing key. The page keeps the file, so switching back asks for nothing. The labels, dates, numbers, `exactTime().resolvedLocale` and the document’s `lang` change together when the page accepts the table. If any table reads right to left, `dir` follows the selected table. Use `t` in the view. A root state initializer cannot read the browser locale at startup.
 
 In a release build, an app with two or more languages can load the texts of each page with that page. This needs [views that load separately](../../@main/web/REFERENCE.md#loading-client-routes) and messages that together have at least 4 KB of keys and base texts. Messages that the app does not use do not count. For example, once it has enough other messages, this app loads `greeting` only when a person opens the second page:
 

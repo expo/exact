@@ -29,6 +29,7 @@ pub(crate) enum NavPlace {
         scroll: Option<Rc<str>>,
         bar_child: bool,
         in_toolbar: bool,
+        header_tabs: bar_words::HeaderTabs,
         cover_sides: bool,
     },
 }
@@ -426,6 +427,7 @@ impl NavPlace {
                     return Ok(NavPlace::InRoute {
                         scroll: check_scroll(tag, attrs, children)?,
                         in_toolbar: false,
+                        header_tabs: bar_words::HeaderTabs::Outside,
                         bar_child: attrs.iter().rev().find(|a| a.name == "navigationBar")
                             .is_none_or(|a| shorthands::literals(&a.value)
                                 .is_some_and(|modes| modes.iter().all(|(mode, _)| *mode != "none"))),
@@ -465,8 +467,10 @@ impl NavPlace {
                 cover_sides,
                 bar_child,
                 in_toolbar,
+                header_tabs,
             } => NavPlace::InRoute {
                 bar_child: false,
+                header_tabs: *header_tabs,
                 in_toolbar: *in_toolbar
                     || (*bar_child
                         && tag == "header"
