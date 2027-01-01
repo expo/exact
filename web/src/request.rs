@@ -256,7 +256,18 @@ impl Server {
         let request = (serves || !rendered.is_empty())
             .then(|| RequestPlan::new(routing.index, snapshot::host().column))
             .transpose()
-            .map_err(projection::unsupported)?;
+            .map_err(|why| {
+                let message = format!("The request renderer cannot prepare the first HTML for `render=request` with {why}.");
+                let mut error = Diagnostic::new(crate::diagnostic::STATIC, message)
+                    .lost("The server cannot render this app per request.")
+                    .fix(exact_diag::Fix::command(
+                        "Remove the named feature or use `render=client`, then check the app again",
+                        exact_diag::Applicability::None,
+                        ["exact", "check", "web"],
+                    ));
+                error.doc = "web/REFERENCE.md#request-rendering".into();
+                error
+            })?;
         Ok(Self {
             request,
             policies,
