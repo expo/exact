@@ -247,10 +247,11 @@ pub(crate) struct Completion {
     pub(crate) send: Finish,
 }
 
-fn live(engine: &CoreEngine, cap: &Ticket, _finish: Option<&Completion>) -> bool {
+fn live(engine: &CoreEngine, cap: &Ticket, _finish: Option<&Completion>, _stream: bool) -> bool {
     #[cfg(feature = "data-actor")]
     if let Some(lease) = _finish.and_then(|f| f.actor.as_ref()) {
-        return lease.live(engine.navigation_epoch());
+        // Shared promises can outlive a caller. Subscriptions end with their reader.
+        return lease.live(engine.navigation_epoch()) && (!_stream || engine.accepts_reply(cap));
     }
     engine.accepts_reply(cap)
 }
@@ -349,19 +350,15 @@ impl Live<Ticket> {
                 capability,
                 complete,
             } => {
-                #[cfg(feature = "script-streams")]
-                if let Some(_reader) = &self.reader {
-                    #[cfg(feature = "data-actor")]
-                    if _reader
-                        .actor
-                        .as_ref()
-                        .is_some_and(|lease| !lease.live(engine.navigation_epoch()))
-                    {
-                        return false;
+                #[cfg(all(feature = "script-streams", feature = "data-actor"))]
+                if let Some(reader) = &self.reader {
+                    // Between pulls there is no pending completion to carry the lease.
+                    if let Some(lease) = &reader.actor {
+                        return lease.live(engine.navigation_epoch())
+                            && engine.accepts_reply(capability);
                     }
-                    return engine.accepts_reply(capability);
                 }
-                live(engine, capability, complete.as_ref())
+                live(engine, capability, complete.as_ref(), self.stream)
             }
             #[cfg(all(exact_app_library, any(test, exact_app_packages)))]
             LiveOwner::CompiledCall { alive, .. } | LiveOwner::CompiledSub { alive, .. } => {
@@ -547,9 +544,7 @@ impl Pending<Ticket> {
         }
         let mut rejections = vec![];
         for (capability, row, bytes, complete, gesture, origin) in ready {
-            if !live(engine, &capability, complete.as_ref())
-                || row.live && !engine.accepts_reply(&capability)
-            {
+            if !live(engine, &capability, complete.as_ref(), row.live) {
                 if let Some(finish) = complete {
                     (finish.send)(None);
                 }
