@@ -218,8 +218,10 @@ RUSTC_WRAPPER="$snapshot" RUSTC_WORKSPACE_WRAPPER= cargo rustc --help \
         ),
         (
             &["apple-tool-app-code-simulator"],
-            r#"mkdir -p apple/tool && cd apple/tool &&
-CARGO_TARGET_DIR="$EXACT_HOURLY_PRODUCTS/simulator-world-core-release/world-target" cargo build --help --release --config 'profile.release.panic="unwind"'"#,
+            r#"mkdir -p apple/tool && cd apple/tool && product="$EXACT_HOURLY_PRODUCTS/simulator-world-core-release" &&
+cargo run --help --locked --manifest-path ../../game/Cargo.toml -p world --example bake_shaders -- --contract ios-simulator &&
+CARGO_TARGET_DIR="$product/world-target" cargo build --help --release \
+  --manifest-path "$product/world-link/Cargo.toml" --config 'profile.release.panic="unwind"'"#,
             0,
         ),
         (

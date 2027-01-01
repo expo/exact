@@ -14,6 +14,7 @@ requires = [
     "xcrun --find simctl",
     "xcrun --find swiftc",
     "xcrun --find metal",
+    "xcrun --find xcodebuild",
     "xcrun --sdk iphoneos --show-sdk-path",
     'root="${EXACT_TS_TOOLS_DIR:-${XDG_CACHE_HOME:-$HOME/.cache}/exact/ts-tools/esbuild-0.28.2-tsc-7.0.2}"; test -x "$root/bin/esbuild" && { test -x "$root/lib/tsc" || test -x "$root/bin/tsc" || test -x "$root/node_modules/@typescript/typescript-darwin-arm64/lib/tsc"; }',
 ]

@@ -59,6 +59,7 @@ paths = [
     "apple/keychain/tests",
     "apple/origin/src/lib.rs",
     "apple/origin/tests",
+    "apple/product-tests/tests",
     "apple/stamp/tests",
     "apple/tests",
     "apple/tool/src/build.rs",

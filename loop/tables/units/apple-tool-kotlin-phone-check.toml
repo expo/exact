@@ -14,6 +14,7 @@ requires = [
     "xcrun --find simctl",
     "xcrun --sdk iphoneos --show-sdk-path",
     'test -x "$EXACT_KOTLIN_NATIVE_HOME/bin/konanc"',
+    'test -x "$EXACT_JAVA_HOME/bin/java" || test -x "$JAVA_HOME/bin/java"',
     'root="${EXACT_TS_TOOLS_DIR:-${XDG_CACHE_HOME:-$HOME/.cache}/exact/ts-tools/esbuild-0.28.2-tsc-7.0.2}"; test -x "$root/bin/esbuild" && { test -x "$root/lib/tsc" || test -x "$root/bin/tsc" || test -x "$root/node_modules/@typescript/typescript-darwin-arm64/lib/tsc"; }',
 ]
 
