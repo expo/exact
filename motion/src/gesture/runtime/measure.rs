@@ -35,6 +35,13 @@ impl GestureRuntime {
         Ok(())
     }
 
+    /// Whether the horizontal swipe also moves the element vertically.
+    pub fn swipe_follows_y(&self, node: u64) -> bool {
+        super::programs_on(&self.by_gesture, node).any(|pid| {
+            matches!(&self.programs[pid], RegisteredProgram::Single { program, .. } if program.follow_y)
+        })
+    }
+
     /// Signed distance from the authored rest, in percent of the release threshold.
     pub fn swipe_percent(&self, engine: &super::Engine, node: u64, x: f64) -> Option<f64> {
         for pid in super::programs_on(&self.by_gesture, node) {

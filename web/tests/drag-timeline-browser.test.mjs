@@ -36,7 +36,7 @@ component App:
       text result testId="result"
       column timeline-scope="--grade":
         if shown:
-          box testId="card" translate=(result == "Good" ? "16px 0px" : "0px 0px") width=400 height=100 gesture="swipe(both, knee=25%)" swiperight=good -exact-drag-timeline="--grade x":
+          box testId="card" translate=(result == "Good" ? "16px 0px" : "0px 0px") width=400 height=100 gesture="swipe(both, knee=25%, follow=both)" swiperight=good -exact-drag-timeline="--grade x":
             box testId="right" class=Mark animation-range="0px 64px":
               box testId="own" width=10 height=10 animation="dim 1s linear both"
             box testId="late" class=Mark animation="fade 1s linear 1s both" animation-range="0px 64px"
@@ -114,8 +114,9 @@ for (const engine of ['chromium', 'firefox', 'webkit']) for (const mode of ['rel
         await page.mouse.down();
         await page.mouse.move(x + 20, y);
         for (const finger of [44, 90, 30, -50]) {
-          await page.mouse.move(x + finger, y);
+          await page.mouse.move(x + finger, y + 120);
           const at = await inOneFrame('card', 'right');
+          near(at.y, 120);
           expect(Math.abs(at.x)).toBeGreaterThan(5);
           near(at.opacity, portion(at.x / 64));
           near(await look('left'), portion(-at.x / 100));
@@ -128,6 +129,7 @@ for (const engine of ['chromium', 'firefox', 'webkit']) for (const mode of ['rel
         await page.mouse.move(x, y);
         await page.mouse.up();
         await page.waitForFunction(() => !document.querySelector('[data-testid=card]').getAnimations().length);
+        near((await inOneFrame('card', 'right')).y, 0);
         near(await look('left'), 0);
         expect(await page.getByTestId('result').textContent()).toBe('none');
       }
@@ -208,6 +210,26 @@ for (const engine of ['chromium', 'firefox', 'webkit']) for (const mode of ['rel
       await ready('card');
       expect(await look('left')).toBe(0);
 
+      if (engine === 'chromium') {
+        const card = page.getByTestId('card');
+        await card.evaluate(el => {
+          const parent = el.parentElement;
+          parent.style.height = '100px';
+          parent.style.overflowY = 'auto';
+          parent.appendChild(document.createElement('div')).style.minHeight = '500px';
+        });
+        const {x, y} = await card.boundingBox();
+        const cdp = await page.context().newCDPSession(page);
+        const touch = (type, dy) => cdp.send('Input.dispatchTouchEvent', {
+          type, touchPoints: dy == null ? [] : [{x: x + 100, y: y + dy}],
+        });
+        await touch('touchStart', 90);
+        await touch('touchMove', 60);
+        await touch('touchMove', 10);
+        await touch('touchEnd');
+        await page.waitForFunction(() => document.querySelector('[data-testid=card]').parentElement.scrollTop > 0);
+        near((await inOneFrame('card', 'full')).y, 0);
+      }
       expect(errors).toEqual([]);
     } finally {
       await browser?.close();

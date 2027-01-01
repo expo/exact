@@ -196,7 +196,7 @@ impl GestureRuntime {
                         .swiped
                         .get(&node)
                         .map_or(0., |[_, origin]| hold.caught_value.x - origin);
-                    hold.began_input = self.arena.pan_translation(*gesture_id);
+                    hold.began_input[0] = self.arena.pan_translation(*gesture_id)[0];
                     hold.caught_scalar = x;
                     (hold.origin_scalar, hold.dyn_clamp_min, hold.dyn_clamp_max) =
                         next.hold_origin(x, caught);

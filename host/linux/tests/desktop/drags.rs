@@ -100,17 +100,19 @@ fn seeded_name_without_one_drag_in_its_scope_follows_nothing() {
 #[gtk4::test]
 #[ignore = "requires an isolated X11 display with xdotool"]
 fn seeded_mark_appears_under_the_finger_and_goes_with_it() {
-    follow_the_pointer(DRAG, "Swipe", false);
+    follow_the_pointer(DRAG, "Swipe", false, 0);
+    let curve = DRAG.replace("knee=64", "knee=64, follow=both");
+    follow_the_pointer(&curve, "Curve", false, 120);
     let photo =
         "gesture=\"photo-transform; tap(taps=2); simultaneous(0, 1)\" transformrelease=place";
     let photo = DRAG
         .replace("gesture=\"swipe(both, knee=64)\" swipeleft=act swiperight=act", photo)
         .replace("  view:\n", "  action place(x: number, y: number, s: number, vx: number, vy: number, vs: number):\n    n = n + 1\n  view:\n");
     // A photo stays where the finger leaves it until the app answers.
-    follow_the_pointer(&photo, "Photo", true);
+    follow_the_pointer(&photo, "Photo", true, 0);
 }
 
-fn follow_the_pointer(source: &str, name: &str, stays: bool) {
+fn follow_the_pointer(source: &str, name: &str, stays: bool, travel: i32) {
     let stage = Stage::open(source, "mark", 0, true);
     let title = format!("{name}-{}", std::process::id());
     stage.state.window.set_title(Some(&title));
@@ -124,7 +126,9 @@ fn follow_the_pointer(source: &str, name: &str, stays: bool) {
         .compute_bounds(&stage.state.window)
         .unwrap();
     let (dx, dy) = stage.state.window.surface_transform();
-    let y = (dy as i32 + bounds.y() as i32 + 80).to_string();
+    let y = dy as i32 + bounds.y() as i32 + 80;
+    let top = || card.compute_bounds(&stage.state.fixed).unwrap().y();
+    let home = top();
     let left = || card.compute_bounds(&stage.state.fixed).unwrap().x();
     let run = |act: &[&str]| {
         let mut run = std::process::Command::new("xdotool");
@@ -139,10 +143,17 @@ fn follow_the_pointer(source: &str, name: &str, stays: bool) {
     };
     let to = |x: i32| {
         let x = (dx as i32 + bounds.x() as i32 + 100 + x).to_string();
-        run(&["mousemove", "--window", "%1", &x, &y]);
+        run(&["mousemove", "--window", "%1", &x, &y.to_string()]);
         (left(), stage.widget().opacity() as f32)
     };
     let follows = |(x, opacity): (f32, f32)| (opacity - (x / 64.).clamp(0., 1.)).abs() < 0.01;
+    let settle = || {
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        while top() != home || left() != 0. {
+            assert!(std::time::Instant::now() < deadline);
+            stage.wait();
+        }
+    };
     for cancel in [true, false] {
         assert_eq!(to(0), (0., 0.));
         run(&["mousedown", "1"]);
@@ -153,17 +164,30 @@ fn follow_the_pointer(source: &str, name: &str, stays: bool) {
         });
         assert!(half.1 > 0.2 && half.1 < 0.8, "{half:?}");
         assert_eq!((full.1, back), (1., half));
+        if travel != 0 {
+            let x = (dx as i32 + bounds.x() as i32 + 140).to_string();
+            run(&["mousemove", "--window", "%1", &x, &(y + travel).to_string()]);
+            assert_eq!(top(), home + travel as f32);
+            assert_eq!(left(), half.0);
+        }
         let controllers = card.observe_controllers();
         let mut drags = controllers.iter::<glib::Object>().flatten();
         let drag = drags.find_map(|c| c.downcast::<gtk4::GestureDrag>().ok());
         let Some(drag) = drag.filter(|_| cancel) else {
             run(&["mouseup", "1"]);
+            if travel != 0 {
+                settle();
+            }
             let seen = (left(), stage.widget().opacity() as f32);
             assert!(follows(seen), "released: {seen:?}");
             assert_eq!(seen.0, if stays { half.0 } else { 0. }, "released");
             break;
         };
         drag.reset();
+        if travel != 0 && card.settings().is_gtk_enable_animations() {
+            assert_ne!(top(), home);
+            settle();
+        }
         stage.wait();
         assert_eq!((left(), stage.widget().opacity()), (0., 0.), "cancelled");
         run(&["mouseup", "1"]);

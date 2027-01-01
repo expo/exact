@@ -59,6 +59,7 @@ pub(super) struct Rest {
     held: Cell<Option<Held>>,
     /// The last contact began a drag of the height.
     resizes: Cell<bool>,
+    returning: Cell<Option<gtk4::TickCallbackId>>,
 }
 
 /// Where a contact begins.
@@ -83,6 +84,7 @@ impl Rest {
             origin: Cell::new(origin),
             held: Cell::default(),
             resizes: Cell::default(),
+            returning: Cell::default(),
         }
     }
 
@@ -107,8 +109,18 @@ impl Rest {
     pub fn settle(&self, origin: Origin) {
         let before = self.origin.replace(origin);
         if !self.keeps(&before) {
+            self.stop_return();
             self.held.take();
         }
+    }
+
+    fn stop_return(&self) -> bool {
+        if let Some(tick) = self.returning.take() {
+            tick.remove();
+            self.held.take();
+            return true;
+        }
+        false
     }
 
     pub fn hold(&self, held: Option<Held>) {
@@ -194,6 +206,58 @@ impl Drag {
         rest.hold(None);
         rest.show(parent, widget);
         self.follow(self.origin.pose.held());
+    }
+
+    fn finish(&mut self, rest: &Rc<Rest>, parent: &Fixed, widget: &Widget) {
+        let target = self.target;
+        let key = u64::from(target.node);
+        let translate = exact_motion::Property::Translate;
+        if !self.runtime.swipe_follows_y(key)
+            || !self.engine.is_active(key, translate)
+            || !widget.settings().is_gtk_enable_animations()
+        {
+            self.restore(rest, parent, widget);
+            return;
+        }
+        // Keep the engine that owns both coordinates. The hit widget and timer
+        // belong to the contact and must not be retained by the frame callback.
+        let mut engine = std::mem::take(&mut self.engine);
+        let runtime = std::mem::take(&mut self.runtime);
+        let follow = self.follow.take();
+        let released = engine.now();
+        let start = std::time::Instant::now();
+        let shown = rest.clone();
+        let tick = widget.add_tick_callback(move |widget, _| {
+            let Some(parent) = widget.parent().and_downcast::<Fixed>() else {
+                shown.returning.take();
+                shown.hold(None);
+                return glib::ControlFlow::Break;
+            };
+            let running = widget.settings().is_gtk_enable_animations()
+                && engine
+                    .advance(released + start.elapsed().as_secs_f64())
+                    .is_ok()
+                && engine.is_active(key, translate);
+            let mut held = shown.origin().pose.held();
+            if running {
+                let at = engine.value(key, translate).unwrap();
+                held.offset = [at.x as f32, at.y as f32];
+                held.swipe = runtime.swipe_percent(&engine, key, at.x);
+            } else {
+                shown.returning.take();
+            }
+            shown.hold(running.then_some(held));
+            shown.show(&parent, widget);
+            if let Some(follow) = &follow {
+                follow(
+                    target,
+                    held.offset.map(f64::from),
+                    held.swipe.unwrap_or_default(),
+                );
+            }
+            running.into()
+        });
+        rest.returning.set(Some(tick));
     }
 
     /// Take the animations that name this drag where it is.
@@ -361,7 +425,7 @@ pub(super) fn attach(
     let shown = rest.clone();
     let lift_tx = tx.clone();
     gesture.connect_drag_begin(move |g, x, y| {
-        let Some((_, widget)) = row(g) else {
+        let Some((parent, widget)) = row(g) else {
             return;
         };
         let Some(event) = g.current_event() else {
@@ -379,6 +443,9 @@ pub(super) fn attach(
         if runtime.register_dsl(key, &spec).is_err() {
             g.set_state(EventSequenceState::Denied);
             return;
+        }
+        if shown.stop_return() {
+            shown.show(&parent, &widget);
         }
         let origin = shown.origin();
         runtime.measure(key, origin.pose.width());
@@ -519,7 +586,7 @@ pub(super) fn attach(
         drag.runtime.cancel_node(key, &mut drag.engine);
         if shown.keeps(&drag.origin) {
             if let Some((parent, widget)) = row(g) {
-                drag.restore(&shown, &parent, &widget);
+                drag.finish(&shown, &parent, &widget);
             }
         }
     });
@@ -534,28 +601,24 @@ pub(super) fn attach(
         let Some((parent, widget)) = row(g) else {
             return;
         };
-        // GTK moves the widget at its next layout, so a button in it still hears this release at the
-        // place where the drag shows it.
-        drag.restore(&shown, &parent, &widget);
-        let Some(event) = g.current_event() else {
-            return;
-        };
-        if !matches!(
-            event.event_type(),
-            gdk::EventType::ButtonRelease | gdk::EventType::TouchEnd
-        ) {
-            return;
-        }
-        let Some(mut up) = sample(&event, Phase::Up, drag.start_ms) else {
-            return;
-        };
-        up.time_s = up.time_s.max(drag.runtime.arena().now());
-        if let Some(transfer) = &drag.handoff {
-            up.y += transfer.offset - transfer.origin;
-        }
-        let Ok(events) = drag.runtime.step(up, &mut drag.engine) else {
-            return;
-        };
+        let events = g
+            .current_event()
+            .and_then(|event| {
+                if !matches!(
+                    event.event_type(),
+                    gdk::EventType::ButtonRelease | gdk::EventType::TouchEnd
+                ) {
+                    return None;
+                }
+                let mut up = sample(&event, Phase::Up, drag.start_ms)?;
+                up.time_s = up.time_s.max(drag.runtime.arena().now());
+                if let Some(transfer) = &drag.handoff {
+                    up.y += transfer.offset - transfer.origin;
+                }
+                drag.runtime.step(up, &mut drag.engine).ok()
+            })
+            .unwrap_or_else(|| drag.runtime.cancel_node(key, &mut drag.engine));
+        drag.finish(&shown, &parent, &widget);
         let waited = drag.press == KneePress::Waits;
         drag.press.step(&events, &drag.runtime);
         // The button hears this release next, unless its swipe claims it. A tap leaves it.
