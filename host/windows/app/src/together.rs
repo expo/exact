@@ -79,3 +79,44 @@ impl Together {
         page.place = self.place.clone();
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{check, saved::Folder};
+    use exact_windows::Sources;
+    use exact_windows_api::{admit, describe, encode, Art};
+
+    #[test]
+    fn a_later_window_reads_what_the_first_one_changed_and_keeps_the_app_open() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../apps/notes");
+        let compiled = contract::CompileSession::new()
+            .compile_path_ported_for_target(&root.join("app.contract"), "windows");
+        let Ok(contract::PortCompiled::Ordinary(plan, _)) = compiled else {
+            panic!("notes does not compile")
+        };
+        let app = describe(&root, false).unwrap();
+        let runner = admit(&plan, &app).unwrap();
+        let bytes = encode(&app, &plan, &Art::default()).unwrap();
+        let data = tempfile::tempdir().unwrap();
+        let claim = |name| Folder::open(data.path().join(name)).unwrap();
+        let (_, _, mut first) = check(&bytes, runner).unwrap();
+        first.keep(claim("state").unwrap(), |_| {}).unwrap();
+        first._instance = claim("instance");
+
+        let together = Together::of(&mut first);
+        let (_, _, mut second) = check(&bytes, runner).unwrap();
+        together.join(&mut second);
+        let http = |page: &Standard| page.http(&plan, Arc::new(|| {})).unwrap().unwrap();
+        let (mut left, mut right) = (http(&first), http(&second));
+        let row = format!("{}/2", app.local.unwrap().url);
+        let old = format!("{:?}", right.fetch("GET", &row, b""));
+        left.fetch("PATCH", &row, br#"{"id":"2","title":"Changed here"}"#);
+        let new = format!("{:?}", right.fetch("GET", &row, b""));
+        assert_ne!(old, new);
+        assert_eq!(new, format!("{:?}", left.fetch("GET", &row, b"")));
+
+        drop((first, left));
+        assert!(claim("instance").is_none() && claim("state").is_none());
+    }
+}

@@ -59,7 +59,7 @@ pub fn uses(plan: &exact_plan::Plan) -> bool {
 }
 
 /// Open the app at `url` and return when its last window has closed, with the result of the first
-/// one. `window` runs one window from its creation to its end, on a thread of its own. `failed`
+/// one. `window` runs one window on a thread of its own, and drops the seat when its page has ended. `failed`
 /// hears why a later window ended early, while the others go on.
 pub fn run(
     app: &Arc<ExactApp>,
@@ -82,33 +82,16 @@ pub fn run(
         while let Some(seat) = windows.start() {
             let (window, failed, first) = (&window, &failed, &first);
             scope.spawn(move || {
-                let (leaving, is_first) = (Leaving(seat.windows.clone(), seat.id), seat.first());
-                let result = window(seat);
-                match result {
-                    _ if is_first => *first.lock().unwrap() = result,
+                let is_first = seat.first();
+                match window(seat) {
+                    result if is_first => *first.lock().unwrap() = result,
                     Err(why) => failed(why),
                     Ok(()) => {}
                 }
-                drop(leaving);
             });
         }
     });
     first.into_inner().unwrap()
-}
-
-/// Takes a window off the list once its thread is done, also after a panic.
-struct Leaving(AppWindows, u64);
-
-impl Drop for Leaving {
-    fn drop(&mut self) {
-        let Self(windows, id) = self;
-        let mut state = windows.0.state.lock().unwrap();
-        // An address that the closing window did not take still opens.
-        if let Some((epoch, url)) = state.live.remove(id).and_then(|entry| entry.asked) {
-            windows.add(&mut state, epoch, url);
-        }
-        windows.0.changed.notify_all();
-    }
 }
 
 impl AppWindows {
@@ -200,7 +183,7 @@ impl AppWindows {
     }
 }
 
-/// The place of one window among those of its app.
+/// The place of one window among those of its app. Dropping it takes the window off the list.
 pub struct Seat {
     windows: AppWindows,
     id: u64,
@@ -282,5 +265,14 @@ impl Seat {
     }
 }
 
-#[cfg(test)]
-mod tests;
+impl Drop for Seat {
+    fn drop(&mut self) {
+        let windows = &self.windows;
+        let mut state = windows.0.state.lock().unwrap();
+        // An address that the closing window did not take still opens.
+        if let Some((epoch, url)) = state.live.remove(&self.id).and_then(|entry| entry.asked) {
+            windows.add(&mut state, epoch, url);
+        }
+        windows.0.changed.notify_all();
+    }
+}

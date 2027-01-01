@@ -1,7 +1,19 @@
-use super::*;
-use crate::{Display, Input, Program, Targets};
+//! Several windows of one packaged app, on the display that stands in for the desktop
+//! (LLP 1271.005 D17).
+#![cfg(feature = "standard")]
+use exact_windows::{
+    app_windows::{run, AppWindows, Reach, Seat},
+    Display, Input, Program, Targets,
+};
+use exact_windows_api::{admit, encode, App, Art, Runner};
+use exact_windows_app::{check, Standard};
 use std::{
-    sync::{mpsc, Barrier},
+    collections::BTreeMap,
+    sync::{
+        atomic::{AtomicU64, Ordering},
+        mpsc, Arc, Mutex,
+    },
+    thread,
     time::Duration,
 };
 
@@ -20,6 +32,8 @@ component Home:
     count = count + 1
   action another:
     openWindow(path("note", "1"), reuse=false)
+  action done:
+    close()
   action filter:
     openWindow("/note/2?filter=new", reuse=true)
   action leave:
@@ -29,6 +43,7 @@ component Home:
     column:
       button "Add" press=add testId="add"
       button "New window" press=another testId="another"
+      button "Done" press=done testId="done"
       button "Filter" press=filter testId="filter"
       button "Open and close" press=leave testId="leave"
       link "Open" href=path("note", "2") target="_blank" testId="blank"
@@ -49,8 +64,26 @@ component Note(id: string, filter: string):
       text `${count}` testId="count"
 "#;
 
-fn program(source: &str) -> Program {
-    Program::admit(contract::compile(source).unwrap(), "/").unwrap()
+/// What `exact build windows` packs, and the program that the first page admits.
+struct Packed(Vec<u8>, Runner, Program);
+
+impl Packed {
+    fn new() -> Self {
+        let plan = contract::compile(NOTES).unwrap();
+        let app = App {
+            id: "org.exact.notes".into(),
+            ..Default::default()
+        };
+        let runner = admit(&plan, &app).unwrap();
+        let bytes = encode(&app, &plan, &Art::default()).unwrap();
+        let (_, plan, page) = check(&bytes, runner).unwrap();
+        let program = Program::admit_with(plan, "/", &page).unwrap();
+        Self(bytes, runner, program)
+    }
+
+    fn page(&self) -> Standard {
+        check(&self.0, self.1).unwrap().2
+    }
 }
 
 /// What a window of the stand-in desktop shows and hears.
@@ -85,23 +118,31 @@ type Inputs = Arc<Mutex<BTreeMap<u64, mpsc::Sender<Event>>>>;
 
 /// One window without Win32: the calls of its engine thread in their order.
 fn window(
-    program: &Program,
+    packed: &Packed,
+    id: u64,
     seat: Seat,
     inputs: &Inputs,
     shown: mpsc::Sender<Shown>,
 ) -> Result<(), String> {
     let (tx, rx) = mpsc::channel();
-    inputs.lock().unwrap().insert(seat.id, tx.clone());
+    inputs.lock().unwrap().insert(id, tx.clone());
     shown
-        .send(Shown::Opened(seat.id, seat.place(), seat.url().into()))
+        .send(Shown::Opened(id, seat.place(), seat.url().into()))
         .unwrap();
-    seat.join(Arc::new(Wire(seat.id, tx.clone(), shown.clone())));
+    seat.join(Arc::new(Wire(id, tx.clone(), shown.clone())));
     let tx = Mutex::new(tx);
     let wake = move || {
         let _ = tx.lock().unwrap().send(Event::Input(Input::Tick));
     };
-    let program = program.window(&seat);
-    let mut display = Display::start(&program, (), (400, 300), 96, Targets::default(), wake)?;
+    let program = packed.2.window(&seat);
+    let mut display = Display::start(
+        &program,
+        packed.page(),
+        (400, 300),
+        96,
+        Targets::default(),
+        wake,
+    )?;
     let mut input = Input::Tick;
     let mut before = None;
     loop {
@@ -111,7 +152,7 @@ fn window(
         let page = (display.host.url(), display.host.text("count"));
         if before.as_ref() != Some(&page) {
             shown
-                .send(Shown::Page(seat.id, page.0.clone(), page.1.clone()))
+                .send(Shown::Page(id, page.0.clone(), page.1.clone()))
                 .unwrap();
             before = Some(page);
         }
@@ -127,7 +168,8 @@ fn window(
             }
         };
     }
-    shown.send(Shown::Closed(seat.id)).unwrap();
+    drop(seat);
+    shown.send(Shown::Closed(id)).unwrap();
     Ok(())
 }
 
@@ -135,31 +177,43 @@ struct Desktop {
     windows: Arc<Mutex<Option<AppWindows>>>,
     inputs: Inputs,
     shown: mpsc::Receiver<Shown>,
+    /// Why a later window ended early.
+    told: mpsc::Receiver<String>,
     done: mpsc::Receiver<Result<(), String>>,
 }
 
 impl Desktop {
-    fn open(source: &str) -> Self {
-        let program = program(source);
+    /// The desktop has room for `limit` windows in all.
+    fn open(limit: u64) -> Self {
+        let packed = Packed::new();
         let inputs = Inputs::default();
         let (tx, shown) = mpsc::channel();
         let (end, done) = mpsc::channel();
+        let (tell, told) = mpsc::channel();
         let (held, tx) = (inputs.clone(), Mutex::new(tx));
         let windows = Arc::<Mutex<_>>::default();
         let all = windows.clone();
         thread::spawn(move || {
+            let opened = AtomicU64::new(0);
             let show = |seat: Seat| {
                 *all.lock().unwrap() = Some(seat.windows().clone());
+                let id = opened.fetch_add(1, Ordering::Relaxed) + 1;
+                if id > limit {
+                    return Err(format!("no room for {}", seat.url()));
+                }
                 let tx = tx.lock().unwrap().clone();
-                window(&program, seat, &held, tx)
+                window(&packed, id, seat, &held, tx)
             };
-            let result = run(program.app(), "/", show, |why| panic!("{why}"));
+            let tell = Mutex::new(tell);
+            let failed = |why| tell.lock().unwrap().send(why).unwrap();
+            let result = run(packed.2.app(), "/", show, failed);
             let _ = end.send(result);
         });
         Self {
             windows,
             inputs,
             shown,
+            told,
             done,
         }
     }
@@ -175,32 +229,22 @@ impl Desktop {
     fn page(&self, window: u64, url: &str, count: u32) {
         self.see(Shown::Page(window, url.into(), Some(count.to_string())));
     }
-    /// Wait until the app has let go of a closed window.
-    fn left(&self, count: usize) {
-        let windows = self.windows.lock().unwrap().clone().unwrap();
-        let state = windows.0.state.lock().unwrap();
-        let more = |state: &mut State| state.live.len() > count;
-        let result = (windows.0.changed)
-            .wait_timeout_while(state, WAIT, more)
-            .unwrap();
-        assert!(!result.1.timed_out());
-    }
     /// The launch of the app and its first page.
-    fn launched(source: &str) -> Self {
-        let desktop = Self::open(source);
+    fn launched(limit: u64) -> Self {
+        let desktop = Self::open(limit);
         desktop.see(Shown::Opened(1, 0, "/".into()));
         desktop.page(1, "/", 0);
         desktop
     }
     fn ends(self) {
         assert_eq!(self.done.recv_timeout(WAIT).expect("the end"), Ok(()));
-        assert!(self.shown.try_recv().is_err());
+        assert!(self.shown.try_recv().is_err() && self.told.try_recv().is_err());
     }
 }
 
 #[test]
 fn two_windows_have_their_own_pages_and_the_last_one_ends_the_app() {
-    let desktop = Desktop::launched(NOTES);
+    let desktop = Desktop::launched(3);
     desktop.press(1, "add");
     desktop.page(1, "/", 1);
     desktop.press(1, "another");
@@ -214,7 +258,6 @@ fn two_windows_have_their_own_pages_and_the_last_one_ends_the_app() {
     desktop.page(1, "/", 2);
     desktop.press(2, "done");
     desktop.see(Shown::Closed(2));
-    desktop.left(1);
     assert!(desktop.done.try_recv().is_err());
     // The next window takes the place that is free again.
     desktop.press(1, "leave");
@@ -232,7 +275,7 @@ fn two_windows_have_their_own_pages_and_the_last_one_ends_the_app() {
 
 #[test]
 fn a_blank_link_opens_a_window_and_a_reused_page_comes_to_the_front() {
-    let desktop = Desktop::launched(NOTES);
+    let desktop = Desktop::launched(3);
     desktop.press(1, "blank");
     desktop.see(Shown::Opened(2, 1, "/note/2".into()));
     desktop.page(2, "/note/2", 0);
@@ -255,24 +298,14 @@ fn a_blank_link_opens_a_window_and_a_reused_page_comes_to_the_front() {
 }
 
 #[test]
-fn a_window_that_fails_leaves_the_others() {
-    let program = program(NOTES);
-    let (ended, hears) = (Mutex::new(Vec::new()), Arc::new(Barrier::new(2)));
-    let window = |seat: Seat| {
-        if seat.first() {
-            let windows = seat.windows();
-            let mut state = windows.0.state.lock().unwrap();
-            windows.add(&mut state, 0, "/note/1".into());
-            drop(state);
-            hears.wait();
-            return Ok(());
-        }
-        Err("no display".into())
-    };
-    let failed = |why: String| {
-        ended.lock().unwrap().push(why);
-        hears.wait();
-    };
-    assert_eq!(run(program.app(), "/", window, failed), Ok(()));
-    assert_eq!(*ended.lock().unwrap(), ["no display"]);
+fn a_window_that_cannot_open_leaves_the_others() {
+    let desktop = Desktop::launched(1);
+    desktop.press(1, "another");
+    let why = desktop.told.recv_timeout(WAIT).unwrap();
+    assert_eq!(why, "no room for /note/1");
+    desktop.press(1, "add");
+    desktop.page(1, "/", 1);
+    desktop.press(1, "done");
+    desktop.see(Shown::Closed(1));
+    desktop.ends();
 }
