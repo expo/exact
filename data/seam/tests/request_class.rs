@@ -208,6 +208,14 @@ fn an_argument_can_name_the_server_and_its_grant_is_that_server() {
     let any = Plan::ANY_HTTPS_ORIGIN;
     b.fetch(load, "GET", url, any, &["server", "id"], &[], "", "", "");
     let plan = b.finish().expect("valid plan");
+    let args = [Value::str("https://one.example"), Value::Unit];
+    for args in [&args[..1], &args[..]] {
+        let error = declared_request(&plan, "load", args, |_| None).unwrap_err();
+        assert!(
+            matches!(error, exact_data_seam::source::DataError::BadArguments(_)),
+            "{error:?}"
+        );
+    }
     let sent = |server: &str| {
         let args = [Value::str(server), Value::str("a b")];
         declared_request(&plan, "load", &args, |_| None)
@@ -215,6 +223,7 @@ fn an_argument_can_name_the_server_and_its_grant_is_that_server() {
     let table: serde_json::Value =
         serde_json::from_str(include_str!("../../../plan/tests/server_addresses.json")).unwrap();
     for (address, server) in table["good"].as_object().unwrap() {
+        exact_grants::origin_of(address).unwrap();
         let request = sent(address).unwrap();
         let server = server.as_str().unwrap();
         assert_eq!(request.url, format!("{server}/items/a%20b"));
@@ -237,4 +246,15 @@ fn an_argument_can_name_the_server_and_its_grant_is_that_server() {
     for address in table["bad"].as_array().unwrap() {
         assert!(sent(address.as_str().unwrap()).is_err(), "{address}");
     }
+}
+
+#[test]
+fn a_scope_cannot_choose_one_host_of_a_wildcard() {
+    let wildcard = "net.fetch https://*.example.com";
+    let host = "net.fetch https://api.example.com";
+    let url = "https://api.example.com/items";
+    let admits = exact_data_seam::grants::admitting;
+    assert_eq!(admits(wildcard, Some(host), url), None);
+    assert_eq!(admits(wildcard, Some(wildcard), url), Some(wildcard));
+    assert_eq!(admits("net.fetch https:", Some(wildcard), url), None);
 }

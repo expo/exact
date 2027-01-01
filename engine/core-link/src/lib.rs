@@ -8,7 +8,7 @@ use exact_core_plan::{
     AdmissionSite, Declaration, Direction, GridLink, Links, Session, StyleColumn, StyleUnit,
     StyleValue, COMPONENTS, HIDDEN_TEXT, ROUTES, THEME,
 };
-use exact_plan::{Plan, Value};
+use exact_plan::{code_links::WITH_SERVERS, Plan, Value};
 use std::{collections::BTreeSet, fmt::Write};
 
 mod android_url;
@@ -101,8 +101,6 @@ pub use tier2::{
 };
 
 const DISPLAY_CHOICES: u32 = exact_core_plan::DISPLAY_TOGGLE | exact_core_plan::OPTIONAL_DISPLAY;
-/// Forms the requests of sources whose server is an argument.
-const WITH_SERVERS: &str = "exact_core_fetch::with_servers";
 const KEYWORDS: u32 = DISPLAY_CHOICES | exact_core_plan::POSITION_CHOICES;
 const STYLE_CHOICES: u32 = exact_core_plan::GUARD_CALLS | KEYWORDS | exact_core_plan::STATEFUL;
 

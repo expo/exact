@@ -279,21 +279,6 @@ struct Baked {
     ready: core::cell::Cell<bool>,
 }
 
-/// Whether the requests of two resources go to one server, which an argument can name.
-#[cfg(exact_live_reads)]
-fn same_server(plan: &Plan, resources: &[Resource], a: usize, b: usize) -> bool {
-    let server = |i: usize| {
-        let (row, _) = resources[i].fetch.as_ref()?;
-        let Some(server) = plan.fetch_server(row) else {
-            return Some(plan.str(row.origin));
-        };
-        let at = (plan.fetch_parts(row.params)).position(|(name, _)| name == server)?;
-        let address = resources[i].held.asked.as_ref()?.get(at)?.as_str()?;
-        Some(exact_plan::address_origin(address))
-    };
-    (server(a).zip(server(b))).is_some_and(|(a, b)| a.eq_ignore_ascii_case(b))
-}
-
 #[derive(Clone, Default)]
 struct Asked {
     asked: Option<Items>,
@@ -793,6 +778,8 @@ pub enum TicketState {
 }
 
 struct PreparedQuestion {
+    #[cfg(all(exact_live_reads, exact_servers))]
+    changed_server: bool,
     index: usize,
     question: Question,
     cap: Option<Capability>,
@@ -973,6 +960,8 @@ impl<
                 _ => Http::Idle,
             };
             prepared.changes.push(PreparedQuestion {
+                #[cfg(all(exact_live_reads, exact_servers))]
+                changed_server: feeds::changed_server(plan, &self.resources[index], &question),
                 index,
                 question,
                 cap,
@@ -1039,7 +1028,7 @@ impl<
         }
         for q in prepared.changes {
             #[cfg(exact_live_reads)]
-            self.feeds.settled(q.index, &q.question, now);
+            self.feeds.settled(&q, now);
             let row = &mut self.resources[q.index];
             if let Question::Reuse { args } = q.question {
                 row.held.reuse(args, row.context);

@@ -4,7 +4,13 @@
     "https://one.example/": "https://one.example",
     "https://Two.example:8443/base/v1.0/": "https://Two.example:8443/base/v1.0",
     "https://[2001:db8::1]:444/a%20b": "https://[2001:db8::1]:444/a%20b",
-    "https://192.0.2.7/~me": "https://192.0.2.7/~me"
+    "https://192.0.2.7/~me": "https://192.0.2.7/~me",
+    "https://One.example:443": "https://One.example:443",
+    "https://one.example:0443": "https://one.example:0443",
+    "https://one.example:08443": "https://one.example:08443",
+    "https://one.example.": "https://one.example.",
+    "https://[::ffff:192.0.2.1]": "https://[::ffff:192.0.2.1]",
+    "https://one.example/a%2eb": "https://one.example/a%2eb"
   },
   "bad": [
     "",
@@ -33,6 +39,16 @@
     "https://[1234]",
     "https://[2001:db8::1::2]:444",
     " https://one.example",
-    "https://one.example\n"
+    "https://one.example\n",
+    "http://127.0.0.1",
+    "http://[::1]",
+    "https://xn--a.example",
+    "https://one..example",
+    "https://.example",
+    "https://one.example..",
+    "https://one.example/a/%2e%2e/b",
+    "https://one.example/a/%2E/b",
+    "https://one.example/a/.%2e/b",
+    "https://one.example/a/%2E./b"
   ]
 }

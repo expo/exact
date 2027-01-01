@@ -81,30 +81,26 @@ pub fn request_of(
         ));
     }
     let names: Vec<&str> = plan.fetch_parts(row.params).map(|(n, _)| n).collect();
-    let mut server = plan.fetch_server(row);
+    let server = plan.fetch_server(row);
+    let mut address = server
+        .map(|name| plan.server_argument(row, name, args))
+        .transpose()
+        .map_err(|why| failed(FailureCode::Error, format!("{source}: {why}")))?;
     let url = template::expand(plan.str(row.url), |part| match part {
-        Part::Param(name) => {
-            let text = template::argument(&names, args, name)?;
-            // The first part of the template is the server.
-            match server.take() {
-                Some(_) => exact_plan::server_address(&text).map(str::to_owned),
-                None => Some(template::encode(&text)),
-            }
-        }
+        Part::Param(name) => match address.take() {
+            Some(base) => Some(base.to_owned()),
+            None => Some(template::encode(&template::argument(&names, args, name)?)),
+        },
         Part::Secret(_) => None,
     })
-    .ok_or_else(|| match plan.fetch_server(row) {
-        Some(name) => failed(
-            FailureCode::Error,
-            format!("{source}: {}", exact_plan::not_a_server(name)),
-        ),
-        None => DataError::BadArguments(format!("{source}: an argument its URL names is not text")),
+    .ok_or_else(|| {
+        DataError::BadArguments(format!("{source}: an argument its URL names is not text"))
     })?;
     let mut request = Request::get(&url);
     request.method = plan.str(row.method).to_string();
     // Its own origin is its scope: a redirect elsewhere is refused as
     // for any request (D3).
-    let origin = match plan.fetch_server(row) {
+    let origin = match server {
         Some(_) => exact_plan::address_origin(&url),
         None => plan.str(row.origin),
     };
@@ -153,9 +149,8 @@ pub fn request_of(
         let signature = &plan.sources[row.source.0 as usize];
         let mut shapes = PlanShapes::new(plan);
         let mut variables = serde_json::Map::new();
-        let carried = |(_, name): &(usize, &&str)| {
-            plan.fetch_server(row) != Some(name) && plan.fetch_body_carries(row, name)
-        };
+        let carried =
+            |(_, name): &(usize, &&str)| server != Some(name) && plan.fetch_body_carries(row, name);
         for (i, name) in names.iter().enumerate().filter(carried) {
             let ty = plan.source_params[(signature.params.start as usize) + i].ty;
             let shape = shapes.shape(ty).map_err(DataError::Unavailable)?;

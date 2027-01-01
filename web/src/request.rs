@@ -581,11 +581,14 @@ fn needs_browser(
     resource: &exact_plan::ResourcesRow,
     public: &BTreeSet<String>,
 ) -> bool {
-    let private = app_read(plan, resource) && !public.contains(plan.str(resource.source));
-    if private || chooses_server(plan, resource) {
-        return true;
-    }
-    if (plan.fetch_named(plan.str(resource.source))).is_some_and(|f| plan.answers_picture(f)) {
+    let browser_only = |row: &exact_plan::ResourcesRow| {
+        let source = plan.str(row.source);
+        app_read(plan, row) && !public.contains(source)
+            || plan
+                .fetch_named(source)
+                .is_some_and(|f| plan.fetch_server(f).is_some() || plan.answers_picture(f))
+    };
+    if browser_only(resource) {
         return true;
     }
     let codes = if plan.module_named(plan.str(resource.source)).is_some() {
@@ -600,7 +603,7 @@ fn needs_browser(
             let row = &plan.resources[read.args[0] as usize];
             crate::resource::sources::platform(plan, row)
                 || plan.module_named(plan.str(row.source)).is_some()
-                || needs_browser(plan, row, public)
+                || browser_only(row)
         }
     })
 }

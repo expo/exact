@@ -1,10 +1,7 @@
-use super::{
-    link_product, Admission, AdmissionHost, Reach, StyleColumn, DYNAMIC_LITERAL_COLOURS,
-    WITH_SERVERS,
-};
+use super::{link_product, Admission, AdmissionHost, Reach, StyleColumn, DYNAMIC_LITERAL_COLOURS};
 use exact_core_plan::{AdmissionSite, BindingKey};
 use exact_kernel_style::StyleId;
-use exact_plan::{BindingsId, BindingsRow, NodesId, Plan};
+use exact_plan::{code_links::WITH_SERVERS, BindingsId, BindingsRow, NodesId, Plan};
 use std::{
     collections::{BTreeMap, BTreeSet},
     fmt::Write,

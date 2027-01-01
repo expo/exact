@@ -518,7 +518,7 @@ component App:
       text (match failure(item) { case some(f) => f.message, case none => item.id }) testId="item"
       text (match failure(added) { case some(f) => f.message, case none => match added { case some(i) => i.id, case none => "" } }) testId="added"
 `);
-    browser = await suiteBrowser();
+    browser = await suiteBrowser(process.env.EXACT_SOURCES_BROWSER);
     const page = await publishedPage(dir, resolve(dir, 'site'), browser), sent = [];
     await page.route(url => url.host !== 'app.test', route => {
       const request = route.request(), headers = {'access-control-allow-origin': '*', 'access-control-allow-headers': '*'};

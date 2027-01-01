@@ -26,16 +26,35 @@ pub fn server_address(text: &str) -> Option<&str> {
         None => port.is_empty(),
     };
     let plain = |b: u8| b.is_ascii_alphanumeric() || b"-._~%!$&'()*+,;=:@".contains(&b);
-    let segment = |s: &str| !matches!(s, "" | "." | "..") && s.bytes().all(plain);
+    let segment = |s: &str| !s.is_empty() && !dot_segment(s) && s.bytes().all(plain);
     (host && port && (path.is_empty() || path[1..].split('/').all(segment))).then_some(text)
+}
+
+/// Browsers remove whole path segments of one or two dots, even when encoded.
+fn dot_segment(s: &str) -> bool {
+    fn dot(s: &str) -> Option<&str> {
+        s.strip_prefix('.')
+            .or_else(|| s.strip_prefix("%2e"))
+            .or_else(|| s.strip_prefix("%2E"))
+    }
+    dot(s).is_some_and(|rest| rest.is_empty() || dot(rest) == Some(""))
 }
 
 /// Whether `host` is a name or a whole IPv4 address. A host whose last label is a number is an
 /// address (<https://url.spec.whatwg.org/#ends-in-a-number-checker>).
 fn named_host(host: &str) -> bool {
     let named = |b: u8| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-');
-    let last = host.strip_suffix('.').unwrap_or(host);
-    let last = last.rsplit('.').next().unwrap_or_default();
+    let name = host.strip_suffix('.').unwrap_or(host);
+    // IDNA validation is outside the address grammar of a native product.
+    if name.split('.').any(|label| {
+        label.is_empty()
+            || label
+                .get(..4)
+                .is_some_and(|p| p.eq_ignore_ascii_case("xn--"))
+    }) {
+        return false;
+    }
+    let last = name.rsplit('.').next().unwrap_or_default();
     let hex = last.strip_prefix("0x").or(last.strip_prefix("0X"));
     let number = match hex {
         Some(hex) => hex.bytes().all(|b| b.is_ascii_hexdigit()),
@@ -43,7 +62,7 @@ fn named_host(host: &str) -> bool {
     };
     match number {
         true => host.parse::<Ipv4Addr>().is_ok(),
-        false => !host.is_empty() && host.bytes().all(named),
+        false => host.bytes().all(named),
     }
 }
 
@@ -67,6 +86,31 @@ impl Plan {
     pub fn fetch_server(&self, row: &FetchesRow) -> Option<&str> {
         let rest = self.str(row.url).strip_prefix('{')?;
         rest.split_once('}').map(|(name, _)| name)
+    }
+
+    /// The argument that names the server, before address validation.
+    pub fn server_value<'a>(
+        &self,
+        row: &FetchesRow,
+        name: &str,
+        args: &'a [Value],
+    ) -> Option<&'a str> {
+        let at = self
+            .fetch_parts(row.params)
+            .position(|(key, _)| key == name)?;
+        args.get(at)?.as_str()
+    }
+
+    /// Resolve the first placeholder separately so later URL errors keep their own cause.
+    pub fn server_argument<'a>(
+        &self,
+        row: &FetchesRow,
+        name: &str,
+        args: &'a [Value],
+    ) -> Result<&'a str, String> {
+        self.server_value(row, name, args)
+            .and_then(server_address)
+            .ok_or_else(|| not_a_server(name))
     }
 
     /// The server of `row` as a message names it: its origin, or the parameter that holds it.

@@ -69,6 +69,19 @@ struct Build {
     offsets: bool,
 }
 
+/// Whether `send` queues arguments for a request that can fail before transport.
+pub(crate) fn preparation_failures(plan: &Plan) -> bool {
+    let handlers = !plan.mutation_failures.is_empty();
+    let prepares = handlers || sources::queued(plan);
+    !plan.mutations.is_empty()
+        && plan.fetches.iter().any(|f| {
+            plan.fetch_server(f).is_some()
+                || prepares
+                    && (!f.headers.is_empty()
+                        || plan.str(f.origin) == exact_plan::Plan::SERVING_ORIGIN)
+        })
+}
+
 pub(crate) fn script(
     plan: &Plan,
     page: &mut Page,
@@ -455,13 +468,7 @@ pub(crate) fn script(
         js.push(']');
     }
     js.push(';');
-    let handlers = !plan.mutation_failures.is_empty();
-    let prepares = handlers || sources::queued(plan);
-    let preparation_failures = plan.fetches.iter().any(|f| {
-        plan.fetch_server(f).is_some()
-            || prepares
-                && (!f.headers.is_empty() || plan.str(f.origin) == exact_plan::Plan::SERVING_ORIGIN)
-    });
+    let preparation_failures = preparation_failures(plan);
     if crate::resource::sources::extended(plan) {
         let mut helpers = crate::resource::sources::helpers(plan);
         if preparation_failures {

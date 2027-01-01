@@ -621,7 +621,7 @@ fn request_writers_follow_the_body_encoding() {
 fn a_server_that_an_argument_names_selects_the_address_rule() {
     let [fixed, chosen] = ["https://one.example", "{server}"].map(|server| {
         contract::compile(&format!(
-            "source load(server: string) -> string:\n  url \"{server}/item\"\n  header \"X-From\" \"{{server}}\"\ncomponent App:\n  resource item = load(\"https://one.example\") else empty()\n  view:\n    text item\n"
+            "source load(server: string) -> string:\n  url \"{server}/item\"\n  header \"X-From\" \"{{server}}\"\n  live\ncomponent App:\n  resource item = load(\"https://one.example\") else empty()\n  view:\n    text item\n"
         ))
         .unwrap()
     });

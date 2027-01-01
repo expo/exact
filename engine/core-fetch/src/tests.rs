@@ -152,9 +152,16 @@ component App:
     .unwrap();
     let row = &plan.fetches[0];
     assert_eq!(plan.str(row.origin), "https:");
-    let sent = |server: &str| {
-        (with_servers(FETCHES).request)(&plan, row, &[Value::str(server), Value::str("a b")], None)
-    };
+    let request = with_servers(FETCHES).request;
+    let args = [Value::str("https://one.example"), Value::Unit];
+    for args in [&args[..1], &args[..]] {
+        let error = request(&plan, row, args, None).err().unwrap();
+        assert!(error
+            .message()
+            .unwrap()
+            .contains("an argument its URL names is not text"));
+    }
+    let sent = |server: &str| request(&plan, row, &[Value::str(server), Value::str("a b")], None);
     let table: Json =
         serde_json::from_str(include_str!("../../../plan/tests/server_addresses.json")).unwrap();
     for (address, server) in table["good"].as_object().unwrap() {

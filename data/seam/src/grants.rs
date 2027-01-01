@@ -135,9 +135,9 @@ pub fn covers(line: &str, less: &str) -> bool {
 }
 
 /// The line that admits a request to `url`, of the app's grants `spec`
-/// narrowed by a source's `scope` (which may only select lines the app
-/// has, or name less than a `net.fetch` line, as a request to a server that
-/// an argument names does): the first `net.websocket` line for a `ws:` or
+/// narrowed by a source's `scope`. The scope selects app lines, except
+/// that `net.fetch https:` also admits a concrete HTTPS origin.
+/// Use the first `net.websocket` line for a `ws:` or
 /// `wss:` URL, as every executor opens one, else the first `net.fetch`
 /// line. `state.streams` names it (LLP 1016.000 D7).
 pub fn admitting<'a>(spec: &'a str, scope: Option<&'a str>, url: &str) -> Option<&'a str> {
@@ -152,9 +152,14 @@ pub fn admitting<'a>(spec: &'a str, scope: Option<&'a str>, url: &str) -> Option
     // The app's own line for a line of the scope.
     let own = |line: &str| {
         let lines = || parsed_spec.lines().iter().copied();
-        let same = lines().find(|l| *l == line);
-        let fetch = line.starts_with("net.fetch ");
-        same.or_else(|| lines().find(|l| fetch && covers(l, line)))
+        lines().find(|l| *l == line).or_else(|| {
+            let scheme = lines().find(|l| *l == "net.fetch https:")?;
+            let grant = GrantSet::parse(line).ok()?;
+            let exact_grants::Grant::Fetch(origin) = grant.iter().next()? else {
+                return None;
+            };
+            (origin.scheme == "https").then_some(scheme)
+        })
     };
     if let Some(ref narrowed) = parsed_scope {
         if narrowed.lines().iter().any(|l| own(l).is_none()) {

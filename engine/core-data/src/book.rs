@@ -712,7 +712,7 @@ book! {
         }
         let (mut work, mut held) = (work, false);
         if let Some(Work::Http(work)) = &mut work {
-            let tag = self.feeds.tag(index, |i| same_server(plan, &self.resources, i, index));
+            let tag = self.feeds.tag(index, |i| feeds::same_server(plan, &self.resources, i, index));
             #[cfg(exact_timeouts)]
             let tag = tag.filter(|_| work.timeout.is_none_or(|limit| limit >= feeds::LIMIT_MS));
             if let Some(tag) = tag {
@@ -755,7 +755,7 @@ book! {
     #[cfg(exact_live_reads)]
     fn feed_heard(&mut self, plan: &Plan, index: usize, heard: feeds::Heard<'_>, shared: bool, now: f64) {
         if matches!(heard, feeds::Heard::Answer(..)) {
-            let same = |i| same_server(plan, &self.resources, i, index);
+            let same = |i| feeds::same_server(plan, &self.resources, i, index);
             self.feeds.answered(index, same, now);
         }
         // Settling the reply can close the resource or ask it something else.

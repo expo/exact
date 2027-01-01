@@ -283,6 +283,21 @@ fn a_source_that_the_host_does_not_name_stays_with_the_browser() {
     assert!(page.html.contains(">40.5 3<"), "{page:?}");
 }
 
+#[test]
+fn a_chain_of_fixed_sources_stays_on_the_server() {
+    let mut source = String::from("source item(id: string) -> string:\n  url \"https://shop.example/{id}\"\ncomponent App:\n  state v0 = \"start\"\n");
+    for i in 1..=40 {
+        source.push_str(&format!(
+            "  resource v{i} = item(v{}) else empty()\n",
+            i - 1
+        ));
+    }
+    source.push_str("  view:\n    text v40\n");
+    let raw = contract::compile(&source).unwrap();
+    let plan = Plan::new(&raw);
+    assert!(!needs_browser(&plan, &plan.resources[39], &BTreeSet::new()));
+}
+
 /// A visitor must not choose the address that the server asks.
 #[test]
 fn a_source_whose_server_is_an_argument_stays_with_the_browser() {

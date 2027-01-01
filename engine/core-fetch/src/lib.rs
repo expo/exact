@@ -65,6 +65,10 @@ fn request<const SERVERS: bool>(
     } else {
         None
     };
+    let address = server
+        .map(|name| plan.server_argument(row, name, args))
+        .transpose()
+        .map_err(|why| Failure::new("error", &format!("{source}: {why}"), ""))?;
     let push_arg = |name: &str, url_encode: bool, out: &mut String| -> Option<()> {
         if name == "operation" && plan.fetch_uses_operation(row) {
             out.push_str(exact_plan::OPERATION_MARKER);
@@ -83,22 +87,27 @@ fn request<const SERVERS: bool>(
                 }
             }
             Value::Bool(b) => out.push_str(if *b { "true" } else { "false" }),
-            value if SERVERS && url_encode && out.is_empty() && server == Some(name) => {
-                out.push_str(exact_plan::server_address(value.as_str()?)?)
-            }
             value if url_encode => encode_into(value.as_str()?, out),
             value => out.push_str(value.as_str()?),
         }
         Some(())
     };
-    let url =
-        expand(plan.str(row.url), |name, out| push_arg(name, true, out)).ok_or_else(|| {
-            let why = match server {
-                Some(name) => format!("{source}: {}", exact_plan::not_a_server(name)),
-                None => format!("{source}: an argument its URL names is not text"),
-            };
-            Failure::new("error", &why, "")
-        })?;
+    let url = expand(plan.str(row.url), |name, out| {
+        if SERVERS && out.is_empty() {
+            if let Some(address) = address {
+                out.push_str(address);
+                return Some(());
+            }
+        }
+        push_arg(name, true, out)
+    })
+    .ok_or_else(|| {
+        Failure::new(
+            "error",
+            &format!("{source}: an argument its URL names is not text"),
+            "",
+        )
+    })?;
     let mut headers = Vec::with_capacity(plan.fetch_parts(row.headers).size_hint().0 + 2);
     for (name, expression) in plan.fetch_parts(row.headers) {
         let value = expand(expression, |part, out| match part.strip_prefix("secret:") {
