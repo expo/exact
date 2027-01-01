@@ -574,6 +574,12 @@ fn keyed_reveals_match_the_item_border_box() {
                 at
             };
             seen.push((x - offset).to_string());
+            if edge == "start" {
+                settle(&mut s, id, 0.);
+                s.action(exact_plan::ActionsId(0), &[]).unwrap();
+                assert!(s.place_authored_lists().unwrap());
+                assert_eq!(s.window_position(id).unwrap().0, at, "{case}");
+            }
         }
         assert_eq!(seen, expected, "{case}");
     }
