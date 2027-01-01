@@ -408,7 +408,7 @@ pub(crate) fn symbols_in(
                 (
                     Types {
                         shapes,
-                        components: Vec::new(),
+                        ..Types::default()
                     },
                     None,
                 ),
@@ -589,8 +589,9 @@ impl<'a> Resolver<'a> {
             self.graph
                 .define("store", &store.name, names.name(store.span), None, None);
         }
-        for (ci, c) in self.file.components.iter().enumerate() {
-            if self.members != Some(ci) {
+        let unowned = self.file.unowned_stores().map(|(_, store)| store);
+        for (ci, c) in self.file.components.iter().chain(unowned).enumerate() {
+            if self.members != Some(ci) && ci < self.file.components.len() {
                 self.graph
                     .define("component", &c.name, names.name(c.span), None, None);
             }
@@ -651,10 +652,10 @@ impl<'a> Resolver<'a> {
                     self.graph
                         .define("action", &action.name, names.name(action.span), cn, None);
                 // What a refused line wrote is not among its effects.
-                if !self.whole {
+                let Some(called) = called.components.get(ci).filter(|_| self.whole) else {
                     continue;
-                }
-                let effects = called.components[ci].actions[ai].effects();
+                };
+                let effects = called.actions[ai].effects();
                 let writes = slots
                     .iter()
                     .filter(|slot| !dial_word(slot) && effects.iter().any(|e| e.target == **slot))
@@ -918,24 +919,34 @@ impl<'a> Resolver<'a> {
                 }
             }
         }
-        for (ci, c) in self.file.components.iter().enumerate() {
+        // The parameters of a store that an owner has stay in its declaration.
+        for p in self.file.stores().iter().flat_map(|store| &store.props) {
+            if let Some(ty) = &p.ty {
+                self.ty(ty);
+            }
+        }
+        let (file, types) = (self.file, self.types);
+        let components = (file.components.iter().enumerate()).map(|(ci, c)| {
+            (
+                c,
+                types.components.get(ci),
+                expanded_root.filter(|_| ci == 0),
+            )
+        });
+        let unowned =
+            (file.unowned_stores()).map(|(at, store)| (store, types.stores.get(at), None));
+        for (c, ct, expanded) in components.chain(unowned) {
             self.component = Some(c);
-            let scope = match self.typed {
-                true => self.types.component_scope(
-                    if ci == 0 {
-                        expanded_root.expect("component present")
-                    } else {
-                        c
-                    },
-                    &self.types.components[ci],
-                ),
-                false => Scope::default(),
-            };
+            let ct = ct.filter(|_| self.typed);
+            let scope = ct.map_or_else(Scope::default, |ct| {
+                types.component_scope(expanded.unwrap_or(c), ct)
+            });
             self.scope = scope.for_probe();
             if self.typed && self.graph.editor {
-                self.member_types(c, ci == 0);
+                self.member_types(c, expanded.is_some());
             }
-            for p in c.props.iter().chain(&c.injects) {
+            let props = c.props.iter().filter(|_| !c.stores.declared);
+            for p in props.chain(&c.injects) {
                 if let Some(ty) = &p.ty {
                     self.ty(ty);
                 }
@@ -1043,10 +1054,7 @@ impl<'a> Resolver<'a> {
                     if let Some(ty) = &p.ty {
                         self.ty(ty);
                     }
-                    let ty = match self.typed {
-                        true => self.types.components[ci].actions[ai][pi].clone(),
-                        false => Ty::Unknown,
-                    };
+                    let ty = ct.map_or(Ty::Unknown, |ct| ct.actions[ai][pi].clone());
                     self.local("parameter", &p.name, p.span, ty);
                 }
                 // Geometry reads type-check only in an action (LLP 1051.000 D2).

@@ -1028,6 +1028,7 @@ impl Parser<'_> {
         sub.in_block = self.in_block;
         sub.namespaces.clone_from(&self.namespaces);
         sub.store_aliases.clone_from(&self.store_aliases);
+        sub.other_stores = self.other_stores;
         Ok(sub)
     }
 

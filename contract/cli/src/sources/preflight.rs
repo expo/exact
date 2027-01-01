@@ -668,7 +668,7 @@ impl Loader<'_, '_> {
     ) -> EntryCalls {
         let clipboard = crate::preflight::lists_package(manifest, "@exact/clipboard");
         self.keep_going = true;
-        if let Err(errors) = self.load_source(key, src, 0) {
+        if let Err(errors) = self.load_root(key, src) {
             self.edge_errors.extend(errors);
         }
         if self.units.is_empty() {

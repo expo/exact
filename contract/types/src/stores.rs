@@ -5,8 +5,8 @@ use crate::prop_defaults::check_default;
 use crate::strings::Strings;
 use crate::{check_declarations, component, infer, Scope, Sink, Ty, TypeError, Types};
 use crate::{Component, ComponentTypes};
-use contract_syntax::stores::action;
-use contract_syntax::{File, Span, TypeExpr, VisitSpans};
+use contract_syntax::stores::{action, store_of};
+use contract_syntax::{Binding, File, Span, TypeExpr, VisitSpans};
 use std::collections::BTreeSet;
 use std::sync::Arc;
 
@@ -27,9 +27,13 @@ fn check_members(
         ..File::default()
     };
     let (called, refused) = contract_syntax::inline::calls::expand_file(&alone);
+    // A call in a cycle is not expanded, and would be refused again as unknown.
+    let mut again = Sink::default();
+    let cycle = !refused.is_empty();
     for e in refused {
         sink.push(TypeError::new(e.id, e.message, e.span));
     }
+    let sink = if cycle { &mut again } else { sink };
     // Every component that can own a store reads the router, so its members can.
     let screens = types.shapes.route_components.clone();
     let names = stores.iter().map(|c| c.name.clone());
@@ -39,6 +43,18 @@ fn check_members(
         .collect();
     types.shapes.route_components = screens;
     checked
+}
+
+/// A file that declares stores and no component, with a root that shows nothing: an editor can
+/// open one, and its stores are checked beside that root.
+pub fn beside_a_root(file: &File) -> Option<File> {
+    if !file.components.is_empty() || file.stores().is_empty() {
+        return None;
+    }
+    let root = contract_syntax::parse("component App:\n  view:\n    text \"\"\n");
+    let mut shown = file.clone();
+    shown.components = root.expect("the root is well formed").components;
+    Some(shown)
 }
 
 /// Give each component the types of the members that it reads of an injected store.
@@ -53,7 +69,7 @@ pub fn type_injects(file: &mut File) {
     };
     let mut types = Types {
         shapes,
-        components: Vec::new(),
+        ..Types::default()
     };
     let stores = check_members(file, &mut types, &mut Sink::default());
     for c in &mut file.components {
@@ -170,19 +186,33 @@ pub(crate) fn check_arguments(
     }
 }
 
-/// Once an argument has the wrong type, leave out the errors that it causes in the members, which
-/// were checked without it, and where the store is provided.
+/// Leave out the errors that an argument of the wrong type causes in the members of its store,
+/// which were checked without it, and where that store is provided.
 pub(crate) fn caused_by_arguments(file: &File, errors: &mut Vec<TypeError>) {
-    if !errors.iter().any(|e| e.id == ARGUMENT) {
+    let refused: Vec<Span> = (errors.iter())
+        .filter(|e| e.id == ARGUMENT)
+        .map(|e| e.span)
+        .collect();
+    let lines = file.components.iter().flat_map(|c| &c.stores.lifted);
+    let wrong: BTreeSet<&str> = lines
+        .filter(|used| used.args.iter().any(|arg| refused.contains(&arg.span())))
+        .map(|used| used.store.as_str())
+        .collect();
+    if wrong.is_empty() {
         return;
     }
-    let provided = (file.components.iter())
-        .flat_map(|c| c.provider_bindings())
-        .filter(|b| b.name.contains('.'))
-        .map(|b| b.span);
-    let mut caused: BTreeSet<Span> = provided.collect();
-    for store in &mut file.stores().to_vec() {
-        store.visit_spans(&mut |span| {
+    let mut caused = BTreeSet::new();
+    for c in &file.components {
+        let is_wrong = |b: &&Binding| store_of(&b.expr).is_some_and(|s| wrong.contains(s));
+        let aliases: Vec<_> = c.provider_bindings().filter(is_wrong).collect();
+        let of_wrong = |b: &&Binding| {
+            let alias = b.name.split_once('.').map(|(alias, _)| alias);
+            alias.is_some_and(|alias| aliases.iter().any(|b| b.name == alias))
+        };
+        caused.extend(c.provider_bindings().filter(of_wrong).map(|b| b.span));
+    }
+    for store in file.stores().iter().filter(|s| wrong.contains(&*s.name)) {
+        store.clone().visit_spans(&mut |span| {
             caused.insert(*span);
         });
     }

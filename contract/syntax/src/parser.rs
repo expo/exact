@@ -122,6 +122,9 @@ pub struct Partial {
     /// The names the refused declarations and members declared: what a later
     /// pass says about one of them may be only that it is missing.
     pub hidden: Vec<Hidden>,
+    /// Whether the file took a name for a store that another file may declare. In a program
+    /// without one, [`parse_source_without_stores`] says what is wrong.
+    pub stores: bool,
 }
 
 /// [`parse_source_all`], keeping what parsed beside the refusals.
@@ -132,7 +135,12 @@ pub fn parse_source_partial(src: &str, source_id: u32) -> Result<File, Partial> 
 /// [`parse_source_partial`] without running cross-file post-merge vNext normalization
 /// (`LLP 1223.001` D1: multi-file `sources.rs` runs [`crate::normalize_merged`] after `scope::rescope`).
 pub fn parse_source_partial_raw(src: &str, source_id: u32) -> Result<File, Partial> {
-    migration::parsed_with_edits_mode(src, source_id, false).0
+    migration::parsed_with_edits_mode(src, source_id, false, true).0
+}
+
+/// [`parse_source_partial_raw`] of a file whose program declares no store.
+pub fn parse_source_without_stores(src: &str, source_id: u32) -> Result<File, Partial> {
+    migration::parsed_with_edits_mode(src, source_id, false, false).0
 }
 
 /// Return the original tokens and, for layout, the grammar events from the same parse.
@@ -144,6 +152,7 @@ pub(crate) fn parse_tokens<'s>(
 ) -> Result<(File, Vec<Token<'s>>, Vec<blocks::CstEvent>), SyntaxError> {
     let mut p = Parser::for_file(tokens, src);
     p.cst = emit_cst.then(blocks::CstSink::default);
+    p.other_stores = !normalize;
     let file = p
         .declarations(false, normalize)
         .map_err(|mut partial| partial.errors.swap_remove(0))?;
@@ -226,6 +235,8 @@ struct Parser<'src> {
     /// The names that can be a store in the component being read, and whether each is known to
     /// be one: an inject's type can be declared in another file.
     store_aliases: BTreeMap<String, bool>,
+    /// Whether a name that this file does not declare can be a store of another file.
+    other_stores: bool,
     /// Whether a call `alias.name(…)` was kept for the lifting of stores to decide.
     store_called: bool,
 }
@@ -595,6 +606,7 @@ impl<'src> Parser<'src> {
     fn partial(&mut self, file: Option<File>, errors: Vec<SyntaxError>) -> Partial {
         Partial {
             file: file.map(Box::new),
+            stores: self.store_called || errors.iter().any(|e| e.id == crate::stores::ACCESS),
             errors,
             hidden: std::mem::take(&mut self.hidden),
         }

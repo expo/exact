@@ -104,6 +104,9 @@ pub enum Of {
     Operation,
 }
 
+/// The refusal of a use of a store's member.
+pub(crate) const ACCESS: &str = "syntax-store-access";
+
 const GATE: &str = "__gate_";
 const OPERATION: &str = "@operation:";
 
@@ -188,6 +191,27 @@ impl File {
         self.names.vnext().map_or(&[], |v| &v.stores)
     }
 
+    /// The stores that no component owns, with their places in [`File::stores`]. No owner has a
+    /// copy of their members, so what checks the members of the components checks these too.
+    pub fn unowned_stores(&self) -> impl Iterator<Item = (usize, &Component)> {
+        let lines = self.components.iter().flat_map(|c| &c.stores.lifted);
+        let owned: BTreeSet<&str> = lines.map(|used| used.store.as_str()).collect();
+        let stores = self.stores().iter().enumerate();
+        stores.filter(move |(_, store)| !owned.contains(store.name.as_str()))
+    }
+
+    /// Run `pass`, which rewrites the members of components, with the stores as the last of them.
+    pub fn with_stores<T>(&mut self, pass: impl FnOnce(&mut File) -> T) -> T {
+        if self.stores().is_empty() {
+            return pass(self);
+        }
+        let stores = std::mem::take(&mut self.names.vnext_mut().stores);
+        self.components.extend(stores);
+        let passed = pass(self);
+        set_apart(self);
+        passed
+    }
+
     /// The name that a store was declared by.
     pub fn store_name<'a>(&'a self, name: &'a str) -> &'a str {
         (self.stores().iter())
@@ -237,7 +261,7 @@ pub(crate) fn outside(written: &str, alias: &str, known: bool, span: Span) -> Sy
     let action =
         format!("Write an action for it in the store and call it here, as in `{alias}.change()`");
     SyntaxError {
-        id: "syntax-store-access",
+        id: ACCESS,
         message: match known {
             true => format!(
                 "`{written}` changes a member of the store `{alias}`, which only the store's own actions can do. {action}"
@@ -270,6 +294,13 @@ pub fn lift(file: &mut File) -> Result<(), SyntaxError> {
     let mut stores = BTreeMap::new();
     for c in file.components.iter().filter(|c| c.stores.declared) {
         check(c)?;
+        let mut writes = file.names.collection_writes();
+        if let Some((at, write)) =
+            writes.find(|(_, write)| c.actions.iter().any(|a| a.span == write.action))
+        {
+            let what = format!("a store cannot have a `write`. Write `{}` in an action of the component that owns `{}`", write.target, c.declared_name());
+            return refuse("syntax-store-member", what, *at);
+        }
         stores.insert(c.name.clone(), c.clone());
     }
     let mut reads = Reads {
@@ -278,6 +309,7 @@ pub fn lift(file: &mut File) -> Result<(), SyntaxError> {
             .collect(),
         imported: (file.uses.iter())
             .filter_map(|u| u.namespace.clone())
+            .chain(file.collections().iter().map(|c| c.name.clone()))
             .collect(),
         ..Reads::default()
     };
@@ -612,7 +644,7 @@ pub(crate) struct Reads {
     stores: BTreeMap<String, Members>,
     /// The stores of each component, by the component's name and the alias.
     aliases: BTreeMap<String, BTreeMap<String, String>>,
-    /// The `use * as` names, which calls are written through in the same way.
+    /// The `use * as` names and the collections, which calls are written through in the same way.
     pub(crate) imported: BTreeSet<String>,
     /// Those of the component being walked.
     here: BTreeMap<String, String>,
@@ -647,7 +679,7 @@ impl Reads {
             Some(Kind::Action) => {}
             Some(_) if called => {
                 return refuse(
-                    "syntax-store-access",
+                    ACCESS,
                     format!(
                         "`{alias}.{member}` is a value, not an action. Read it without parentheses"
                     ),
@@ -666,7 +698,7 @@ impl Reads {
                     }
                 };
                 return refuse(
-                    "syntax-store-access",
+                    ACCESS,
                     format!("the store `{alias}` has no member `{member}`.{hint}"),
                     span,
                 );
@@ -678,7 +710,7 @@ impl Reads {
     /// Refuse a store where a value is expected.
     pub(crate) fn whole(&self, alias: &str, span: Span) -> Result<(), SyntaxError> {
         refuse(
-            "syntax-store-access",
+            ACCESS,
             format!("`{alias}` is a store, not a value. Read a member, as in `{alias}.{}`, or write `{alias}` alone under `provide:`", self.first(alias)),
             span,
         )
@@ -697,7 +729,7 @@ impl Reads {
             return outside(&written, alias, true, span);
         }
         SyntaxError {
-            id: "syntax-store-access",
+            id: ACCESS,
             message: format!(
                 "`{written}` changes a member of the store `{alias}`, which only the store's own actions can do. Write an action such as `setValue(value: string)` in the store, and pass `value={alias}.{member}` and `input={alias}.setValue` here"
             ),
@@ -843,12 +875,17 @@ pub(crate) fn settle(file: &mut File) -> Result<(), SyntaxError> {
             }
         }
     }
+    set_apart(file);
+    Ok(())
+}
+
+/// Take the `store` declarations out of the components.
+fn set_apart(file: &mut File) {
     let (stores, components) = std::mem::take(&mut file.components)
         .into_iter()
         .partition::<Vec<_>, _>(|c| c.stores.declared);
     file.components = components;
     file.names.vnext_mut().stores = stores;
-    Ok(())
 }
 
 /// The alias and the store of a binding that provides a whole store.

@@ -16,12 +16,10 @@ use domain::{describe_kind, FactEnv, Interval, SeqFact, VarFact};
 use eval::{scope_with, strip_typed};
 use std::collections::{BTreeMap, BTreeSet};
 
-/// Entrypoint called from `vnext::check_file` when `vn.refinements` is non-empty. `stores` has the
-/// types of `file.stores()`.
+/// Entrypoint called from `vnext::check_file` when `vn.refinements` is non-empty.
 pub(crate) fn check(
     file: &File,
     types: &Types,
-    stores: &[ComponentTypes],
     expanded: &contract_syntax::Expanded,
     refinements: &[ScalarRefinement],
     sink: &mut Sink,
@@ -30,7 +28,7 @@ pub(crate) fn check(
 
     // 1. Validate base types for every declared refinement (`type-refinement-type`).
     for r in refinements {
-        if let Some(ty) = target_ty(file, types, stores, &r.target) {
+        if let Some(ty) = target_ty(file, types, &r.target) {
             if !kind_matches_ty(&r.kind, &ty) {
                 sink.push(TypeError::new(
                     "type-refinement-type",
@@ -128,7 +126,7 @@ pub(crate) fn check(
 
     // 5. Check every store where it is declared. A violation repeats at the same place in each
     // owner, where the sink leaves it out.
-    for (store, ct) in file.stores().iter().zip(stores) {
+    for (store, ct) in file.stores().iter().zip(&types.stores) {
         checker.check_component(store, ct, &types.component_scope(store, ct));
     }
 
@@ -152,16 +150,11 @@ fn kind_matches_ty(kind: &RefinementKind, ty: &Ty) -> bool {
     }
 }
 
-fn target_ty(
-    file: &File,
-    types: &Types,
-    stores: &[ComponentTypes],
-    target: &RefinementTarget,
-) -> Option<Ty> {
+fn target_ty(file: &File, types: &Types, target: &RefinementTarget) -> Option<Ty> {
     // The component or the store of this name, with its types.
     let declared = |name: &str| {
         let components = file.components.iter().zip(&types.components);
-        let mut all = components.chain(file.stores().iter().zip(stores));
+        let mut all = components.chain(file.stores().iter().zip(&types.stores));
         all.find(|(c, _)| c.name == name)
     };
     match target {
@@ -484,6 +477,9 @@ impl<'a> Checker<'a, '_> {
         for used in &c.stores.lifted {
             let store = self.file.stores().iter().find(|s| s.name == used.store);
             let params = store.into_iter().flat_map(|s| &s.props);
+            for arg in &used.args {
+                self.check_expr(arg, &env, scope, Some(c));
+            }
             for (arg, param) in used.args.iter().zip(params) {
                 let target = RefinementTarget::Prop {
                     component: used.store.clone(),
@@ -529,6 +525,12 @@ impl<'a> Checker<'a, '_> {
 
         // Check view tree.
         self.check_nodes(&c.view, &env, scope, c);
+        // A store's own bindings hold each call to the `where` ([`Self::check_open_params`]).
+        for b in c.provider_bindings().filter(|b| !b.name.contains('.')) {
+            if let Expr::Ident(name, span) = &b.expr {
+                self.check_open_params(c, name, 0, *span);
+            }
+        }
         self.states.clear();
     }
 
@@ -920,7 +922,7 @@ impl<'a> Checker<'a, '_> {
                 }
                 self.check_expr(body, &arrow_env, &arrow_scope, comp);
             }
-            Expr::Call(name, args, _) => {
+            Expr::Call(name, args, span) => {
                 for a in args {
                     self.check_expr(a, env, scope, comp);
                 }
@@ -968,6 +970,7 @@ impl<'a> Checker<'a, '_> {
                 // 3. Component action call (e.g. in a handler `press=setAge(x)`).
                 if let Some(c) = comp {
                     self.check_action_call_args(name, args, env, scope, c);
+                    self.check_open_params(c, name, args.len(), *span);
                 }
             }
             Expr::RecordUpdate { base, fields, span } => {
@@ -1009,12 +1012,43 @@ impl<'a> Checker<'a, '_> {
                     }
                 }
             }
-            Expr::Number(..)
-            | Expr::Str(..)
-            | Expr::Bool(..)
-            | Expr::Ident(..)
-            | Expr::None(..)
-            | Expr::Hole(..) => {}
+            Expr::Number(..) | Expr::Str(..) | Expr::Bool(..) | Expr::None(..) | Expr::Hole(..) => {
+            }
+            Expr::Ident(name, span) => {
+                if let Some(c) = comp {
+                    self.check_open_params(c, name, 0, *span);
+                }
+            }
+        }
+    }
+
+    /// Refuse a store's action where an event or another component gives the values after the
+    /// first `given`, if one of them has a `where`: nothing proves it there.
+    fn check_open_params(&mut self, c: &Component, name: &str, given: usize, span: Span) {
+        // Only a store's member has a dot in its name.
+        if !name.contains('.') {
+            return;
+        }
+        let Some((of, action)) = self.action_of(c, name) else {
+            return;
+        };
+        let open = action.params.iter().skip(given).find_map(|p| {
+            let bound = self.by_target.get(&RefinementTarget::ActionParam {
+                component: of.name.clone(),
+                action: action.name.clone(),
+                param: p.name.clone(),
+            })?;
+            Some((p, describe_kind(&bound.kind)))
+        });
+        if let Some((param, bound)) = open {
+            self.sink.push(TypeError::new(
+                "type-refinement-unproved",
+                format!(
+                    "`{name}` takes `{}` with `where {bound}`, and here it can be given any value. Write an action that tests the value with `if` and then calls `{name}`, and use that one here",
+                    param.name
+                ),
+                span,
+            ));
         }
     }
 

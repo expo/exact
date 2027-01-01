@@ -647,6 +647,8 @@ pub struct Types {
     pub shapes: Shapes,
     /// Per component, in file order.
     pub components: Vec<ComponentTypes>,
+    /// Per store, in the order of [`File::stores`].
+    pub stores: Vec<ComponentTypes>,
 }
 
 impl Types {
@@ -1089,14 +1091,19 @@ fn check_with_sites(
     BTreeMap<Span, HoleInfo>,
 ) {
     if file.components.is_empty() {
-        return (
-            Err(vec![TypeError::new(
-                "analyze-no-component",
-                "a file needs a component".into(),
-                Span::point(1, 1),
-            )]),
-            BTreeMap::new(),
-        );
+        let mut errors = vec![TypeError::new(
+            "analyze-no-component",
+            "a file needs a component".into(),
+            Span::point(1, 1),
+        )];
+        if let Some(shown) = stores::beside_a_root(file) {
+            errors.extend(
+                check_all(&shown, false, style_attr, strings)
+                    .err()
+                    .unwrap_or_default(),
+            );
+        }
+        return (Err(errors), BTreeMap::new());
     }
     let mut shapes = match check_declarations(file, strings) {
         Ok(s) => s,
@@ -1116,6 +1123,7 @@ fn check_with_sites(
     let mut types = Types {
         shapes,
         components: Vec::new(),
+        stores: Vec::new(),
     };
     let root = &file.components[0];
     // The root's entry stands in until the root itself is checked.
@@ -1166,6 +1174,7 @@ fn check_with_sites(
     let Some(stores) = stores::check(file, &mut types, &mut sink) else {
         return (Err(sink.errors), sink.holes);
     };
+    types.stores = stores;
     for a in &ambiguous {
         sink.push(TypeError::new(
             contract_syntax::inline::calls::Ambiguous::ID,
@@ -1259,7 +1268,7 @@ fn check_with_sites(
     enums::check_authored_root(&called, &expanded, &mut types, &mut sink);
     persist::check(file, &types, &expanded, &mut sink);
     enums::as_written(&mut types, |types| {
-        vnext::check_file(file, types, &stores, &expanded, &mut sink)
+        vnext::check_file(file, types, &expanded, &mut sink)
     });
     // What lowering lowers: each caller's names renamed apart from what its
     // callees read, after the checks spoke in the author's (LLP 1089 D7).

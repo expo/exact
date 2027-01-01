@@ -7,6 +7,7 @@
 
 use crate::ast::vnext::{AssertStep, MatchPattern};
 use crate::ast::{Attr, BinOp, Component, Expr, File, Node, Stmt, UnOp, STYLE_LIST_ATTR};
+use crate::members::declared;
 use crate::scope::{Kind, Scope};
 use crate::walk::Binds;
 use std::borrow::Cow;
@@ -418,29 +419,30 @@ impl Platform<'_> {
             let facts: Vec<_> = (all.iter())
                 .map(|&component| self.known_to(component, all, &injected))
                 .collect();
-            let mut provided = BTreeMap::<&str, Option<Fact>>::new();
-            let mut stores = BTreeMap::<&str, Facts>::new();
+            let mut provided = BTreeMap::<Cow<'_, str>, Option<Fact>>::new();
+            let mut provide = |name, fact| {
+                let all = provided.entry(name).or_insert(fact);
+                *all = all.filter(|all| Some(*all) == fact);
+            };
             for ((_, component), facts) in all.iter().zip(&facts) {
                 for binding in component.provider_bindings() {
-                    if let Some((alias, _)) = crate::stores::whole(binding) {
-                        let known = facts.iter().filter_map(|(name, fact)| {
-                            let member = crate::stores::member_of(name, alias)?;
-                            let passed = !matches!(fact, Fact::Runtime(_));
-                            passed.then(|| (format!("{}.{member}", binding.name), *fact))
-                        });
-                        let known: Facts = known.collect();
-                        let all = stores.entry(&binding.name).or_insert_with(|| known.clone());
-                        all.retain(|name, fact| known.get(name) == Some(fact));
+                    let Some((alias, store)) = crate::stores::whole(binding) else {
+                        provide((&*binding.name).into(), self.fact(&binding.expr, facts));
                         continue;
+                    };
+                    // One binding for each member, as if it were written out.
+                    let store = all.iter().find(|(_, c)| c.name == store);
+                    for (member, ..) in store.into_iter().flat_map(|(_, c)| declared(c)) {
+                        let fact = facts.get(&format!("{alias}.{member}")).copied();
+                        let fact = fact.filter(|fact| !matches!(fact, Fact::Runtime(_)));
+                        provide(format!("{}.{member}", binding.name).into(), fact);
                     }
-                    let fact = self.fact(&binding.expr, facts);
-                    let all = provided.entry(&binding.name).or_insert(fact);
-                    *all = all.filter(|all| Some(*all) == fact);
                 }
             }
             let next = provided.into_iter();
-            let next = next.filter_map(|(name, fact)| Some((name.to_owned(), fact?)));
-            let next: Facts = next.chain(stores.into_values().flatten()).collect();
+            let next: Facts = next
+                .filter_map(|(name, fact)| Some((name.into_owned(), fact?)))
+                .collect();
             if next == injected {
                 return facts;
             }

@@ -87,7 +87,7 @@ pub use normalize_vnext::{
 pub use notfound::implicit_notfound;
 pub use parser::{
     is_launch, is_reserved, parse, parse_source, parse_source_all, parse_source_partial,
-    parse_source_partial_raw, same_launch, Partial, SyntaxError,
+    parse_source_partial_raw, parse_source_without_stores, same_launch, Partial, SyntaxError,
 };
 pub use platform_arms::{
     compares_platform, constant_call, platform_closes, platform_view, select_platform,

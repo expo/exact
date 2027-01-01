@@ -290,7 +290,7 @@ pub struct VNextSyntax {
     /// Root resource selected after merging styles and expanding fragments.
     pub media_viewport: Option<String>,
     /// A call `alias.name(…)` stands where `alias` can be a store.
-    pub(crate) store_calls: bool,
+    pub store_calls: bool,
     /// The members of the stores are in their owners.
     pub(crate) stores_lifted: bool,
     /// The `store` declarations, which no component is made of once their members are lifted.

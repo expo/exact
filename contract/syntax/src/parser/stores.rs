@@ -85,7 +85,8 @@ impl Parser<'_> {
     /// block does not see the component's `store` lines.
     fn store_here(&self, name: &str) -> Option<bool> {
         let known = self.store_aliases.get(name).copied();
-        known.or(self.in_block.then_some(false))
+        let known = known.or(self.in_block.then_some(false));
+        known.filter(|known| *known || self.other_stores)
     }
 
     /// Whether `name` can be a store here.

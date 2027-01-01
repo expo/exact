@@ -3,7 +3,8 @@
 use super::{name_error, CompileCx, File, Kind, Loader, Refused, Sources, Unit};
 use crate::resolve::Resolved;
 use crate::CompileError;
-use contract_syntax::Span;
+use contract_syntax::{Span, TypeExpr};
+use std::collections::HashSet;
 use std::path::Path;
 
 pub(super) fn read_units<'a, 'b>(
@@ -52,7 +53,7 @@ pub(crate) fn load_partial_with_sources(
             .unwrap_or(parent)
     });
     let mut loader = Loader::new(cx, app_root, path, path.to_path_buf(), src, &root_key);
-    let authored = loader.load_source(&root_key, src, 0);
+    let authored = loader.load_root(&root_key, src);
     let loaded = loader.finish(path, authored);
     loader.observe_paths();
     *refused = std::mem::take(&mut loader.refused);
@@ -83,6 +84,67 @@ pub(super) fn standalone_routes(file: &mut File) -> bool {
 }
 
 impl Loader<'_, '_> {
+    /// Load the root `src` and every file that it names. If a name was taken for a store and no
+    /// file declares one, read them again without stores, so that the app is refused as any other.
+    pub(super) fn load_root(&mut self, key: &Path, src: &str) -> Result<(), Vec<CompileError>> {
+        let edges = self.edge_errors.len();
+        let diagnostics = self.declaration_diagnostics.len();
+        let consulted = self.sources.consulted.len();
+        let packages = self.sources.packages.len();
+        let loaded = self.load_source(key, src, 0);
+        if !self.took_stores || self.has_store(key) {
+            return loaded;
+        }
+        self.other_stores = false;
+        let sources = &mut self.sources;
+        sources.paths.truncate(1);
+        sources.origins.truncate(1);
+        sources.digests.truncate(1);
+        sources.texts.truncate(1);
+        sources.homes.clear();
+        sources.endorsed.clear();
+        sources.consulted.truncate(consulted);
+        sources.packages.truncate(packages);
+        self.edge_errors.truncate(edges);
+        self.declaration_diagnostics.truncate(diagnostics);
+        self.active.truncate(1);
+        self.units.clear();
+        self.cache.clear();
+        self.package_metadata.clear();
+        self.package_paths.clear();
+        self.refused = Refused::default();
+        self.load_source(key, src, 0)
+    }
+
+    /// Whether a loaded file has a store, or injects one that a file beside the root declares and
+    /// only lacks the `use` line.
+    fn has_store(&mut self, key: &Path) -> bool {
+        let components = || self.units.iter().flat_map(|unit| &unit.file.components);
+        if components().any(|c| c.stores.declared || !c.stores.owned.is_empty())
+            || (self.refused.hidden.iter()).any(|(_, hidden)| hidden.kind == "store")
+        {
+            return true;
+        }
+        let injected: HashSet<&str> = components()
+            .flat_map(|c| &c.injects)
+            .filter_map(|p| match &p.ty {
+                Some(TypeExpr::Named(name, _)) => Some(name.as_str()),
+                _ => None,
+            })
+            .collect();
+        let root = self.cx.policy_root().map(Path::to_path_buf);
+        let reached = |path: &Path| self.cache.contains_key(path);
+        let beside = super::uses::unreached(key, root.as_deref(), reached);
+        beside.iter().any(|path| {
+            crate::workspace_policy::read_for_diagnostics(self.cx.policy.as_mut(), path)
+                .and_then(|text| contract_syntax::parse_source_partial_raw(&text, 0).ok())
+                .is_some_and(|file| {
+                    let mut stores = file.components.iter().filter(|c| c.stores.declared);
+                    stores.any(|c| injected.contains(c.name.as_str()))
+                })
+        })
+    }
+
     // Scope the table like inline rows, retaining the source ID of every span.
     pub(super) fn import_routes(
         &mut self,

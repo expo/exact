@@ -656,7 +656,7 @@ fn a_record_with_a_dot_is_not_a_store() {
         format!("component App:\n  state desk = Note(text=\"a\")\n  provide:\n    desk\n  view:\n    Reader()\n\ncomponent Reader:\n  inject:\n    desk: Note\n  state n = 0\n  action go:\n    {go}\n  view:\n    button desk.text press=go\n")
     };
     let note = "type Note = { text: string }\n";
-    let imported = |go: &str| {
+    let imported = |note: &str, go: &str| {
         let root = Folder::app(&[
             (
                 "app.contract",
@@ -667,7 +667,7 @@ fn a_record_with_a_dot_is_not_a_store() {
         contract::compile_path(&root)
     };
     contract::compile(&format!("{note}\n{}", app("n = 1"))).unwrap();
-    imported("n = 1").unwrap();
+    imported(note, "n = 1").unwrap();
     // Another component's `store desk` does not make this one's record a store.
     let other = format!(
         "{note}\n{}\nstore Desk():\n  state draft = \"\"\n\ncomponent Other:\n  inject:\n    desk: Desk\n  view:\n    text desk.draft\n",
@@ -677,8 +677,9 @@ fn a_record_with_a_dot_is_not_a_store() {
         let refused = contract::compile(&source).unwrap_err();
         assert!(!refused.message.contains("store"), "{refused}");
     }
-    // The type is in another file, which the parser does not see.
-    let refused = imported("desk.text = \"b\"").unwrap_err();
+    // The type is in another file, which the parser does not see, and the app has a store.
+    let beside = format!("{note}\nstore Idle():\n  state n = 0\n");
+    let refused = imported(&beside, "desk.text = \"b\"").unwrap_err();
     assert!(
         refused.message.contains("If it is a record, assign a copy"),
         "{refused}"
@@ -1099,4 +1100,279 @@ fn a_store_asks_if_its_visit_is_on_screen() {
     );
     let error = contract::compile(&format!("{store}component App:\n{owner}")).unwrap_err();
     assert_eq!(error.id, "type-visit-visible", "{error}");
+}
+
+/// What every refusal of an app says, in order.
+fn refusals(files: &[(&str, &str)]) -> Vec<(String, String)> {
+    let errors = contract::compile_path_all(&Folder::app(files), false);
+    let errors = errors.err().unwrap_or_default();
+    errors.into_iter().map(|e| (e.id, e.message)).collect()
+}
+
+/// An `App` that owns nothing, and what the file declares beside it.
+const BARE: &str = "component App:\n  view:\n    text \"x\"\n\n";
+
+/// A members file of an app without a store says what such an app can write there.
+#[test]
+fn an_app_without_a_store_hears_nothing_of_stores() {
+    let app = "component App:\n  state title = \"\"\n  members \"./more.contract\"\n  view:\n    text title\n";
+    let record = "use Note from \"./note.contract\"\n\ncomponent App:\n  state note = Note(text=\"a\")\n  provide:\n    note\n  view:\n    Child()\n\ncomponent Child:\n  inject:\n    note: Note\n  action go:\n    LINE\n  view:\n    text note.text\n";
+    let statement = "syntax-expected-statement";
+    for (line, id) in [
+        ("note.text = \"b\"", statement),
+        ("note.text(\"b\")", statement),
+        ("refresh note.text", "syntax-expected-newline"),
+        ("send note.text", "syntax-expected"),
+    ] {
+        let more = format!("members App\n  action go:\n    {line}\n");
+        let inject = record.replace("LINE", line);
+        for files in [
+            [("app.contract", app), ("more.contract", &*more)],
+            [
+                ("app.contract", &*inject),
+                ("note.contract", "type Note = { text: string }\n"),
+            ],
+        ] {
+            let told = refusals(&files);
+            assert_eq!(told[0].0, id, "{line}: {told:?}");
+            assert!(!format!("{told:?}").contains("store"), "{line}: {told:?}");
+        }
+    }
+    // With one, the same lines are about it.
+    let app = "use Desk from \"./desk.contract\"\n\ncomponent App:\n  store desk = Desk()\n  members \"./more.contract\"\n  view:\n    text desk.draft\n";
+    let desk = "store Desk():\n  state draft = \"\"\n  action edit(to: string):\n    draft = to\n";
+    for (line, id) in [
+        ("desk.edit(\"b\")", None),
+        ("desk.draft = \"b\"", Some("syntax-store-access")),
+    ] {
+        let more = format!("members App\n  action go:\n    {line}\n");
+        let told = refusals(&[
+            ("app.contract", app),
+            ("desk.contract", desk),
+            ("more.contract", &more),
+        ]);
+        assert_eq!(told.first().map(|(id, _)| &**id), id, "{line}: {told:?}");
+    }
+}
+
+/// A component writes a collection in an app with a store too. A store cannot.
+#[test]
+fn a_component_beside_a_store_writes_a_collection() {
+    let write =
+        "  state title = \"b\"\n  action save:\n    write notes.put(Note(id=\"a\", title=title))\n";
+    let app = |own: &str, press: &str, store: &str| {
+        let source = format!("type Note = {{ id: string, title: string }}\n\ncollection notes: Note key id origin:\n  order (id)\n\ncomponent App:\n{own}  store desk = Desk()\n  view:\n    column:\n      button \"x\" press={press}\n      list virtualized=true height=384 estimated-item-height=48:\n        for n in notes:\n          text n.title\n\nstore Desk():\n{store}");
+        let root = Folder::app(&[("app.contract", &source)]);
+        contract::CompileSession::new()
+            .compile_path_ported(&root)
+            .map(|_| ())
+    };
+    app(write, "save", "  state draft = \"\"\n").unwrap();
+    let refused = app("", "desk.save", write).unwrap_err();
+    assert_eq!(refused[0].id, "syntax-store-member", "{refused:?}");
+    assert!(
+        refused[0].message.contains("a store cannot have a `write`"),
+        "{refused:?}"
+    );
+}
+
+/// A module is called in a store as in a component, whether or not anything owns the store.
+#[test]
+fn a_store_calls_a_module_with_named_arguments() {
+    let owner = "component App:\n  store one = Desk()\n  store two = Desk()\n  view:\n    button \"x\" press=one.copy\n\n";
+    let told = [BARE, owner].map(|app| {
+        let told = ["text", "words"].map(|name| {
+            let source = format!("use writeText from \"@exact/clipboard\"\n\n{app}store Desk():\n  action copy:\n    writeText({name}=\"Hello\")\n");
+            refusals(&[("app.contract", &source)])
+        });
+        assert_eq!(told[0], [], "{app}");
+        told[1].clone()
+    });
+    assert!(!told[0].is_empty());
+    let module = |(id, _): &(String, String)| id == "contract-module-argument";
+    assert!(told[0].iter().all(module), "{told:?}");
+    assert_eq!(told[0], told[1]);
+}
+
+/// A value that only comes when the event does cannot be proved to keep a `where`.
+#[test]
+fn an_action_with_a_where_is_not_given_to_an_event() {
+    let app = |action: &str, screen: &str| {
+        contract::compile(&format!("store Desk():\n  state name = \"a\"\n  action edit({action}):\n    name = \"b\"\n\ncomponent App:\n  store desk = Desk()\n  provide:\n    desk\n{screen}"))
+    };
+    let (open, bounded) = ("to: string", "to: string where !isEmpty");
+    let reader = "  view:\n    Reader()\n\ncomponent Reader:\n  inject:\n    desk: Desk\n  view:\n    input value=desk.name input=desk.edit aria-label=\"N\"\n";
+    let owner = "  view:\n    input value=desk.name input=desk.edit aria-label=\"N\"\n";
+    let partial = "  view:\n    input value=desk.name input=desk.edit(\"x\") aria-label=\"N\"\n";
+    let prop = "  view:\n    Pick(pick=desk.edit)\n\ncomponent Pick:\n  props:\n    pick: action(string)\n  view:\n    button \"x\" press=pick(\"\")\n";
+    let provided = "    pick = desk.edit\n  view:\n    Pick()\n\ncomponent Pick:\n  inject:\n    pick: action(string)\n  view:\n    button \"x\" press=pick(\"\")\n";
+    let tested = "  action typed(to: string):\n    if to != \"\":\n      desk.edit(to)\n  view:\n    input value=desk.name input=typed aria-label=\"N\"\n";
+    let both = |to: &str| format!("id: string where !isEmpty, {to}");
+    for (to, screen) in [
+        (bounded.into(), reader),
+        (bounded.into(), owner),
+        (bounded.into(), prop),
+        (bounded.into(), provided),
+        (both(bounded), partial),
+    ] {
+        let error = app(&to, screen).unwrap_err();
+        assert_eq!(error.id, "type-refinement-unproved", "{screen}: {error}");
+        assert!(
+            error
+                .message
+                .contains("Write an action that tests the value"),
+            "{error}"
+        );
+    }
+    for (to, screen) in [
+        (open.into(), reader),
+        (bounded.into(), tested),
+        (both(open), partial),
+    ] {
+        app(&to, screen).unwrap_or_else(|e| panic!("{screen}: {e}"));
+    }
+}
+
+/// A wrong argument of one store says nothing about another.
+#[test]
+fn a_wrong_argument_does_not_hide_what_is_wrong_in_another_store() {
+    let source = "component App:\n  store a = A(7)\n  store b = B(\"x\")\n  provide:\n    a\n    b\n  view:\n    Child()\n\ncomponent Child:\n  inject:\n    a: A\n    b: B\n  view:\n    text `${a.t}${b.t}`\n\nstore A(id: string):\n  state t = id\n\nstore B(id: string):\n  state t = id\n  state n: number where 0..10 = 11\n";
+    let told = refusals(&[("app.contract", source)]);
+    let ids: Vec<_> = told.iter().map(|(id, _)| &**id).collect();
+    assert_eq!(
+        ids,
+        ["type-store-argument", "type-refinement-violated"],
+        "{told:?}"
+    );
+}
+
+/// A store that nobody owns is refused what an owned one is.
+#[test]
+fn the_requests_of_a_store_without_an_owner_are_checked() {
+    let sources = "source pay(x: string) -> string:\n  method \"POST\"\n  url \"https://a.example/{x}\"\nsource order(x: string) -> string:\n  method \"POST\"\n  url \"https://a.example/{operation}/{x}\"\n\n";
+    let owner = "component App:\n  store desk = Desk()\n  view:\n    text \"x\"\n\n";
+    let pay = "  action go:\n    send m = pay(\"a\")\n";
+    let keep = "  mutation m as shape string keep 5m";
+    let plain = "  mutation m as shape string";
+    for members in [
+        format!("{keep} closes missing within 5d\n{pay}"),
+        format!("  resource r = order(\"a\") as shape string else empty()\n"),
+        format!("{plain}\n  action go:\n    send m = order(\"a\")\n"),
+        format!("{plain} then missing\n{pay}"),
+        format!("{plain}\n{pay}    send m = pay(\"b\")\n"),
+        "  action go:\n    sendGameMessage(\"none\", \"topic\", 1)\n".into(),
+    ] {
+        let told = [BARE, owner].map(|app| {
+            let source = format!("{sources}{app}store Desk():\n{members}");
+            refusals(&[("app.contract", &source)])
+        });
+        assert!(!told[0].is_empty(), "{members}");
+        assert_eq!(told[0][0].0, told[1][0].0, "{members}: {told:?}");
+    }
+}
+
+/// What a store asks of the app or of its views is checked without an owner too.
+#[test]
+fn a_store_without_an_owner_is_held_to_what_the_app_declares() {
+    let owner = "component App:\n  store desk = Desk()\n  view:\n    text \"x\"\n\n";
+    for (uses, members, id) in [
+        (
+            "app App uses []\n\n",
+            "  action go:\n    copyText(\"a\")\n",
+            "analyze-undeclared-capability",
+        ),
+        (
+            "app App uses []\n\n",
+            "  resource r = exactMIDI() as shape string else empty()\n",
+            "analyze-undeclared-capability",
+        ),
+        (
+            "",
+            "  action go:\n    showPicker(\"nothing\")\n",
+            "bake-picker-id",
+        ),
+        (
+            "",
+            "  action a:\n    b()\n  action b:\n    a()\n",
+            "syntax-call-cycle",
+        ),
+    ] {
+        let told = [BARE, owner].map(|app| {
+            let source = format!("{uses}{app}store Desk():\n{members}");
+            refusals(&[("app.contract", &source)])
+        });
+        let ids: Vec<_> = told[0].iter().map(|(id, _)| &**id).collect();
+        assert_eq!(ids, [id], "{members}: {told:?}");
+        assert_eq!(told[0], told[1], "{members}");
+    }
+}
+
+/// An argument is an expression of the owner: what it calls is held to its `where` too.
+#[test]
+fn a_call_in_an_argument_is_held_to_its_where() {
+    for (param, arg, id) in [
+        ("number", "4", None),
+        ("number", "11", Some("type-refinement-violated")),
+        (
+            "number where 0..100",
+            "11",
+            Some("type-refinement-violated"),
+        ),
+    ] {
+        let source = format!("fn half(n: number where 0..10) -> number = n / 2\n\ncomponent App:\n  store desk = Desk(half({arg}))\n  view:\n    text \"x\"\n\nstore Desk(n: {param}):\n  state count = 0\n");
+        let told = refusals(&[("app.contract", &source)]);
+        assert_eq!(told.first().map(|(id, _)| &**id), id, "{param}: {told:?}");
+    }
+}
+
+/// A preview gives an action that it leaves out the parameters of the action that the app
+/// passes, also where a component takes a store.
+#[test]
+fn a_preview_infers_an_action_in_an_app_with_a_store() {
+    let source = format!(
+        "{}\ncomponent Pick:\n  props:\n    pick: action\n    style: sizing?\n  view:\n    column style=[style]:\n      button \"x\" press=pick(\"a\")\n\npreview \"Pick\":\n  Pick()\n",
+        SMALL.replace("      Reader()\n", "      Reader()\n      Pick(pick=desk.edit)\n")
+    );
+    let report = contract::verify_previews_path_json("app.contract".as_ref(), None, Some(&source));
+    let report = report.unwrap();
+    assert_eq!(report["ok"], true, "{report}");
+}
+
+/// Two stores under one alias tell a reader of the platform what two sets of members by hand do.
+#[test]
+fn what_one_store_knows_of_the_platform_stays_with_its_own_reader() {
+    let page = "  resource page = exactPage() as shape Page\n";
+    let phone = format!("{page}  derive phone = page.platform == \"ios\"\n  derive both = page.platform == \"ios\"\n");
+    let other = format!("{page}  derive both = page.platform == \"web\"\n");
+    let app = |a: &str, b: &str, stores: &str, first: (&str, &str), second: (&str, &str)| {
+        let source = format!("type Page = {{ platform: string }}\n\nroutes nav:\n  home \"/\" Home\n  far \"/far\" Far\n\ncomponent App:\n  view:\n    main:\n      outlet\n\ncomponent Home:\n{a}  provide:\n{}  view:\n    First()\n\ncomponent Far:\n{b}  provide:\n{}  view:\n    Second()\n\ncomponent First:\n  inject:\n{}  view:\n    column:\n      if desk.phone:\n        text \"Phone\"\n      if desk.both:\n        text \"Both\"\n\ncomponent Second:\n  inject:\n{}  view:\n    column:\n      if desk.both:\n        text \"Also\"\n{stores}", first.0, second.0, first.1, second.1);
+        let source = match stores {
+            "" => source.replace("desk.", ""),
+            _ => source,
+        };
+        let root = Folder::app(&[("app.contract", &source)]);
+        ["web", "ios"].map(|target| {
+            let mut session = contract::CompileSession::for_target(Some(target));
+            let plan = session.compile_path(&root);
+            let plan = format!("{:?}", plan.unwrap_or_else(|e| panic!("{e:?}")));
+            ["\"Phone\"", "\"Both\"", "\"Also\""].map(|text| plan.contains(text))
+        })
+    };
+    let store = "  store desk = ";
+    let stores = app(
+        &format!("{store}Phone()\n"),
+        &format!("{store}Other()\n"),
+        &format!("\nstore Phone():\n{phone}\nstore Other():\n{other}"),
+        ("    desk\n", "    desk: Phone\n"),
+        ("    desk\n", "    desk: Other\n"),
+    );
+    let by_hand = app(
+        &phone,
+        &other,
+        "",
+        ("    phone\n    both\n", "    phone: bool\n    both: bool\n"),
+        ("    both\n", "    both: bool\n"),
+    );
+    assert_eq!(stores, by_hand);
+    assert_eq!(by_hand, [[false, true, true], [true, true, true]]);
 }

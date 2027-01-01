@@ -518,7 +518,7 @@ pub(crate) fn use_fixes(
                 .map(|e| sources.resolve(e))
                 .collect::<Vec<_>>()
         };
-        let loaded = loader.load_source(&root_key, src, 0);
+        let loaded = loader.load_root(&root_key, src);
         if !loader.refused.errors.is_empty() {
             return Err(std::mem::take(&mut loader.refused.errors));
         }

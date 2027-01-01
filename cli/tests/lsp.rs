@@ -317,6 +317,52 @@ fn a_store_is_renamed_in_every_file_and_its_members_complete_in_a_test() {
     editor.quit();
 }
 
+#[test]
+fn a_file_with_only_a_store_shows_its_errors() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut editor = Editor::start(json!({}), json!([]));
+    let alone = uri(&dir.path().join("alone.contract"));
+    editor.edit(&alone, 1, "store Alone():\n  state count = missing\n");
+    let refused = editor.diagnostics(&alone);
+    let wrong = json!("[type-unknown-name] unknown name `missing`");
+    let all = refused["diagnostics"].as_array().unwrap();
+    let wrong = all.iter().find(|d| d["message"] == wrong);
+    let wrong = wrong.unwrap_or_else(|| panic!("{refused}"));
+    assert_eq!(wrong["range"]["start"], json!({"line":1,"character":16}));
+    editor.edit(&alone, 2, "store Alone():\n  state count = 1\n");
+    // Any file without a component gets this one when it is opened by itself.
+    let left = editor.diagnostics(&alone);
+    assert_eq!(left["diagnostics"].as_array().unwrap().len(), 1, "{left}");
+    assert_eq!(
+        left["diagnostics"][0]["message"],
+        "[analyze-no-component] a file needs a component"
+    );
+    editor.quit();
+}
+
+#[test]
+fn a_shape_is_renamed_in_the_parameters_of_a_store() {
+    let dir = tempfile::tempdir().unwrap();
+    let app = dir.path().join("app.contract");
+    let desk = dir.path().join("desk.contract");
+    let root = "use Order, Desk from \"./desk.contract\"\ncomponent App:\n  store desk = Desk(Order(id=\"a\"))\n  view:\n    text desk.draft\n";
+    let source = "type Order = { id: string }\n\nstore Desk(first: Order):\n  state draft = first.id\n\nstore Idle(only: Order):\n  state one = only\n  action put(to: Order):\n    one = to\n";
+    std::fs::write(&app, root).unwrap();
+    std::fs::write(&desk, source).unwrap();
+    let mut editor = Editor::start(json!({}), json!([]));
+    editor.edit(&uri(&app), 1, root);
+    assert_eq!(editor.diagnostics(&uri(&app))["diagnostics"], json!([]));
+    let edits = editor.request(
+        "textDocument/rename",
+        json!({"textDocument":{"uri":uri(&app)},"position":{"line":0,"character":5},"newName":"Ticket"}),
+    );
+    for (file, src) in [(&app, root), (&desk, source)] {
+        apply_rename(&edits, file, src, "Order", "Ticket");
+    }
+    contract::compile_path(&app).unwrap();
+    editor.quit();
+}
+
 fn apply_rename(edits: &Value, file: &Path, src: &str, old: &str, new: &str) {
     let changes = edits["changes"][uri(file)]
         .as_array()
