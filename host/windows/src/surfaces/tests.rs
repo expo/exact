@@ -771,13 +771,14 @@ fn a_report_outlives_the_canvas_that_failed() {
     let (mut page, outputs) = mount(
         r#"component App:
   state broken = false
-  action failed:
+  action failed(message: string):
     broken = true
   view:
-    if broken:
-      text "No canvas"
-    else:
-      canvas surface=ink() error=failed width=60 height=20
+    column:
+      if broken:
+        text "No canvas"
+      else:
+        canvas surface=ink() error=failed width=60 height=20
 "#,
     );
     let adapter = || thread::Report {

@@ -641,7 +641,7 @@ test "bad key":
                 target: None,
                 more: vec![],
                 flags: Default::default(),
-                args: Default::default(),
+                args: [("target", None)].into(),
                 argv: vec![],
                 cwd: dir.path().into(),
             };

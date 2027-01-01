@@ -425,7 +425,8 @@ fn run_on(
     if lines.len() > 1 {
         lose_only_its_tests(&rows, &mut findings);
     }
-    (rows, summary(&lines, &all) + &adapters(&rows), findings)
+    let text = summary(&lines, &all) + &adapters(&rows);
+    (rows, text, findings)
 }
 
 /// A line for each graphics adapter that drew a Rust canvas.
