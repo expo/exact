@@ -1,13 +1,14 @@
-//! One expansion of a fill for every place where its component draws it.
+//! One expansion of a fill for the places that differ only in which arm of its component they are.
 //!
 //! The fill's nodes, scope and providers are those of the call, so a later draw differs from the
 //! first only in what stands around it. When that says nothing to the fill, the later draw holds
-//! the lists of nodes of the first ([`crate::Nodes`]), with its names, tags and instances.
-//! Lowering needs an instance for each place. It expands such a page again
+//! the lists of nodes of the first ([`crate::Nodes`]), with its names, tags and instances. Two
+//! draws that one instance can show at the same time are never one, because a check can compare
+//! the states of both. Lowering needs an instance for each place. It expands such a page again
 //! ([`Expanded::repeats`]).
 
 use super::owned::{framed_row, keyed_mount};
-use super::{arms::Places, Ctx, Expanded, Owner};
+use super::{arms::Places, Ctx, Expanded, Gate, Owner};
 use crate::{Node, Span};
 use std::cell::RefCell;
 use std::collections::BTreeMap;
@@ -34,6 +35,8 @@ struct Work([usize; 9]);
 /// The first draw of a fill.
 pub(super) struct Drawn {
     place: Place,
+    /// The paths of the places that hold these nodes. Each two [`exclude`] each other.
+    paths: RefCell<Vec<Path>>,
     depth: (u32, usize),
     nodes: Vec<Node>,
     tags: u32,
@@ -60,6 +63,25 @@ pub(super) struct Drawing {
     call: usize,
     /// How many copies of each fill another such draw would add.
     copies: BTreeMap<Span, usize>,
+}
+
+/// The arms around a place, each with whether it is one of an `if` or a `match`.
+type Path = Vec<(Owner, bool)>;
+
+/// Whether two places are in different arms of one region, with no list between it and them.
+/// What a fill declares then stands in the same rows at both. In a list, two rows can show both
+/// places, so that region must also be the one that owns what the fill declares.
+fn exclude(a: &Path, b: &Path) -> bool {
+    let common = a.iter().zip(b).take_while(|(a, b)| a.0 == b.0).count();
+    let in_list = a[..common].iter().any(|&(_, chosen)| !chosen);
+    let (a, b) = (&a[common..], &b[common..]);
+    let (Some((Owner::Arm { tag, .. }, _)), Some((Owner::Arm { tag: other, .. }, _))) =
+        (a.first(), b.first())
+    else {
+        return false;
+    };
+    let direct = a.len() == 1 && b.len() == 1;
+    tag == other && (direct || !in_list && a.iter().chain(b).all(|&(_, chosen)| chosen))
 }
 
 /// Count a draw in the draws around it. It is a copy in a repeated one, unless its own scope
@@ -103,6 +125,12 @@ impl Ctx<'_> {
         }
     }
 
+    fn path_of_arms(&self) -> Path {
+        let chosen = |gate: &Gate| matches!(gate, Gate::Shown(_) | Gate::Option);
+        let arms = self.arms.iter().zip(&self.gates);
+        arms.map(|(&arm, gate)| (arm, chosen(gate))).collect()
+    }
+
     fn work(&self) -> Work {
         Work([
             self.lifted_work(),
@@ -125,11 +153,16 @@ impl Ctx<'_> {
         if deeper || self.place() != drawn.place || self.copies.passes(&drawn.copies) {
             return false;
         }
+        let path = self.path_of_arms();
+        if !drawn.paths.borrow().iter().all(|p| exclude(p, &path)) {
+            return false;
+        }
         let ahead = self.sites <= super::ahead::LOOK_AHEAD
             && self.sites + drawn.sites > super::ahead::LOOK_AHEAD;
         if ahead && self.look_ahead() {
             return true;
         }
+        drawn.paths.borrow_mut().push(path);
         self.copies.add(&drawn.copies);
         for draw in &mut self.drawing {
             for (&span, copies) in &drawn.copies {
@@ -179,6 +212,7 @@ impl Ctx<'_> {
         self.times.resize(self.instances.len(), 1);
         Some(Rc::new(Drawn {
             place: draw.place,
+            paths: RefCell::new(vec![self.path_of_arms()]),
             depth: (self.depth, self.site_depth),
             nodes: nodes.to_vec(),
             tags: self.next_tag - draw.tags,

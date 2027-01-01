@@ -645,10 +645,8 @@ fn lower_expanded<'a>(
         let inline = match whole {
             Some(whole) => whole,
             None if used_fallback || full_ex.owning_arms => check_inline(checked, capture)?,
-            None => match pruned(checked, capture, false) {
-                Some(pruned) => pruned,
-                None => check_inline(checked, capture)?,
-            },
+            // The error makes the caller keep the full plan.
+            None => pruned(checked, capture, false).ok_or_else(Vec::new)?,
         };
         let inline = fallback.insert(inline);
         let view = &mut inline.expanded.root.view;
