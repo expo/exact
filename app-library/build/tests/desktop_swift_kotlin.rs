@@ -544,6 +544,9 @@ let exactApp = exactExport(
         &dev_out,
     )
     .expect("warmup dev build");
+    let runtime = dev_out.parent().unwrap().join(&rt_files[0].0);
+    let expected = fs::read(&runtime).unwrap();
+    fs::write(&runtime, vec![0; expected.len()]).unwrap();
     let mut edit_ms = Vec::new();
     for i in 1..=3 {
         fs::write(
@@ -566,6 +569,10 @@ let exactApp = exactExport(
         .expect("warm dev edit");
         edit_ms.push(t0.elapsed().as_secs_f64() * 1000.0);
     }
+    assert!(
+        fs::read(&runtime).unwrap() == expected,
+        "stale Swift runtime"
+    );
     eprintln!("Desktop Swift warm single-line dev edits ({target}, ms): {edit_ms:?}");
 
     // Measure `import Foundation` release staging size and runtime execution.

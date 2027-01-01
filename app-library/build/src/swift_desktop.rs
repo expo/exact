@@ -455,180 +455,123 @@ pub(crate) fn stage_swift_desktop_runtime(
     out_lib: &Path,
     env: &[(&str, &str)],
 ) -> Result<Vec<PathBuf>, String> {
-    let Some(out_dir) = out_lib.parent() else {
+    let windows = target.contains("windows");
+    let toolchain = swift_sdk::find_swift_org_toolchain(env, false)?;
+    let dirs = if windows {
+        swift_sdk::find_windows_swift_runtime_bins(&toolchain, env)
+    } else if target.contains("linux") {
+        vec![toolchain.root.join("usr/lib/swift/linux")]
+    } else {
         return Ok(Vec::new());
     };
-    let toolchain = swift_sdk::find_swift_org_toolchain(env, false)?;
-    if target.contains("linux") {
-        let swift_lib = toolchain.root.join("usr/lib/swift/linux");
-        if !swift_lib.is_dir() {
-            return Ok(Vec::new());
-        }
-        stage_linux_needed_sos(out_lib, &swift_lib, out_dir)
-    } else if target.contains("windows") {
-        let runtime_bins = swift_sdk::find_windows_swift_runtime_bins(&toolchain, env);
-        if runtime_bins.is_empty() {
-            return Ok(Vec::new());
-        }
-        stage_windows_needed_dlls(target, out_lib, &runtime_bins, out_dir)
-    } else {
-        Ok(Vec::new())
-    }
-}
-
-fn read_elf_needed(path: &Path) -> Vec<String> {
-    let out = Command::new("readelf").args(["-d"]).arg(path).output();
-    let Ok(out) = out else { return Vec::new() };
-    if !out.status.success() {
-        return Vec::new();
-    }
-    let text = String::from_utf8_lossy(&out.stdout);
-    let mut needed = Vec::new();
-    for line in text.lines() {
-        if !line.contains("(NEEDED)") {
-            continue;
-        }
-        if let Some(start) = line.find('[') {
-            if let Some(end) = line[start + 1..].find(']') {
-                needed.push(line[start + 1..start + 1 + end].to_owned());
-            }
-        }
-    }
-    needed
-}
-
-fn stage_linux_needed_sos(
-    root_so: &Path,
-    swift_lib: &Path,
-    out_dir: &Path,
-) -> Result<Vec<PathBuf>, String> {
-    let mut queue = VecDeque::new();
-    let mut seen = BTreeSet::new();
-    let mut staged = Vec::new();
-    for dep in read_elf_needed(root_so) {
-        queue.push_back(dep);
-    }
-    while let Some(name) = queue.pop_front() {
-        if !seen.insert(name.clone()) {
-            continue;
-        }
-        let src = swift_lib.join(&name);
-        if !src.is_file() {
-            continue;
-        }
-        let dst = out_dir.join(&name);
-        let need_copy = match (fs::metadata(&src), fs::metadata(&dst)) {
-            (Ok(sm), Ok(dm)) => sm.len() != dm.len(),
-            _ => true,
+    let dependencies = |path: &Path| -> Result<Vec<String>, String> {
+        let mut cmd = if windows {
+            let mut cmd = find_msvc_tool(target, "dumpbin.exe")?.to_command();
+            cmd.args(["/NOLOGO", "/DEPENDENTS"]).arg(msvc_path(path));
+            cmd
+        } else {
+            let mut cmd = Command::new("readelf");
+            cmd.env("LC_ALL", "C").arg("-d").arg(path);
+            cmd
         };
-        if need_copy {
-            fs::copy(&src, &dst)
-                .map_err(|e| format!("copy {} -> {}: {e}", src.display(), dst.display()))?;
+        let tool = cmd.get_program().to_string_lossy().into_owned();
+        let failure = |why: &str| {
+            format!(
+                "Cannot inspect Swift dependencies of {} with {tool}: {why}",
+                path.display()
+            )
+        };
+        let out = cmd.output().map_err(|e| failure(&e.to_string()))?;
+        if !out.status.success() {
+            return Err(failure(&out.status.to_string()));
         }
-        staged.push(dst);
-        if name == "libFoundationInternationalization.so" || name == "libFoundation.so" {
-            for extra in [
-                "libFoundationInternationalization.so",
-                "lib_FoundationICU.so",
-            ] {
-                if !seen.contains(extra) {
-                    queue.push_back(extra.to_owned());
+        Ok(String::from_utf8_lossy(&out.stdout)
+            .lines()
+            .filter_map(|line| {
+                if windows {
+                    let name = line.trim();
+                    name.to_ascii_lowercase().ends_with(".dll").then_some(name)
+                } else {
+                    let (_, dep) = line.split_once("(NEEDED)")?;
+                    Some(dep.split_once('[')?.1.split_once(']')?.0)
                 }
-            }
-        }
-        for sub in read_elf_needed(&src) {
-            if !seen.contains(&sub) {
-                queue.push_back(sub);
-            }
-        }
-    }
-    Ok(staged)
-}
-
-fn read_pe_dependents(target: &str, path: &Path) -> Vec<String> {
-    let Ok(dumpbin) = find_msvc_tool(target, "dumpbin.exe") else {
-        return Vec::new();
+            })
+            .filter(|name| !name.contains(['/', '\\', ':']))
+            .map(str::to_owned)
+            .collect())
     };
-    let Ok(out) = dumpbin
-        .to_command()
-        .args(["/NOLOGO", "/DEPENDENTS"])
-        .arg(msvc_path(path))
-        .output()
-    else {
-        return Vec::new();
+    let core = if windows {
+        "swiftCore.dll"
+    } else {
+        "libswiftCore.so"
     };
-    if !out.status.success() {
-        return Vec::new();
-    }
-    let text = String::from_utf8_lossy(&out.stdout);
-    let mut deps = Vec::new();
-    let mut in_deps = false;
-    for line in text.lines() {
-        let trimmed = line.trim();
-        if trimmed.eq_ignore_ascii_case("Image has the following dependencies:") {
-            in_deps = true;
-            continue;
-        }
-        if in_deps {
-            if trimmed.eq_ignore_ascii_case("Summary") {
-                break;
-            }
-            if trimmed.to_ascii_lowercase().ends_with(".dll") {
-                deps.push(trimmed.to_owned());
-            }
-        }
-    }
-    deps
-}
-
-fn stage_windows_needed_dlls(
-    target: &str,
-    root_dll: &Path,
-    runtime_bins: &[PathBuf],
-    out_dir: &Path,
-) -> Result<Vec<PathBuf>, String> {
-    let mut queue = VecDeque::new();
+    let mut queue = VecDeque::from(dependencies(out_lib)?);
     let mut seen = BTreeSet::new();
     let mut staged = Vec::new();
-    for dep in read_pe_dependents(target, root_dll) {
-        queue.push_back(dep);
-    }
     while let Some(name) = queue.pop_front() {
-        let key = name.to_ascii_lowercase();
+        let key = if windows {
+            name.to_ascii_lowercase()
+        } else {
+            name.clone()
+        };
         if !seen.insert(key.clone()) {
             continue;
         }
-        let Some(src) = runtime_bins
-            .iter()
-            .map(|d| d.join(&name))
-            .find(|p| p.is_file())
-        else {
+        let Some(src) = dirs.iter().map(|d| d.join(&name)).find(|p| p.is_file()) else {
             continue;
         };
-        let dst = out_dir.join(&name);
-        let need_copy = match (fs::metadata(&src), fs::metadata(&dst)) {
-            (Ok(sm), Ok(dm)) => sm.len() != dm.len(),
-            _ => true,
-        };
-        if need_copy {
+        let dst = out_lib.with_file_name(&name);
+        if !same_contents(&src, &dst).unwrap_or(false) {
             fs::copy(&src, &dst)
                 .map_err(|e| format!("copy {} -> {}: {e}", src.display(), dst.display()))?;
         }
         staged.push(dst);
-        if key == "foundationinternationalization.dll" || key == "foundation.dll" {
-            for extra in ["FoundationInternationalization.dll", "_FoundationICU.dll"] {
-                if !seen.contains(&extra.to_ascii_lowercase()) {
-                    queue.push_back(extra.to_owned());
-                }
-            }
+        // Foundation can load the locale implementation by name, outside the import table.
+        match key.as_str() {
+            "foundationinternationalization.dll" | "foundation.dll" => queue.extend([
+                "FoundationInternationalization.dll".to_owned(),
+                "_FoundationICU.dll".to_owned(),
+            ]),
+            "libFoundationInternationalization.so" | "libFoundation.so" => queue.extend([
+                "libFoundationInternationalization.so".to_owned(),
+                "lib_FoundationICU.so".to_owned(),
+            ]),
+            _ => {}
         }
-        for sub in read_pe_dependents(target, &src) {
-            if !seen.contains(&sub.to_ascii_lowercase()) {
-                queue.push_back(sub);
-            }
-        }
+        queue.extend(dependencies(&src)?);
+    }
+    if !staged.iter().any(|path| {
+        path.file_name()
+            .is_some_and(|name| name.eq_ignore_ascii_case(std::ffi::OsStr::new(core)))
+    }) {
+        return Err(format!(
+            "Cannot stage {core} for {}. Check the Swift runtime in {}.",
+            out_lib.display(),
+            toolchain.root.display()
+        ));
     }
     Ok(staged)
+}
+
+fn same_contents(src: &Path, dst: &Path) -> std::io::Result<bool> {
+    use std::io::Read;
+    let mut right = fs::File::open(dst)?;
+    let mut left = fs::File::open(src)?;
+    if left.metadata()?.len() != right.metadata()?.len() {
+        return Ok(false);
+    }
+    let mut a = [0; 16 * 1024];
+    let mut b = [0; 16 * 1024];
+    loop {
+        let n = left.read(&mut a)?;
+        if n == 0 {
+            return Ok(true);
+        }
+        right.read_exact(&mut b[..n])?;
+        if a[..n] != b[..n] {
+            return Ok(false);
+        }
+    }
 }
 
 impl Package<'_> {
@@ -1154,4 +1097,24 @@ impl Package<'_> {
             frameworks: Vec::new(),
         })
     }
+}
+
+#[cfg(all(test, any(target_os = "linux", windows)))]
+#[test]
+fn swift_runtime_requires_a_readable_import_table() {
+    if swift_sdk::find_swift_org_toolchain(&[], false).is_err() {
+        return;
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join(if cfg!(windows) {
+        "app.dll"
+    } else {
+        "libapp.so"
+    });
+    fs::write(&file, b"truncated").unwrap();
+    let error = stage_swift_desktop_runtime(&crate::host_target(), &file, &[]).unwrap_err();
+    assert!(
+        error.contains(file.file_name().unwrap().to_str().unwrap()),
+        "{error}"
+    );
 }
