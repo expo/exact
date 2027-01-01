@@ -104,6 +104,7 @@ OpenUrlStubKt.class
 OptionGroupsStubKt.class
 OptionLinesStubKt.class
 PageKeyframesStubKt.class
+PictureCacheStubKt.class
 PinchesStubKt.class
 PlaybackLevelStubKt.class
 PlayerReportsStubKt.class
