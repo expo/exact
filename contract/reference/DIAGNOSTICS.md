@@ -1007,12 +1007,14 @@ component App:
 ```contract
 members App:
   state step = 1
+  provide:
+    step
   view:
     text "x"
 ```
 
 ```text
-3:3 [syntax-members-section] a `members` block holds `state`, `derive`, `resource`, `mutation`, `action`, `task` and `sequence`; write `view` in the component's own body
+5:3 [syntax-members-section] a `members` block can hold only `state`, `derive`, `query`, `resource`, `mutation`, `action`, `task`, `sequence`, `provide`. Write `view` in the component's own body
 ```
 
 ### `syntax-method-call`
@@ -10644,7 +10646,7 @@ component A:
 ### `contract-members-duplicate`
 
 ```text
-`…` is declared in … and in …: a component's members are one set of names across its files; rename one
+`…` is … in … and in …. Rename one of the two bindings
 ```
 
 ### `contract-members-owner`
@@ -10743,7 +10745,6 @@ notification action names must be nonempty, contain neither `,` nor `=`, and be 
 ```text
 To read the stream `…` from `…` in app.ts on iOS, use a standalone app without collections.
 To read the stream `…` from `…` in app.ts on macOS, use a device collection or an app without collections.
-To read the stream `…` from `…` on Android, use a Contract resource or remove dataActor from app.json.
 Use `…` from `…` as a Contract resource. TypeScript can call only `async` operations….
 `…` is a send of `…`: a mutation sends it, `send m = …(…)`
 `…` is a source of `…`: a resource reads it, `resource r = …(…) as shape …`
@@ -11504,7 +11505,7 @@ Read the full message for this ID in the compiler output for your program.
 ```text
 /dataActor: Declare `…` as an app source in Contract and export it from app.ts.
 /dataActor: Remove dataActor from app.json, or move its sources to app.ts; a data actor is for app.ts (… keeps its own state).
-/dataActor: This target cannot use dataActor beside this collection. On macOS use an origin collection, on iOS use an account collection, and on Linux keep the collection on the device. Remove dataActor or the collection.
+/dataActor: This target cannot use dataActor beside this collection. On macOS use an origin collection, on iOS use an account collection, and on Linux or Android keep the collection on the device. Remove dataActor or the collection.
 /dataActor: `…` needs a foreground session. Use a separate background handler.
 Call subscribePush() from @exact/notifications or remove quiet_push_when_shown from app.json.
 This target cannot draw with the uniform renderer. Remove `renderer` from app.json.
