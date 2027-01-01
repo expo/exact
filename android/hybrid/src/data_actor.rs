@@ -243,7 +243,7 @@ struct Host {
 }
 
 pub(crate) struct Actor {
-    sources: Vec<String>,
+    sources: std::collections::BTreeSet<String>,
     host: Host,
     worker: Option<Worker>,
     /// Tickets increase across resets. Kotlin can only cancel calls it has received.
@@ -267,7 +267,7 @@ impl Actor {
     /// thread.
     pub fn new((sources, wake): (Vec<String>, OwnerWake)) -> Box<Self> {
         Box::new(Self {
-            sources,
+            sources: sources.into_iter().collect(),
             host: Host {
                 #[cfg(exact_app_http)]
                 http: None,
@@ -285,7 +285,7 @@ impl Actor {
     }
 
     pub fn owns(&self, name: &str) -> bool {
-        self.sources.iter().any(|s| s == name)
+        self.sources.contains(name)
     }
 
     pub fn issue(
