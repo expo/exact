@@ -123,7 +123,7 @@ Use the optional `host.web.head` array for extra tags. Omitting it has the same 
 | `theme_color` | color | The web manifest's theme color, which a browser uses for its toolbar and an installed app's title bar. |
 | `color_scheme_dark` | object | Replacements in a dark scheme: `background_color`, `theme_color` and `icons`. |
 | `userInterfaceStyle` | `automatic`, `light` or `dark` | The appearance from launch. `automatic` (default) follows the device; `light` or `dark` fixes it on iOS, tvOS, macOS and the web. Android, Linux and Windows follow the device. |
-| `renderer` | `platform` or `uniform` | Who draws the app: `platform` (default) is each platform's own drawing, and `uniform` is [Exact's own drawing](#draw-the-app-with-exacts-renderer) on iOS, macOS, Android, Linux and Windows. On the web it is a [trial](../../web/REFERENCE.md#uniform-renderer-trial) for solid boxes and rounded backgrounds. |
+| `renderer` | `platform` or `uniform` | By default each platform draws the app. Choose `uniform` for [Exact's renderer](#draw-the-app-with-exacts-renderer) on iOS, macOS, Android, Linux and Windows, or to try [solid fills and rounded backgrounds on the web](../../web/REFERENCE.md#uniform-renderer-trial). |
 | `categories` | list of categories, such as `productivity` or `puzzle-games` | What the app is, for a store or catalog. The first one Apple has sets the Apple bundle's category, and if that is a game category, an iOS build turns [Game Mode](#ios-bundle-settings) on unless `host.ios.gameMode` is `false`. |
 | `privacy_policy` | https URL | The URL of the privacy policy for the app's store listings. |
 | `variants` | object of `{ idSuffix, name, icons, host, env }` by name | Builds of the app under another identity, such as [a development build beside the released app](#install-a-development-build-beside-the-app). |
@@ -230,7 +230,7 @@ A link that starts the app opens in its first window. While the app runs, `windo
 
 Windows that are hidden or minimized come after the visible ones.
 
-This applies to an app that can open more than one window: it calls `openWindow`, has a link that opens a window, or sets `window=` to `reuse`, `single` or `new` on a route. The same rules apply to such an app with a local collection. An app that never opens a second window, and any app with an [account collection](../../docs/site/pages/sign-in.md#keep-records-per-account), opens the link in its first window.
+These rules also apply to apps with a local collection. To enable multiple windows, call `openWindow`, add a link that opens a window, or set `window=` to `reuse`, `single` or `new` on a route. A single-window app opens the link in its only window. An app with an [account collection](../../docs/site/pages/sign-in.md#keep-records-per-account) uses its main window if open, then the first available window.
 
 ### Web links on Android
 
@@ -1295,7 +1295,7 @@ On native hosts, `crypto.subtle.digest` accepts `SHA-1`, `SHA-256`, `SHA-384` an
 
 For an app that calls a named TypeScript source, `exact check ios`, `exact check android` and `exact check --strict` flag a grant string that needs a function call or another file, `timers` or `sqlite.open` with `contract-ts-grants`. Use `after(ms, action)` in a Contract task for a delay. For SQLite on iOS, expose the operations through an [app-owned module](../../modules/AUTHORING.md).
 
-A `net.fetch` grant does not add a global `fetch`. For HTTP reads, declare a [Contract source](../../web/DATA.md#data-layers-and-appts). In `exact dev ios`, a standalone iOS app without a collection, a standalone macOS app with either no collection or a device-local one, or an Android, Linux or Windows app, you can [import `fetch` from `exact:http`](../../docs/site/pages/typescript.md#what-a-function-can-use). Declare a matching `net.fetch` grant in `app.ts`. Linux refuses the import in some apps, such as one with an account, a document store or native modules, and on Windows `app.ts` cannot both import `exact:http` and call a native module. The linked section lists these limits.
+A `net.fetch` grant does not add a global `fetch`. For HTTP reads, declare a [Contract source](../../web/DATA.md#data-layers-and-appts). For a TypeScript mutation, [import `fetch` from `exact:http`](../../docs/site/pages/typescript.md#what-a-function-can-use) and declare the matching grant in `app.ts`. This works in `exact dev ios`, standalone iOS apps without a collection, standalone macOS apps and Android, Linux and Windows apps. A device-local collection can use the import on macOS, Android and Linux. An [account collection](../../docs/site/pages/sign-in.md#keep-records-per-account) needs `dataActor` and a macOS build or an iOS development build.
 
 A stateless call can issue a request only for a non-durable mutation sent by an action. The [session actor](../../docs/site/pages/typescript.md#share-typescript-state-across-calls) can request on any one-shot call from its sources, with up to eight requests out at once. With `dataActor`, every function in `app.ts` uses `await fetch(url, options)` from `exact:http`.
 

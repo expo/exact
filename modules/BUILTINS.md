@@ -24,7 +24,7 @@ nothing.
 | [`showFile`](#show-a-file) | With an app module | Standalone UIKit | Standalone only | Standalone only | No | From a press |
 | `copyText` | Yes | Not with a canvas drawn in Rust | Yes | Not with an account collection | [Not with every window](#copy-text) | Yes |
 | [`copyImage`](#copy-a-picture) | No | Not with a `collection` or a canvas drawn in Rust | No | Not with an account collection | No | No |
-| `openWindow` | Yes | Yes | Yes | Yes | Not with a `collection` | [Yes](../docs/site/pages/platforms/windows.md#open-another-window) |
+| [`openWindow`](#open-a-window) | Yes | Yes | Yes | Yes | Not with a `collection` | [Except in an overlay](../docs/site/pages/platforms/windows.md#open-another-window) |
 | `saveFile` | With an app module | No | No | Text only | No | Text only |
 | `setScheme` | Yes | Yes | Yes | Yes | Yes | Yes |
 | [`setLocale`](../contract/reference/docs/contract-grammar.md#formatting-by-locale) | Live standalone pages | Yes | Yes | Yes | Yes | Yes |
@@ -1032,20 +1032,19 @@ component App:
 
 - On the web, call `openWindow` directly from a press so the browser can
   open a tab or window.
-- On Android, it opens as a separate task. macOS, Linux and Windows open a
-  window.
-- `exact check linux` refuses `openWindow` in an app with a
+- Android opens a separate task. macOS, Linux and Windows open a window.
+- `exact check linux` refuses `openWindow` in an app with an account or a
   [collection](../docs/site/pages/windows.md#share-state-between-windows).
-  Open the route in the same window there, as in
-  `nav = go(nav, path("notes"))`.
+  Use `nav = go(nav, path("notes"))` to open the route in the same window.
 - `exact check windows` refuses `openWindow` in an app whose window
   [covers every display](../docs/site/pages/platforms/windows.md#cover-every-display).
   Remove `"kind": "overlay"` from `host.windows.window` to open another window.
-- On iOS, an iPad app opens a second scene, both in a standalone `core`
-  build and in an app that `exact build ios` stamps onto a prebuilt host.
-  In a stamped app, the new scene opens with its parent pages on the stack
-  and does not update live `persist` values across scenes. Any app on an
-  iPhone opens the route in the current window. See
+- On iOS, the app requests a scene when UIKit reports support for multiple
+  scenes. Otherwise the route opens in the current window. On iPad this
+  works in a standalone `core` build and in an app that `exact build ios`
+  stamps onto a prebuilt host. A stamped app opens the route with its
+  parent pages on the stack. Changes to `persist` values in one scene
+  do not update other open scenes in that build. See
   [Build the app](../docs/site/pages/platforms/ios.md#build-the-app).
 
 ## Save a file

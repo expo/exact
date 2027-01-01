@@ -2637,7 +2637,7 @@ component ArticlePage(slug: string):
 
 ### Collections
 
-`collection notes: Note key id origin:` declares a set of records that the app keeps, keyed by `id`. The language also has a form whose rows a source serves, `from source()`, but `exact check` refuses it for the web, iOS, macOS, Android, Linux and Windows. To list the rows of a source, read it with a `resource`.
+`collection notes: Note key id origin:` declares a set of records that the app keeps, keyed by `id`. To list rows from a source, read it with a `resource`. The web, iOS, macOS, Android, Linux and Windows all refuse a collection declared with `from source()`.
 
 - In an action, change records with `write notes.add(...)`, `write notes.put(...)`, `write notes.set(key, ...)` or `write notes.remove(key)`. Use `write result = notes.add(...)` to inspect `pending(result)`, `failed(result)` and `failure(result)`.
 - Read the rows in one `list virtualized=true` with literal `height` and `estimated-item-height`. Write `for row in notes:` without `key=` because the collection already declares its key (`type-collection-window`).

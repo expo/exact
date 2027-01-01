@@ -300,7 +300,7 @@ A collection is a set of records of one type, each found by its key. With `origi
 - `partition account keep-sealed` keeps each signed-in account's records apart. Only an `origin` collection takes it.
 - `title from "/meta/title"` reads a field from another place in the reply. Only a collection with `from` takes it.
 
-An `origin` collection has one string key. A served collection can use a two-field key. An app declares at most one collection. Not every host accepts an `origin` collection, and `exact check` refuses a served one for the web, iOS, macOS, Android, Linux and Windows. Read that source with a `resource` instead. See [Keep records in a collection](data.md#keep-records-in-a-collection).
+An app declares at most one collection. An `origin` collection has one string key. See [which hosts accept it](contract.md#collections). For a collection declared with `from`, `exact check` refuses the web, iOS, macOS, Android, Linux and Windows targets. Read the source with a `resource` instead.
 
 ### style
 
