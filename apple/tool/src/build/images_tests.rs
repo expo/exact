@@ -521,3 +521,32 @@ component App:
         .unwrap();
     assert!(error.to_string().contains(expected), "{error}");
 }
+
+#[test]
+fn embedded_button_symbols_survive_a_sibling_image() {
+    let plan = contract::compile(
+        r#"component App:
+  view:
+    column:
+      button "Play"
+      image "symbol:play-fill" -exact-symbol-effect="replace""#,
+    )
+    .unwrap();
+    let swift = crate::build::native_session::Host::default()
+        .appearance()
+        .images()
+        .button()
+        .heading()
+        .native_hints()
+        .emit(&plan)
+        .unwrap()
+        .swift;
+    for hook in [
+        "symbolUpdate: buttonSymbolUpdate",
+        "func buttonSymbolIdentityHook(",
+        "func queueButtonFaceSizeHook(",
+        "func buttonReplacement(",
+    ] {
+        assert!(swift.contains(hook), "{hook}");
+    }
+}

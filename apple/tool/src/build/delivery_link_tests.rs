@@ -328,3 +328,31 @@ fn delivery_links_only_the_lookups_the_app_uses() {
         assert_ne!(folder(&args), folder(&view));
     }
 }
+
+#[test]
+fn an_ios_update_needs_the_button_symbol_reader() {
+    let source = r#"component App:
+  view:
+    column:
+      button buttonStyle="plain":
+        text "Play"
+      image "symbol:play-fill"
+"#;
+    let (before, installed) = drawing(source);
+    for face in [r#"image "symbol:play-fill""#, "progress"] {
+        let (after, update) = drawing(&source.replace(
+            r#"      image "symbol:play-fill""#,
+            &format!("        {face}"),
+        ));
+        let needs = &update.linked_capabilities;
+        let result = check_ios_update(Some(&before), &after, &installed);
+        let refused = stage(&installed.linked_capabilities, &after, needs.clone());
+        assert!(
+            refused.contains("host.ios.v1.button_symbols"),
+            "{refused}, {result:?}"
+        );
+        assert!(result.unwrap_err().contains("button symbol"));
+        check_ios_update(Some(&before), &after, &update).unwrap();
+        assert_eq!(stage(needs, &after, needs.clone()), "staged");
+    }
+}

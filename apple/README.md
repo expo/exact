@@ -370,8 +370,10 @@ component App:
 
 A symbol beside a button uses the image view. To put it on the button
 face, nest it inside the button. A fixed build includes the button symbol
-reader when the image can appear there, even under a condition. A host
-that accepts replacement plans keeps the reader for later buttons.
+reader when the image can appear there, even under a condition. Embedded
+and reloadable hosts keep the reader for later buttons. If an update
+first moves an image inside a button, ship a binary with the reader
+before publishing the update.
 
 ```contract
 component App:
