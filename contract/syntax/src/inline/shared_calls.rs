@@ -66,15 +66,27 @@ struct Body<'a> {
     declares: Option<Vec<&'a str>>,
 }
 
-/// Expressions without their spans, and the spans in order. Equal ones have as many.
+/// What is equal when the expressions are, whatever their spans. They stay as they are here,
+/// because calls can share a record.
 struct Values {
     exprs: Vec<Expr>,
-    spans: Vec<Span>,
+    /// The spans of the arguments.
+    args: Vec<Span>,
+}
+
+impl Values {
+    /// The expressions without their spans, and the spans in order.
+    fn apart(&self) -> (Vec<Expr>, Vec<Span>) {
+        let (mut exprs, mut spans) = (self.exprs.clone(), self.args.clone());
+        exprs.visit_spans(&mut |span| spans.push(std::mem::take(span)));
+        (exprs, spans)
+    }
 }
 
 impl PartialEq for Values {
     fn eq(&self, other: &Self) -> bool {
-        self.exprs == other.exprs && self.spans.len() == other.spans.len()
+        let ((exprs, spans), (others, their)) = (self.apart(), other.apart());
+        exprs == others && spans.len() == their.len()
     }
 }
 
@@ -101,9 +113,9 @@ pub struct Shared {
 
 impl Shared {
     fn stand_in(&mut self, first: &Values, other: &Values) {
-        let spans = first.spans.iter().zip(&other.spans);
+        let spans = first.apart().1.into_iter().zip(other.apart().1);
         let differ = spans.filter(|(a, b)| a != b);
-        self.spans.extend(differ.map(|(first, _)| *first));
+        self.spans.extend(differ.map(|(first, _)| first));
     }
 
     /// Whether a finding at `span` with this `message` could be needed at another place too. A
@@ -241,11 +253,11 @@ fn ordered<'e>(c: &Component, args: &'e [Attr]) -> Vec<&'e Attr> {
 }
 
 impl<'a> Ctx<'a> {
-    /// Hash `exprs` and take their spans out, with those of `args`. `None` if one reads a name that
-    /// the view binds around this place: another place can give that name to something else.
+    /// Hash `exprs`, which `args` give. `None` if one reads a name that the view binds around this
+    /// place: another place can give that name to something else.
     fn values(
         &self,
-        mut exprs: Vec<Expr>,
+        exprs: Vec<Expr>,
         args: &[&Attr],
         hasher: &mut DefaultHasher,
     ) -> Option<Values> {
@@ -267,9 +279,8 @@ impl<'a> Ctx<'a> {
                 _ => {}
             }
         }
-        let mut spans: Vec<_> = args.iter().map(|a| a.span).collect();
-        exprs.visit_spans(&mut |span| spans.push(std::mem::take(span)));
-        Some(Values { exprs, spans })
+        let args = args.iter().map(|a| a.span).collect();
+        Some(Values { exprs, args })
     }
 
     /// What tells instances of this component apart here, if the page is large enough to share.
