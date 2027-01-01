@@ -62,7 +62,7 @@ pub(crate) fn desugar(
     for m in &mut file.modules {
         let writes = (m.package.as_str(), m.declared.as_str())
             == (local::clipboard::PACKAGE_ID, local::clipboard::WRITE_TEXT);
-        if writes {
+        if writes && !m.imported {
             let passed = local::CLIPBOARD_OPTIONS
                 .into_iter()
                 .any(|option| local::passes(&m.substitute, option));

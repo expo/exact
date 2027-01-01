@@ -31,6 +31,21 @@ fn generates_every_shipped_package_in_rust_and_c_and_only_used_ones() {
     let all_rs = render_packages_rust(&all).unwrap();
     assert!(all_rs.contains("pub mod bluetooth"));
     assert!(all_rs.contains("pub mod clipboard"));
+    for name in [
+        "actions",
+        "at",
+        "daily",
+        "tap_url",
+        "sensitive",
+        "expires_in",
+        "local_only",
+    ] {
+        assert!(all_rs.contains(&format!("pub {name}: ")), "missing {name}");
+        assert!(
+            all_rs.contains(&format!("options.{name}")),
+            "not sending {name}"
+        );
+    }
     assert!(all_rs.contains("pub fn network_changes"));
     let all_c = render_packages_c(&all).unwrap();
     assert!(all_c.contains("exact_pkg_location_get_current_position"));

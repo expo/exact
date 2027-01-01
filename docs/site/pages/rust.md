@@ -549,6 +549,40 @@ if let Some(next) = changes.next().await {
 - **Activation operations:** On native hosts (iOS, macOS, Android, Linux, Windows), none of the shipped packages have an OS-imposed press requirement, so every operation runs whenever compiled code calls it (sheets and pickers still require a foreground window or Activity). On the web, the browser enforces transient user activation (`navigator.userActivation.isActive`), so `activation: true` operations run inside a press-started action and fail with `USER_ACTIVATION_REQUIRED` otherwise.
 - **Tests:** `exact test` and `exact test web` answer package calls and event streams with the same test doubles as `app.ts`.
 
+### Post a reminder with a button
+
+Declare `@exact/notifications` and the `notifications.deliver` grant. Bind
+`notificationclick` on the root of the screen to receive the button's `action`.
+Tapping the notification itself opens `tap_url`. Use `at` for one date in epoch
+milliseconds or `daily` for a local time. The two triggers are mutually exclusive.
+
+```rust
+use exact_packages::notifications::{schedule_local, ReminderAction, ScheduleLocalOptions};
+
+schedule_local(ScheduleLocalOptions {
+    id: "visitor".into(),
+    title: "Visitor".into(),
+    daily: Some("08:30".into()),
+    tap_url: Some("/".into()),
+    actions: Some(vec![ReminderAction {
+        action: "open".into(),
+        title: "Open".into(),
+        ..Default::default()
+    }]),
+    request_permission: Some(true),
+    ..Default::default()
+}).await?;
+```
+
+The [reminder app](../../../modules/packages/notifications/tests/compiled/app.rs)
+runs this call on iOS and Android. Android buttons open the activity with an
+immutable intent, so they cannot collect typed replies. The web provider
+refuses alarms that must survive the page and buttons without a response handler.
+
+Clipboard writes take `sensitive`, `local_only`, and `expires_in` (milliseconds).
+The browser cannot guarantee those restrictions and refuses a protected copy.
+macOS refuses an expiry because the pasteboard has no expiration date.
+
 ## Use the platform's own handles
 
 For system APIs that no Exact package wraps, `exact_app::platform::main_thread(|platform| ..).await?` runs a closure on the host's real main UI thread and lends borrowed native handles for the duration of that closure. Dropping the returned future before the closure starts cancels it before it runs. In headless or viewless native runs where no window or Activity exists, the closure still runs on the main thread with `None` for window handles, or fails with `E_UNAVAILABLE` if the host has no main-thread dispatcher; a closure never falls back to the library's turn thread in any release build.

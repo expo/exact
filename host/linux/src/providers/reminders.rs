@@ -21,7 +21,7 @@ impl Delivery {
             return Ok(None);
         }
         // A list of buttons has nested records. The top-level names alone cannot decode it.
-        let buttons = if local::reminds_with(plan, local::REMINDER_ACTIONS) {
+        let buttons = if local::reminder_may_use(plan, local::REMINDER_ACTIONS) {
             let param = calls
                 .find(|m| plan.str(m.declared) == local::SCHEDULE)
                 .and_then(|m| plan.source(m.source).params.iter().next())

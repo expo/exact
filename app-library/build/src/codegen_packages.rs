@@ -117,16 +117,6 @@ pub(crate) fn upper_camel_name(name: &str) -> String {
     type_name(&out)
 }
 
-/// Matches `js/ts-build/src/local/standard.rs::contract_only` (P11): options whose presence is
-/// tracked only on Contract calls and omitted from imperative app-code options structs.
-pub(crate) fn contract_only_option(package: &str, option: &str) -> bool {
-    match package {
-        "@exact/clipboard" => matches!(option, "sensitive" | "expiresIn" | "localOnly"),
-        "@exact/notifications" => matches!(option, "tapUrl" | "actions" | "at" | "daily"),
-        _ => false,
-    }
-}
-
 /// Collects the set of shipped `@exact/*` packages used by `app` (from Contract `plans`,
 /// `app.json`, and references in compiled source code) so codegen emits only used packages (P9).
 pub fn used_packages(app: &Path, plans: Option<&ContractPlans>) -> BTreeSet<String> {
@@ -918,26 +908,15 @@ fn emit_rust_package_mod(out: &mut String, pkg: &ParsedPackage) {
     for op in &pkg.operations {
         let fn_name = field_name(&op.wire_name);
         let ret_ty = rust_wire_ty(&op.result);
-        let visible_opts: Vec<&PkgField> = op
-            .options
-            .iter()
-            .filter(|f| !contract_only_option(&pkg.package_id, &f.wire_name))
-            .collect();
-        if visible_opts.is_empty() {
+        if op.options.is_empty() {
             writeln!(
                 out,
                 "    pub async fn {fn_name}() -> ::core::result::Result<{ret_ty}, ::exact_app::Error> {{\n\
-                     let args = Value::List({});\n\
+                     let args = Value::List(::std::vec::Vec::new());\n\
                      let (val, mut reply_views) = ::exact_app::packages::call(PACKAGE_ID, {:?}, args, ::std::vec::Vec::new()).await?;\n\
                      let views = reply_views.as_mut_slice();\n\
                      {} .ok_or_else(|| ::exact_app::Error::code(\"E_PROTOCOL\", \"unexpected reply from {}.{}\"))\n\
                  }}",
-                if op.options.is_empty() {
-                    "::std::vec::Vec::new()".to_owned()
-                } else {
-                    let nones = vec!["Value::Option(None)"; op.options.len()].join(", ");
-                    format!("::std::vec![Value::Record(::std::vec![{nones}])]")
-                },
                 op.wire_name,
                 emit_rust_decode_expr(&op.result, "&val"),
                 pkg.package_id,
@@ -951,7 +930,7 @@ fn emit_rust_package_mod(out: &mut String, pkg: &ParsedPackage) {
                 "    #[derive(Clone, Debug, Default, PartialEq)]\n    pub struct {opt_struct} {{"
             )
             .unwrap();
-            for f in &visible_opts {
+            for f in &op.options {
                 writeln!(
                     out,
                     "        pub {}: {},",
@@ -970,12 +949,8 @@ fn emit_rust_package_mod(out: &mut String, pkg: &ParsedPackage) {
             )
             .unwrap();
             for f in &op.options {
-                if contract_only_option(&pkg.package_id, &f.wire_name) {
-                    writeln!(out, "            Value::Option(None),").unwrap();
-                } else {
-                    let expr = format!("options.{}", field_name(&f.wire_name));
-                    writeln!(out, "            {},", emit_rust_encode_expr(&f.ty, &expr)).unwrap();
-                }
+                let expr = format!("options.{}", field_name(&f.wire_name));
+                writeln!(out, "            {},", emit_rust_encode_expr(&f.ty, &expr)).unwrap();
             }
             writeln!(
                 out,

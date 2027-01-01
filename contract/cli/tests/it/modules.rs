@@ -1461,3 +1461,5 @@ component App:
     let error = compile(&src.replace("string?", "number?")).unwrap_err();
     assert!(error.message.contains("sound"), "{error:?}");
 }
+
+mod compiled;

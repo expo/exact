@@ -13,7 +13,7 @@ pub(crate) mod car;
 mod catalog;
 pub(crate) mod wear;
 use crate::Result;
-use exact_module_schema::codegen::{declared_ids, id_type, kotlin_id};
+use exact_module_schema::codegen::{declared_ids, kotlin_id};
 use exact_module_schema::local::bluetooth;
 use exact_module_schema::{local, BundleContribution, ModuleSchema, Target, TypeRef};
 use exact_pkg_clipboard as clipboard;
@@ -40,57 +40,8 @@ const API: &str = "package exact.android.app\n\nimport exact.android.*\n\n";
 /// How the generated entry calls the bindings of a provider.
 const INVOKE: &str = "invokeExact(context, operation, arguments, command) { bytes, latest -> emitSample(context, bytes, latest) }";
 
-/// The Kotlin type, reader and writer for one wire value.
-fn codec(t: &TypeRef, value: &str, depth: usize) -> Result<(String, String, String)> {
-    use TypeRef::*;
-    let scalar = |ty: &str, method: &str| {
-        (
-            ty.into(),
-            format!("args.{method}()"),
-            format!("out.{method}({value})"),
-        )
-    };
-    let var = format!("item{depth}");
-    Ok(match t {
-        Unit => scalar("Unit", "unit"),
-        Bool => scalar("Boolean", "boolean"),
-        Int { .. } => scalar("Long", "integer"),
-        Float { .. } => scalar("Double", "number"),
-        Id { entity } => {
-            let ty = id_type(entity).to_string();
-            let read = format!("{ty}(args.text())");
-            (ty, read, format!("out.text({value}.value)"))
-        }
-        String { .. } => scalar("String", "text"),
-        Bytes { .. } => scalar("ByteArray", "bytes"),
-        Handle { .. } => return Err("Android local calls cannot encode handles".into()),
-        Named { name } => (
-            format!("`{name}`"),
-            format!("get_{name}(args)"),
-            format!("put_{name}(out, {value})"),
-        ),
-        Option { inner } => {
-            if matches!(**inner, Option { .. }) {
-                return Err("Android providers cannot distinguish nested options".into());
-            }
-            let (ty, read, write) = codec(inner, &var, depth + 1)?;
-            (
-                format!("{ty}?"),
-                format!("args.option {{ {read} }}"),
-                format!("out.option({value}) {{ {var} -> {write} }}"),
-            )
-        }
-        List { item, max_len } => {
-            let limit = max_len.unwrap_or(u32::MAX).min(i32::MAX as u32);
-            let (ty, read, write) = codec(item, &var, depth + 1)?;
-            (
-                format!("List<{ty}>"),
-                format!("args.list({limit}) {{ {read} }}"),
-                format!("out.list({value}, {limit}) {{ {var} -> {write} }}"),
-            )
-        }
-    })
-}
+mod codec;
+use codec::{codec, input_shape};
 
 /// `provider` is the package and class of a standard provider, which has its own types.
 fn bindings(
@@ -201,9 +152,17 @@ fn bindings(
         }
         if provider.is_none() {
             let class = if count == 0 { "class" } else { "data class" };
+            src.push_str(&format!("{class} `{name}`({})\n", fields.join(", ")));
+        }
+        if provider.is_none()
+            || schema
+                .operations
+                .iter()
+                .flat_map(|op| &op.args)
+                .any(|a| input_shape(&a.ty, name))
+        {
             src.push_str(&format!(
-                "{class} `{name}`({})\nprivate fun get_{name}(args: Arguments) = args.record({count}) {{ `{name}`({}) }}\n",
-                fields.join(", "), read.join(", ")
+                "private fun get_{name}(args: Arguments) = args.record({count}) {{ `{name}`({}) }}\n", read.join(", ")
             ));
         }
         src.push_str(&format!(

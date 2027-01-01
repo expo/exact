@@ -903,6 +903,16 @@ fn reminder_clicks_through_generated_calls() {
 }
 
 #[test]
+#[ignore = "requires Android SDK, Kotlin and Java"]
+fn compiled_reminders_through_generated_calls() {
+    super::run_generated_calls(
+        "notifications",
+        "compiled",
+        "exact.android.CompiledReminderTest",
+    );
+}
+
+#[test]
 fn only_the_private_reminder_alias_belongs_to_the_host() {
     use crate::hybrid_verify::component_tree;
     let alias = r#"      E: application (line=2)

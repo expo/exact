@@ -1003,7 +1003,7 @@ pub fn apple_provider(
             include_bytes!("../../../registry/declarations/notifications.json"),
         )?;
         let folder = root.join("modules/packages/notifications/swift");
-        let actions = reminds_with(plan, REMINDER_ACTIONS);
+        let actions = reminder_may_use(plan, REMINDER_ACTIONS);
         if !actions {
             omit_reminder_actions(&mut schema);
         }

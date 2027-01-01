@@ -29,8 +29,7 @@ pub(crate) fn used(plan: &exact_plan::Plan) -> bool {
 
 /// Whether a reminder of the app waits for a time.
 pub(super) fn waits(plan: &exact_plan::Plan) -> bool {
-    let mut times = local::REMINDER_TIMES.iter();
-    times.any(|option| local::reminds_with(plan, option))
+    local::timed_reminders(plan)
 }
 
 /// The clipboard package of an app that copies pictures. Its provider is in the app's manifest.

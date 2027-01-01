@@ -4,8 +4,8 @@
 
 use crate::codegen_alien::alien_str;
 use crate::codegen_packages::{
-    contract_only_option, map_snake_member_to_declared, parse_package, ParsedPackage, PkgField,
-    WireType, PACKAGE_DECLARATIONS,
+    map_snake_member_to_declared, parse_package, ParsedPackage, PkgField, WireType,
+    PACKAGE_DECLARATIONS,
 };
 use crate::direct_alien::alien_kebab;
 use std::collections::{BTreeMap, BTreeSet};
@@ -343,13 +343,6 @@ fn emit_alien_package(
         let fn_name = format!("pkg-{}-{op_kebab}", pkg.slug);
         add_exp(fn_name.clone());
 
-        let visible_opts: Vec<PkgField> = op
-            .options
-            .iter()
-            .filter(|f| !contract_only_option(&pkg.package_id, &f.wire_name))
-            .cloned()
-            .collect();
-
         let dec_ret = decode_pv_expr(
             &op.result,
             "(PkgReply-value __rep)",
@@ -360,13 +353,8 @@ fn emit_alien_package(
         )
         .replace("__vs", "(PkgReply-views __rep)");
 
-        if visible_opts.is_empty() {
-            let args_expr = if op.options.is_empty() {
-                "(PvList nil)".to_owned()
-            } else {
-                let nones = vec!["(PvNone)"; op.options.len()].join(" ");
-                format!("(PvList (list (PvRec (list {nones}))))")
-            };
+        if op.options.is_empty() {
+            let args_expr = "(PvList nil)";
             let dec_body = if matches!(op.result, WireType::Unit) {
                 "(task-ok (Ok nil))".to_owned()
             } else {
@@ -402,13 +390,12 @@ fn emit_alien_package(
                 seq,
                 add_exp,
                 &opts_struct,
-                &visible_opts,
+                &op.options,
                 &pfx,
                 &pkg.enums,
                 false,
                 false,
             );
-            // Emit encoder filling contract-only option slots with PvNone at their sorted indices.
             let _ = writeln!(
                 body,
                 "  (def- __pkg-w-{opts_struct} ((__rec {opts_struct}) (__vs0 (list str))) -> (pair PvVal (list str))\n    (let* ("
@@ -416,26 +403,22 @@ fn emit_alien_package(
             let mut cur_vs = "__vs0".to_owned();
             let mut fvals = Vec::with_capacity(op.options.len());
             for (i, f) in op.options.iter().enumerate() {
-                if contract_only_option(&pkg.package_id, &f.wire_name) {
-                    fvals.push("(PvNone)".to_owned());
-                } else {
-                    let kf = alien_kebab(&f.wire_name);
-                    let rv = format!("__pr{i}");
-                    let nv = format!("__vs{}", i + 1);
-                    let expr = encode_pv_expr(
-                        &f.ty,
-                        &format!("({opts_struct}-{kf} __rec)"),
-                        &pfx,
-                        &pkg.enums,
-                        helpers,
-                        seq,
-                    )
-                    .replace("__vs", &cur_vs);
-                    let _ = writeln!(body, "           ({rv} {expr})");
-                    let _ = writeln!(body, "           ({nv} (cdr {rv}))");
-                    fvals.push(format!("(car {rv})"));
-                    cur_vs = nv;
-                }
+                let kf = alien_kebab(&f.wire_name);
+                let rv = format!("__pr{i}");
+                let nv = format!("__vs{}", i + 1);
+                let expr = encode_pv_expr(
+                    &f.ty,
+                    &format!("({opts_struct}-{kf} __rec)"),
+                    &pfx,
+                    &pkg.enums,
+                    helpers,
+                    seq,
+                )
+                .replace("__vs", &cur_vs);
+                let _ = writeln!(body, "           ({rv} {expr})");
+                let _ = writeln!(body, "           ({nv} (cdr {rv}))");
+                fvals.push(format!("(car {rv})"));
+                cur_vs = nv;
             }
             let _ = writeln!(
                 body,
@@ -482,20 +465,8 @@ fn emit_alien_package(
         add_exp(sub_fn.clone());
         add_exp(next_fn.clone());
 
-        let visible_opts: Vec<PkgField> = st
-            .options
-            .iter()
-            .filter(|f| !contract_only_option(&pkg.package_id, &f.wire_name))
-            .cloned()
-            .collect();
-
-        if visible_opts.is_empty() {
-            let args_expr = if st.options.is_empty() {
-                "(PvList nil)".to_owned()
-            } else {
-                let nones = vec!["(PvNone)"; st.options.len()].join(" ");
-                format!("(PvList (list (PvRec (list {nones}))))")
-            };
+        if st.options.is_empty() {
+            let args_expr = "(PvList nil)";
             let _ = writeln!(
                 body,
                 "  (def {sub_fn} () -> Task\n\
@@ -517,7 +488,7 @@ fn emit_alien_package(
                 seq,
                 add_exp,
                 &opts_struct,
-                &visible_opts,
+                &st.options,
                 &pfx,
                 &pkg.enums,
                 false,
@@ -530,26 +501,22 @@ fn emit_alien_package(
             let mut cur_vs = "__vs0".to_owned();
             let mut fvals = Vec::with_capacity(st.options.len());
             for (i, f) in st.options.iter().enumerate() {
-                if contract_only_option(&pkg.package_id, &f.wire_name) {
-                    fvals.push("(PvNone)".to_owned());
-                } else {
-                    let kf = alien_kebab(&f.wire_name);
-                    let rv = format!("__pr{i}");
-                    let nv = format!("__vs{}", i + 1);
-                    let expr = encode_pv_expr(
-                        &f.ty,
-                        &format!("({opts_struct}-{kf} __rec)"),
-                        &pfx,
-                        &pkg.enums,
-                        helpers,
-                        seq,
-                    )
-                    .replace("__vs", &cur_vs);
-                    let _ = writeln!(body, "           ({rv} {expr})");
-                    let _ = writeln!(body, "           ({nv} (cdr {rv}))");
-                    fvals.push(format!("(car {rv})"));
-                    cur_vs = nv;
-                }
+                let kf = alien_kebab(&f.wire_name);
+                let rv = format!("__pr{i}");
+                let nv = format!("__vs{}", i + 1);
+                let expr = encode_pv_expr(
+                    &f.ty,
+                    &format!("({opts_struct}-{kf} __rec)"),
+                    &pfx,
+                    &pkg.enums,
+                    helpers,
+                    seq,
+                )
+                .replace("__vs", &cur_vs);
+                let _ = writeln!(body, "           ({rv} {expr})");
+                let _ = writeln!(body, "           ({nv} (cdr {rv}))");
+                fvals.push(format!("(car {rv})"));
+                cur_vs = nv;
             }
             let _ = writeln!(
                 body,

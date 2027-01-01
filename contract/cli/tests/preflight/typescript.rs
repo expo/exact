@@ -99,7 +99,7 @@ fn typescript_reads_a_stream_of_the_apps_module_on_supported_hosts() {
 }
 
 #[test]
-fn a_native_host_refuses_the_clipboard_statement_from_typescript() {
+fn typescript_can_call_the_native_clipboard_provider() {
     let app = App::new();
     app.write(
         "app.contract",
@@ -113,7 +113,10 @@ fn a_native_host_refuses_the_clipboard_statement_from_typescript() {
     ] {
         app.write("app.ts", source);
         assert_eq!(refusal(&app, "web"), None);
-        for host in ["ios", "macos", "android", "linux"] {
+        for host in ["ios", "macos", "android"] {
+            assert_eq!(refusal(&app, host), None, "{host}");
+        }
+        for host in ["linux", "windows"] {
             let error = refusal(&app, host).expect(host);
             assert!(error.contains("contract-module-target-unsupported"), "{error}");
         }

@@ -604,11 +604,10 @@ fn refused_operation(
     let reads = |name| used.reads(if whole { WHOLE } else { name });
     let locate = |name: &str, error| used.locate(if whole { WHOLE } else { name }, error);
     match id {
-        // Contract compiles this statement to a host command, so no
-        // provider is linked for TypeScript to call.
-        "@exact/clipboard" if host != "web" && reads("writeText") => Some(locate("writeText", super::name_error(
+        // The desktop hosts only have the plain-text Contract command.
+        "@exact/clipboard" if matches!(host, "linux" | "windows") && reads("writeText") => Some(locate("writeText", super::name_error(
             "contract-module-target-unsupported",
-            format!("On {host}, `writeText` from `@exact/clipboard` runs only as a Contract statement. Remove it from the TypeScript import and call it in an action."),
+            format!("On {host}, `writeText` from `@exact/clipboard` runs only as a Contract statement. Call it from a Contract action instead."),
             Span::default(),
         ))),
         // The Apple provider starts from the screen that holds the press for TypeScript;
@@ -624,7 +623,7 @@ fn refused_operation(
             let name = calls.into_iter().find(|name| reads(name))?;
             Some(locate(name, super::name_error(
                 "contract-module-target-unsupported",
-                format!("On {host}, `{name}` from `@exact/notifications` runs only from Contract. Remove it from the TypeScript import and call it in an action."),
+                format!("On {host}, `{name}` from `@exact/notifications` runs only from Contract. Call it from a Contract action instead."),
                 Span::default(),
             )))
         }
