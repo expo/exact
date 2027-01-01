@@ -282,8 +282,7 @@ pub(crate) struct ViewIndex {
     scroll_sites: OnceLock<ScrollSites>,
     pub(crate) dialog_rows: OnceLock<crate::commands::DialogRows>,
     baked_arms: OnceLock<BTreeMap<exact_plan::RegionsId, usize>>,
-    pub(crate) row_labels:
-        OnceLock<BTreeMap<exact_plan::NodesId, crate::resource::range_rows::ButtonLabel>>,
+    pub(crate) row_labels: OnceLock<BTreeMap<NodesId, crate::resource::range_rows::ButtonLabel>>,
 }
 
 pub(crate) type ReachCache = Arc<OnceLock<Arc<crate::active::Reached>>>;
