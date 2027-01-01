@@ -60,6 +60,15 @@ impl<E: Carries + crate::Resolved + crate::Provenance> crate::scripts::Door for 
         self.actor_epoch()
     }
 
+    fn awaiting_account(&self) -> bool {
+        self.account_epoch != 0
+            && self
+                .books
+                .outstanding
+                .iter()
+                .any(|ticket| self.books.held[ticket].1.url == "exactAccount")
+    }
+
     fn now_ms(&self) -> f64 {
         self.engine.read_engine().now_ms()
     }

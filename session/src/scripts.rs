@@ -356,6 +356,7 @@ pub(crate) trait Door {
     /// A function reads the stream `source` for the call `ticket`.
     fn reads(&mut self, ticket: Ticket, source: String, args: Vec<u8>);
     fn epoch(&self) -> ActorEpoch;
+    fn awaiting_account(&self) -> bool;
     fn now_ms(&self) -> f64;
     /// The reply to a request, or `None` while the session holds it.
     fn request(&mut self, work: Seen, id: u64, faults: Option<&Faults>) -> Option<Reply>;
@@ -551,9 +552,17 @@ impl Scripts {
     /// Run calls in order until one waits for a reply that the session holds.
     pub(crate) fn advance(&mut self, door: &mut dyn Door, faults: Option<&Faults>) {
         self.follow_epoch(door.epoch(), faults);
+        // A login retires the actor before exactAccount supplies the new subject.
+        // Run the reset and independent functions without reopening the old subject's stream.
+        let awaiting_account =
+            !self.queue.is_empty() && !self.actor.calls.is_empty() && door.awaiting_account();
+        let mut waiting = VecDeque::new();
         let mut budget = exact_core_plan::TIMER_FIRE_LIMIT;
         while self.parked.is_none() {
             match self.queue.pop_front() {
+                Some(job @ Job::Actor(_, Input::Call { .. })) if awaiting_account => {
+                    waiting.push_back(job);
+                }
                 Some(Job::Function(call, source, args)) => {
                     self.script.call(call.key, &call.issued, source, args);
                     self.follow(call, door, faults);
@@ -630,6 +639,10 @@ impl Scripts {
                     self.turn(self.actor.caller.clone(), input, door, faults);
                 }
             }
+        }
+        if !waiting.is_empty() {
+            waiting.append(&mut self.queue);
+            self.queue = waiting;
         }
     }
 

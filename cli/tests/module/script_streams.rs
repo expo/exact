@@ -198,17 +198,36 @@ test "A function that answers once":
     passes(dir.path(), reset);
 }
 
+fn account_settings() -> serde_json::Value {
+    serde_json::from_str(include_str!(
+        "../../../contract/tests/fixtures/account/app.json"
+    ))
+    .unwrap()
+}
+
+fn with_account_notes(page: &str) -> String {
+    let page = page.replace(
+        "component App:",
+        "component App:\n  resource account = exactAccount() as shape Account",
+    );
+    with_notes(&format!(
+        "  partition account keep-sealed
+type Account = {{ state: string, subject: string, error: string }}
+{page}"
+    ))
+}
+
 #[test]
 fn signing_in_again_starts_a_fresh_reader_beside_an_account_collection() {
-    let page = with_notes(
-        r#"  partition account keep-sealed
-type Account = { state: string, subject: string, error: string }
-type AuthOutcome = { ok: bool, code: string, message: string, retryable: bool }
+    let page = with_account_notes(
+        r#"type AuthOutcome = { ok: bool, code: string, message: string, retryable: bool }
 component App:
-  resource account = exactAccount() as shape Account
   resource size = received("birds") when account.state == "signed-in" as shape number else empty()
+  mutation saved as shape number
   mutation started as shape AuthOutcome
   mutation ended as shape AuthOutcome
+  action save:
+    send saved = snapshot()
   action signIn:
     send started = exactSignIn()
   action signOut:
@@ -216,6 +235,8 @@ component App:
   view:
     column:
       text `${account.state} ${size}` testId="size"
+      text (failed(saved) ? "failed" : pending(saved) ? "pending" : `${saved ?? 0}`) testId="saved"
+      button "Save" press=save testId="save"
       button "Sign in" press=signIn testId="login"
       button "Sign out" press=signOut testId="logout"
 "#,
@@ -223,6 +244,8 @@ component App:
     let received = r#"import { packets } from "local/link";
 
 let bytes = 0;
+export function snapshot() { return bytes; }
+
 export async function* received(room: string) {
   for await (const packet of packets({ room })) {
     bytes += packet.body.length;
@@ -231,12 +254,10 @@ export async function* received(room: string) {
 }
 "#;
     let dir = app(&page, received, MODULE);
-    let mut settings: serde_json::Value = serde_json::from_str(include_str!(
-        "../../../contract/tests/fixtures/account/app.json"
-    ))
-    .unwrap();
+    let mut settings = account_settings();
     settings["packages"] = serde_json::json!(["local/link"]);
-    settings["dataActor"] = serde_json::json!({"scope":"session-reset","sources":["received"]});
+    settings["dataActor"] =
+        serde_json::json!({"scope":"session-reset","sources":["received","snapshot"]});
     fs::write(dir.path().join("app.json"), settings.to_string()).unwrap();
     passes(
         dir.path(),
@@ -255,6 +276,22 @@ export async function* received(room: string) {
   clock +5
   expect text "size" == "signed-in 2"
   expect no failures
+test "A held byte count cannot reach the next login":
+  answer events "packets" with [at 0 {"room":"birds","body":"AAEC"}]
+  answer call "exactSignIn" with {"ok":true,"code":"signed_in","message":"","retryable":false}
+  tap "login"
+  expect text "size" == "signed-in 3"
+  defer send saved
+  tap "save"
+  expect text "saved" == "pending"
+  tap "logout"
+  answer events "packets" with [at 0 {"room":"birds","body":"AA=="}]
+  tap "login"
+  release send saved
+  expect text "saved" == "failed"
+  expect state saved == none
+  tap "save"
+  expect text "saved" == "1"
 test "Reading the account again keeps the byte count until the subject changes":
   answer events "packets" with [at 0 {"room":"birds","body":"AA=="}, at 10 {"room":"birds","body":"AQ=="}]
   answer call "exactSignIn" with {"ok":false,"code":"cancelled","message":"","retryable":false}
@@ -268,6 +305,27 @@ test "Reading the account again keeps the byte count until the subject changes":
   answer call "exactAccount" with {"state":"signed-in","subject":"b","error":""}
   tap "login"
   expect sent packets times == 2
+  expect text "size" == "signed-in 1"
+  expect no failures
+"#,
+    );
+
+    let keyed = page.replace(r#"received("birds")"#, "received(account.subject)");
+    fs::write(dir.path().join("app.contract"), keyed).unwrap();
+    passes(
+        dir.path(),
+        r#"test "Wait for the new subject before subscribing again":
+  answer events "packets" with [at 0 {"room":"any","body":"AA=="}]
+  answer call "exactAccount" with {"state":"signed-in","subject":"a","error":""}
+  answer call "exactSignIn" with {"ok":true,"code":"signed_in","message":"","retryable":false}
+  expect sent packets.0.room == "a"
+  answer call "exactAccount" with {"state":"signed-in","subject":"b","error":""}
+  defer call "exactAccount"
+  tap "login"
+  expect sent packets times == 1
+  release call "exactAccount"
+  expect sent packets times == 2
+  expect sent packets.0.room == "b"
   expect text "size" == "signed-in 1"
   expect no failures
 "#,
@@ -445,7 +503,8 @@ fn the_workspace_example_runs_with_test_events_and_no_native_provider() {
     fs::create_dir_all(app.join("modules/workspace")).unwrap();
     let page = block(example, "contract");
     let suite = block(example, "contract-test");
-    fs::write(app.join("app.json"), block(example, "json")).unwrap();
+    let manifest = block(example, "json");
+    fs::write(app.join("app.json"), &manifest).unwrap();
     fs::write(
         app.join("modules/workspace/module.contract"),
         block(example, "text"),
@@ -457,6 +516,34 @@ fn the_workspace_example_runs_with_test_events_and_no_native_provider() {
         passes_on(app, &suite, Some(target));
     }
     fs::write(app.join("app.contract"), with_notes(&page)).unwrap();
+    passes(app, &suite);
+
+    let mut settings: serde_json::Value = serde_json::from_str(&manifest).unwrap();
+    settings["auth"] = account_settings()["auth"].take();
+    fs::write(app.join("app.json"), settings.to_string()).unwrap();
+    // Inspect the latest subscription for each reader without assuming which starts first.
+    let page = page.replace(
+        "  view:",
+        "  action reread:
+    refresh latest
+  action previewAgain:
+    refresh first
+  view:",
+    );
+    let page = with_account_notes(&format!(
+        r#"{page}      button "Reread" press=reread testId="notes"
+      button "Preview" press=previewAgain testId="preview"
+"#
+    ));
+    fs::write(app.join("app.contract"), page).unwrap();
+    let suite = format!(
+        r#"answer call "exactAccount" with {{"state":"signed-in","subject":"notes","error":""}}
+{suite}  tap "notes"
+  expect sent frames.0.workspace == "notes"
+  tap "preview"
+  expect sent frames.0.workspace == "preview"
+"#
+    );
     passes(app, &suite);
 }
 
