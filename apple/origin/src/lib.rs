@@ -305,6 +305,13 @@ fn accepts_update(product: Product, installed: &[u8], candidate: &[u8]) -> Resul
     let read = |bytes| (product.read)(bytes, Admission::Open).map_err(|e| e.to_string());
     let plan = read(candidate)?;
     let installed = read(installed)?;
+    let allowed = exact_engine_origin::header_origins(installed.plan());
+    if exact_engine_origin::header_origins(plan.plan())
+        .iter()
+        .any(|pair| allowed.binary_search(pair).is_err())
+    {
+        return Err("A new secret header or origin needs a new executable.".into());
+    }
     if installation_layout(&plan)? != installation_layout(&installed)? {
         return Err("Changed the installed collection layout".into());
     }

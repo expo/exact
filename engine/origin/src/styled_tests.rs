@@ -144,6 +144,7 @@ fn a_link_only_a_write_argument_needs_refuses_the_styled_selected_origin_engine(
 #[test]
 fn a_mutation_without_resources_still_seals_its_header() {
     let source = NOTES
+        .replace("      input value", "      button \"Copy\" press=copy\n      input value")
         .replace(
             "component Notes:",
             r#"source submit() -> string:
@@ -159,7 +160,7 @@ component Notes:
         )
         .replace(
             "  view:",
-            "  action save:\n    write notes.add(Note(title=draft))\n  view:",
+            "  action copy:\n    copyText(\"Copied\")\n  action save:\n    write notes.add(Note(title=draft))\n  view:",
         );
     let (_dir, app) = compiled_from(&source);
     assert!(app.plan.plan().resources.is_empty());
@@ -182,4 +183,29 @@ component Notes:
         .headers
         .iter()
         .any(|(_, value)| value == &format!("Bearer {handle}")));
+}
+#[test]
+fn a_sealed_resource_bypasses_the_shared_response_cache() {
+    let source = NOTES.replace(
+        "component Notes:",
+        r#"source profile() -> string:
+  url "https://chat.example.com/me"
+  header "Authorization" "Bearer {secret:chat.session}"
+component Notes:
+  resource me = profile() as shape string else empty()"#,
+    );
+    let (_dir, app) = compiled_from(&source);
+    let mut engine = Collecting::new(
+        &app.envelope,
+        7,
+        Box::new(Plain),
+        DEFAULT_VIEWPORT,
+        origin(),
+    )
+    .unwrap();
+    engine.open("/").unwrap();
+    present(&mut engine);
+    let work = engine.take_work();
+    assert_eq!(work.len(), 1);
+    assert!(!work[0].cacheable);
 }

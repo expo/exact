@@ -10,13 +10,6 @@ func exact_origin_header_seal(_ raw: UnsafeMutableRawPointer, _ n: UnsafeMutable
 @main struct HeaderTest {
   static func main() {
     let prefix = String(repeating: "a", count: 32)
-    for url in [
-      "http://chat.example.com", "https://chat.example.com:444", "https://other.example.com",
-    ] {
-      var secrets = HeaderSecrets(seal: prefix, testReader: nil)
-      var fields = [("Authorization", "\u{1}\(prefix)chat.session\u{1}")]
-      precondition(secrets.fill(&fields, at: URL(string: url)!)?.contains("did not seal") == true)
-    }
     let other = LocalServer { peer, _ in
       LocalServer.reply(peer)
       return false
@@ -27,7 +20,7 @@ func exact_origin_header_seal(_ raw: UnsafeMutableRawPointer, _ n: UnsafeMutable
       } else if request.path == "/echo" {
         LocalServer.reply(peer, headers: "X-Reply: echo-test-value\r\n")
       } else {
-        LocalServer.reply(peer)
+        LocalServer.reply(peer, headers: "Cache-Control: max-age=300\r\n")
       }
       return false
     }
@@ -36,10 +29,12 @@ func exact_origin_header_seal(_ raw: UnsafeMutableRawPointer, _ n: UnsafeMutable
     let carrier = URLCarrier(queue: owner)
     carrier.attach(session: Unmanaged.passUnretained(boundary).toOpaque(), changed: {})
     let keychain = TestKeychain()
+    var address = "https://chat.example.com"
+    var handle = prefix + "chat.session"
     func start(_ method: String, _ path: String, released: (() -> Void)? = nil) -> UInt64 {
-      let call = CarrierCall(api.origin + path, method, Data())
+      let call = CarrierCall(address + path, method, Data())
       call.reader = Unmanaged.passUnretained(keychain).toOpaque()
-      let handle = String(repeating: "a", count: 32) + "chat.session"
+      call.destination = api.origin + path
       call.headers = [(LentBytes("Authorization"), LentBytes("Bearer \u{1}\(handle)\u{1}"))]
       call.released = released
       let raw = Unmanaged.passRetained(call).toOpaque()
@@ -56,8 +51,29 @@ func exact_origin_header_seal(_ raw: UnsafeMutableRawPointer, _ n: UnsafeMutable
       precondition(boundary.done.wait(timeout: .now() + 10) == .success)
       return boundary.answer
     }
+    for (origin, token) in [
+      ("http://chat.example.com", handle),
+      ("https://chat.example.com:444", handle),
+      ("https://other.example.com", handle),
+      (address, String(repeating: "b", count: 32) + "chat.session"),
+      (address, prefix + "other"),
+    ] {
+      address = origin
+      handle = token
+      let answer = send("GET", "/invalid", "first-test-value")
+      if !answer.message.contains("did not seal") || keychain.opens != 0 {
+        print(token.hasSuffix("other") ? "name" : "seal")
+        exit(1)
+      }
+      precondition(api.requests.isEmpty)
+    }
+    handle = prefix + "chat.session"
+    precondition(send("GET", "/absent", nil).kind == 1)
     precondition(send("GET", "/me", "first-test-value").status == 200)
     precondition(api.requests.first?.headers["authorization"] == "Bearer first-test-value")
+    precondition(send("GET", "/me", "second-test-value").status == 200)
+    precondition(api.requests.last?.headers["authorization"] == "Bearer second-test-value")
+    precondition(send("GET", "/me", nil).kind == 1 && api.requests.count == 2)
     if send("POST", "/redirect", "first-test-value").kind != 1 || !other.requests.isEmpty {
       print("redirect")
       exit(1)
@@ -65,7 +81,7 @@ func exact_origin_header_seal(_ raw: UnsafeMutableRawPointer, _ n: UnsafeMutable
     let absent = send("POST", "/retry", nil)
     precondition(absent.kind == 4 && absent.message.contains("is absent"))
     precondition(send("POST", "/retry", "renewed-test-value").status == 200)
-    precondition(api.requests.count == 3)
+    precondition(api.requests.count == 4)
     precondition(api.requests.last?.headers["authorization"] == "Bearer renewed-test-value")
     if send("GET", "/echo", "echo-test-value").kind != 1 {
       print("echo")
@@ -93,7 +109,9 @@ func exact_origin_header_seal(_ raw: UnsafeMutableRawPointer, _ n: UnsafeMutable
       resume.signal()
       precondition(released.wait(timeout: .now() + 10) == .success)
     }
-    precondition(api.requests.count == 4)
+    precondition(api.requests.count == 5)
+    precondition(keychain.closed.wait(timeout: .now() + 10) == .success)
+    precondition(keychain.opens == 10 && keychain.closes == 10)
     api.close()
     other.close()
   }
@@ -102,6 +120,9 @@ func exact_origin_header_seal(_ raw: UnsafeMutableRawPointer, _ n: UnsafeMutable
 func headerOrigins() -> [(String, String)] { [("chat.session", "https://chat.example.com")] }
 
 final class TestKeychain {
+  var opens = 0
+  let closed = DispatchSemaphore(value: 0)
+  var closes = 0
   var value: LentBytes?
   var block: (() -> Void)?
 }
@@ -109,14 +130,25 @@ func exact_header_open(_ app: String, _ reader: UnsafeMutableRawPointer?)
   -> UnsafeMutableRawPointer?
 {
   precondition(app == "example.rooms")
+  Unmanaged<TestKeychain>.fromOpaque(reader!).takeUnretainedValue().opens += 1
   return reader
 }
 func exact_header_read(
   _ reader: UnsafeMutableRawPointer, _ name: String, _ n: UnsafeMutablePointer<Int>
 ) -> UnsafePointer<UInt8>? {
-  precondition(name == "chat.session")
+  precondition(!name.isEmpty)
   let store = Unmanaged<TestKeychain>.fromOpaque(reader).takeUnretainedValue()
   store.block?()
   return store.value?.lend(n)
 }
-func exact_header_close(_ reader: UnsafeMutableRawPointer) {}
+func exact_header_close(_ reader: UnsafeMutableRawPointer) {
+  let store = Unmanaged<TestKeychain>.fromOpaque(reader).takeUnretainedValue()
+  store.closes += 1
+  if store.closes == 10 { store.closed.signal() }
+}
+
+func exact_origin_kept_write(_ engine: UnsafeMutableRawPointer, _ raw: UnsafeMutableRawPointer)
+  -> Bool
+{
+  call(raw).destination.hasSuffix("/retry")
+}

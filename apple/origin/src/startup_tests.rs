@@ -151,7 +151,7 @@ type Start = fn(
 ) -> Result<Starting<Boot>, StartRefused>;
 
 #[cfg(not(feature = "startup-probe"))]
-fn started_with(
+pub(crate) fn started_with(
     start: Start,
     envelope: &[u8],
     registry: fn() -> OriginRegistry,
@@ -594,7 +594,7 @@ fn clock_app(source: &str) -> tempfile::TempDir {
     dir
 }
 
-fn clock_engine(app: &contract::CompiledCollection) -> Collecting {
+pub(crate) fn clock_engine(app: &contract::CompiledCollection) -> Collecting {
     struct Measure;
     impl exact_engine_api::Platform for Measure {
         fn measure(&self, _: &str, size: f32, _: f32) -> Metrics {

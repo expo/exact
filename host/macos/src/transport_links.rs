@@ -12,6 +12,7 @@ pub(super) fn emit_transport_and_clock_links(
         swift.push_str(&aliases);
     }
     if selected.archive_plan.origin_requests && !selected.header_origins.is_empty() {
+        header.push_str("bool exact_origin_kept_write(void *, const void *);\n");
         header.push_str("const uint8_t *exact_origin_header_seal(void *, size_t *);\n");
         header.push_str("void *exact_header_open(const char *);\nconst uint8_t *exact_header_read(void *, const char *, size_t *);\nvoid exact_header_close(void *);\n");
         swift.push_str(include_str!("../../../apple/transport/HeaderSecrets.swift"));

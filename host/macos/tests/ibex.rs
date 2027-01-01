@@ -710,7 +710,10 @@ fn seeded_local_headers_need_a_grant_and_a_fixed_https_origin() {
     let app = tempfile::tempdir().unwrap();
     let dir = app.path();
     let notes = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../apps/notes/fixtures/local");
-    fs::copy(notes.join("app.json"), dir.join("app.json")).unwrap();
+    let mut manifest: serde_json::Value =
+        serde_json::from_slice(&fs::read(notes.join("app.json")).unwrap()).unwrap();
+    manifest["grants"] = serde_json::json!(["clipboard.write"]);
+    fs::write(dir.join("app.json"), manifest.to_string()).unwrap();
     let source = fs::read_to_string(notes.join("app.contract"))
         .unwrap()
         .replace(
@@ -720,7 +723,13 @@ fn seeded_local_headers_need_a_grant_and_a_fixed_https_origin() {
   header "Authorization" "Bearer {secret:chat.session}"
 
 component Notebook:
-  resource profileName = profile() as shape string else empty()"#,
+  resource profileName = profile() as shape string else empty()
+  action copy:
+    copyText("Room")"#,
+        )
+        .replace(
+            "        button \"Add note\"",
+            "        button \"Copy\" press=copy\n        button \"Add note\"",
         );
     let entry = dir.join("app.contract");
     fs::write(&entry, &source).unwrap();
@@ -728,13 +737,14 @@ component Notebook:
     assert!(check().unwrap_err().contains("chat.session"));
     fs::write(
         dir.join("app.ts"),
-        r#"export const grants = "secret.keep chat.session""#,
+        r#"const token = "secret.keep chat.session"; export const grants = ["clock", token].join("\n")"#,
     )
     .unwrap();
     let (plan, _) = check().unwrap();
     assert!(plan.needs_account_classification());
     let config = exact_macos::MacosAppConfig::defaults_for("Rooms");
     let mut selected = exact_macos::select::select_for_plan(&plan, &config, true);
+    assert!(selected.archive_plan.clipboard_writer);
     selected.origin = true;
     selected.archive_plan.origin_requests = selected.transport;
     assert!(exact_macos::select::swift_defines(&selected)

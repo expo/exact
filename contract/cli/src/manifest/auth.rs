@@ -761,8 +761,21 @@ pub(crate) fn check_unsealed_headers(
             .collections()
             .iter()
             .any(|c| c.served.is_none() && c.partition.is_none());
-    let declarations =
-        std::cell::LazyCell::new(|| crate::grants::literal_grants(root).unwrap_or_default());
+    let declarations = std::cell::LazyCell::new(|| {
+        #[cfg(feature = "ts-imports")]
+        if let Ok(source) = std::fs::read_to_string(root.join("app.ts")) {
+            return exact_js_admit::check_app_grants(&source)
+                .ok()
+                .flatten()
+                .map(|export| export.secrets.join("\n"))
+                .unwrap_or_default();
+        }
+        if root.join("data/Cargo.toml").is_file() && !root.join("app.ts").exists() {
+            crate::grants::data_grants(root).unwrap_or_default()
+        } else {
+            String::new()
+        }
+    });
     let kept = std::cell::LazyCell::new(|| grants::parse(&declarations).ok());
     let android = std::cell::LazyCell::new(|| {
         if host != "android" || plan.account_call().is_none() {

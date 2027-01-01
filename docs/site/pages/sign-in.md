@@ -482,7 +482,7 @@ source profile() -> string:
   header "Authorization" "Bearer {secret:chat.session}"
 ```
 
-In the component, use `resource name = profile() as shape string else empty()`. A mutation can call a source with the same header. The host reads the value at each send, including a retry of a kept mutation. A missing item stops the request before it leaves. Use a fixed HTTPS origin and a non-streaming source. The carrier refuses redirects. Local iOS collections have no HTTP carrier.
+In the component, use `resource name = profile() as shape string else empty()`. A mutation can call a source with the same header. The host reads the value at each send, including a retry of a kept mutation. A missing item stops the request before it leaves. Use a fixed HTTPS origin and a non-streaming source. The carrier refuses redirects. Requests with these headers bypass the HTTP response cache. Ship a new Mac executable to add a secret name or change its permitted origin. Local iOS collections have no HTTP carrier.
 
 With an account partition and a single client, a source adds the access token to a request with a `{secret:<name>}` placeholder in a header:
 

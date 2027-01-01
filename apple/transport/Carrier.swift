@@ -590,7 +590,8 @@ public final class URLCarrier: NSObject, URLSessionDataDelegate, @unchecked Send
         postReply { [self] in
           defer { exact_carrier_release(raw) }
           guard !closed, retire(ticket) else { return }
-          finish(raw, nil, Data(), reason, 4)
+          let kept = exact_origin_kept_write(engine!, raw)
+          finish(raw, nil, Data(), reason, kept ? 4 : 1)
           changed?()
         }
         return false

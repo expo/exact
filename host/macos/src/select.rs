@@ -175,7 +175,7 @@ macro_rules! selection_flags {
                     reader_scrolls: crate::reader::listeners($plan, Scroll),
                     sound_files: exact_apple_tool::build::sounds::files($plan),
                     worker_font_weights: worker_font_weights($plan),
-                    header_origins: header_origins($plan),
+                    header_origins: selection::header_origins($plan),
                     picture_cache: $config.picture_cache.clone(),
                     launch: $config.launch.clone(),
                     tooltip_delays: $config.tooltip_delays,
@@ -1019,24 +1019,6 @@ pub fn macos_target_triple() -> &'static str {
     cfg!(target_arch = "x86_64")
         .then_some("x86_64-apple-darwin")
         .unwrap_or("aarch64-apple-darwin")
-}
-
-fn header_origins(plan: &Plan) -> Vec<(String, String)> {
-    let mut pairs = Vec::new();
-    for row in &plan.fetches {
-        for (_, value) in plan.fetch_parts(row.headers) {
-            for rest in value.split("{secret:").skip(1) {
-                if let Some((name, _)) = rest.split_once('}') {
-                    let url = plan.str(row.url);
-                    let authority = url.split_once("://").map_or("", |(_, rest)| {
-                        rest.split(['/', '?', '#']).next().unwrap_or("")
-                    });
-                    pairs.push((name.into(), format!("https://{authority}")));
-                }
-            }
-        }
-    }
-    pairs
 }
 
 /// The conditions of the shared Swift sources that hold for a selection.

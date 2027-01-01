@@ -64,7 +64,14 @@ impl Presentation {
 type Start = extern "C" fn(*mut c_void, *mut c_void, u32);
 type Abort = extern "C" fn(*mut c_void, u64);
 
+#[cfg(feature = "header-secrets")]
+entry!(exact_origin_kept_write(s, request: *const c_void) -> bool {
+    let request = &*request.cast::<CarrierRequest<Work<Exchange>>>();
+    matches!(s.requests.loader.asker(&request.1.capability), Some(Capability::Engine(asker)) if asker.is_kept_mutation())
+});
+
 // Borrowed only on the owner turn, before polling starts.
+#[cfg(feature = "header-secrets")]
 entry!(exact_origin_header_seal(s, len: *mut usize) -> *const u8 {
     let seal = s.started.engine.0.account_seal().unwrap_or_default();
     *len = seal.len();
@@ -94,15 +101,7 @@ entry!(exact_carrier_poll(s, context: *mut c_void, start: Start, abort: Abort) -
 // `request` is live and `reply` transfers ownership.
 entry!(exact_carrier_deliver(s, request: *const c_void, reply: *mut c_void, len: *mut usize) -> *const u8 {
     let request = &*request.cast::<CarrierRequest<Work<Exchange>>>();
-    let mut reply = *Box::from_raw(reply.cast::<Reply>());
-    if let Reply::Failed { kind, .. } = &mut reply {
-        if *kind == exact_engine_api::FailureKind::Unsent
-            && request.1.headers.iter().any(|(_, value)| value.contains('\u{1}'))
-            && matches!(s.requests.loader.asker(&request.1.capability), Some(Capability::Engine(asker)) if !asker.is_kept_mutation())
-        {
-            *kind = exact_engine_api::FailureKind::Refused;
-        }
-    }
+    let reply = *Box::from_raw(reply.cast::<Reply>());
     let verdict = s.requested(|requests, engine| requests.deliver(engine, &request.1.capability, reply));
     s.output = format!("{verdict:?}").into_bytes();
     *len = s.output.len();
@@ -128,11 +127,15 @@ entry!(exact_carrier_take_kept(s, len: *mut usize) -> *const u8 {
     Box::into_raw(bytes.into_boxed_slice()).cast()
 });
 
-#[cfg(target_os = "macos")]
+#[cfg(all(feature = "header-secrets", target_os = "macos"))]
 mod headers {
-    use exact_apple_keychain::{HeaderReader, KeptStore, Security};
+    #[cfg(not(test))]
+    use exact_apple_keychain::Security;
+    use exact_apple_keychain::{HeaderReader, KeptStore};
     use std::ffi::{c_char, CStr};
     use std::ptr;
+    #[cfg(test)]
+    use tests::Security;
 
     struct SendHeaders {
         reader: HeaderReader<Security>,
@@ -142,10 +145,17 @@ mod headers {
     // Swift lends the bundle identifier and owns the result until close.
     #[no_mangle]
     unsafe extern "C" fn exact_header_open(app: *const c_char) -> *mut SendHeaders {
+        if app.is_null() {
+            return ptr::null_mut();
+        }
         let Ok(app) = CStr::from_ptr(app).to_str() else {
             return ptr::null_mut();
         };
-        let Ok(reader) = KeptStore::for_app(Security, app).and_then(KeptStore::headers) else {
+        #[cfg(not(test))]
+        let store = KeptStore::for_app(Security, app);
+        #[cfg(test)]
+        let store = KeptStore::in_directory(Security, "example.rooms", std::path::Path::new(app));
+        let Ok(reader) = store.and_then(KeptStore::headers) else {
             return ptr::null_mut();
         };
         Box::into_raw(Box::new(SendHeaders {
@@ -163,6 +173,9 @@ mod headers {
         len: &mut usize,
     ) -> *const u8 {
         *len = 1;
+        if name.is_null() {
+            return ptr::null();
+        }
         let Ok(name) = CStr::from_ptr(name).to_str() else {
             return ptr::null();
         };
@@ -180,6 +193,185 @@ mod headers {
 
     #[no_mangle]
     unsafe extern "C" fn exact_header_close(send: *mut SendHeaders) {
-        drop(Box::from_raw(send));
+        if !send.is_null() {
+            drop(Box::from_raw(send));
+        }
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+        use exact_apple_keychain::{Item, SecOps};
+        use std::ffi::CString;
+
+        pub(super) struct Security;
+        impl SecOps for Security {
+            fn copy(&self, item: Item) -> Result<Vec<u8>, i32> {
+                Ok(item.account.as_bytes().to_vec())
+            }
+            fn add(&self, _: Item, _: &[u8]) -> Result<(), i32> {
+                unreachable!()
+            }
+            fn update(&self, _: Item, _: &[u8]) -> Result<(), i32> {
+                unreachable!()
+            }
+            fn delete(&self, _: Item) -> Result<(), i32> {
+                unreachable!()
+            }
+        }
+
+        #[test]
+        fn header_reader_lends_each_value_until_the_next_read_and_releases_the_lease() {
+            let dir = tempfile::tempdir().unwrap();
+            let path = CString::new(dir.path().to_str().unwrap()).unwrap();
+            unsafe {
+                assert!(exact_header_open(ptr::null()).is_null());
+                exact_header_close(ptr::null_mut());
+                let send = exact_header_open(path.as_ptr());
+                assert!(!send.is_null());
+                let mut len = 0;
+                assert!(exact_header_read(&mut *send, ptr::null(), &mut len).is_null());
+                assert_eq!(len, 1);
+                for name in [c"first", c"second"] {
+                    let mut len = 0;
+                    let bytes = exact_header_read(&mut *send, name.as_ptr(), &mut len);
+                    assert!(!bytes.is_null());
+                    assert_eq!(std::slice::from_raw_parts(bytes, len), name.to_bytes());
+                }
+                exact_header_close(send);
+                let next = exact_header_open(path.as_ptr());
+                assert!(!next.is_null());
+                exact_header_close(next);
+            }
+        }
+    }
+}
+
+#[cfg(all(test, feature = "header-secrets", not(feature = "startup-probe")))]
+mod carrier_tests {
+    use super::*;
+    use crate::startup_tests::{clock_fixture, listing, started_with, CLOCK_FIXTURE};
+
+    fn source() -> String {
+        CLOCK_FIXTURE.replace("order (updatedAt desc)", "order (id)").replace("component App:", r#"source profile() -> string:
+  url "https://chat.example.com/me"
+  header "Authorization" "Bearer {secret:chat.session}"
+component App:
+  resource me = profile() as shape string else empty()
+  derive offline = match failure(me) { case some(why) => why.code == "offline", case none => false }"#)
+    }
+
+    #[test]
+    fn changed_header_origin_needs_another_executable() {
+        let app = clock_fixture(&source());
+        let mut registry = listing();
+        registry.select_account_requests();
+        let check = |url: &str| {
+            let update = clock_fixture(&source().replace("chat.example.com", url));
+            crate::accepts_update(
+                crate::Product::for_plan(&app.plan, registry),
+                &app.envelope,
+                &update.envelope,
+            )
+        };
+        check("chat.example.com").unwrap();
+        assert!(check("other.example.com").is_err());
+    }
+
+    #[test]
+    fn a_sealed_resource_keeps_an_offline_failure() {
+        extern "C" fn start(context: *mut c_void, request: *mut c_void, _: u32) {
+            unsafe {
+                *context.cast::<*mut c_void>() = request;
+            }
+        }
+        let app = clock_fixture(&source());
+        let (refused, _) = started_with(
+            |e, p, s, pl, v, si, w, r| {
+                crate::start_with_registry(e, p, s, pl, v, si, w, move || r().as_flat())
+            },
+            &app.envelope,
+            || {
+                let mut registry = listing();
+                registry.select_account_requests();
+                registry
+            },
+            |live| unsafe {
+                let raw = Presentation::new(live);
+                assert!(exact_origin_view_open(raw, b"/".as_ptr(), 1));
+                let mut len = 0;
+                let seal = exact_origin_header_seal(raw, &mut len);
+                assert_eq!(len, 32);
+                let seal = std::str::from_utf8(slice::from_raw_parts(seal, len))
+                    .unwrap()
+                    .to_string();
+                let mut work: *mut c_void = ptr::null_mut();
+                extern "C" fn abort(_: *mut c_void, _: u64) {}
+                exact_carrier_poll(raw, ptr::addr_of_mut!(work).cast(), start, abort);
+                assert!(!work.is_null());
+                let request = &*work.cast::<CarrierRequest<Work<Exchange>>>();
+                assert!(request.1.headers.iter().any(|(_, v)| v.contains(&seal)));
+                assert!(!exact_origin_kept_write(raw, work));
+                let reply = Reply::Failed {
+                    kind: exact_engine_api::FailureKind::Unsent,
+                    message: "offline".into(),
+                };
+                exact_carrier_deliver(raw, work, Box::into_raw(Box::new(reply)).cast(), &mut len);
+                assert_eq!(
+                    (*raw.cast::<Presentation>())
+                        .started
+                        .engine
+                        .0
+                        .derive("offline"),
+                    Some(&exact_plan::Value::Bool(true))
+                );
+                drop(Box::from_raw(work.cast::<CarrierRequest<Work<Exchange>>>()));
+                exact_origin_view_free(raw);
+            },
+        );
+        assert!(refused.is_none(), "{refused:?}");
+    }
+
+    #[test]
+    fn each_lookup_reaches_the_carrier_even_with_a_fresh_answer() {
+        let source = source()
+            .replace("profile() ->", "profile(room: string) ->")
+            .replace("/me", "/me/{room}")
+            .replace("  resource me = profile()", r#"  state room = "one"
+  action change(value: string):
+    room = value
+  resource peer = profile(room) as shape string else empty()
+  resource me = profile(room)"#)
+            .replace("      button", "      input aria-label=\"Room\" value=room input=change testId=\"room\"\n      button");
+        let mut engine = crate::startup_tests::clock_engine(&clock_fixture(&source));
+        engine.open("/").unwrap();
+        let mut requests = Requests::default();
+        for room in ["one", "two", "one"] {
+            while let Some(frame) = engine.take_revision().unwrap() {
+                let h = frame.header;
+                assert_eq!(
+                    engine.acknowledge(Acknowledgement::new(h.session, h.revision, h.generation)),
+                    Verdict::Accepted
+                );
+            }
+            if engine.slot("room").unwrap().as_str() != Some(room) {
+                engine.type_from_host("room", room.into()).unwrap();
+            }
+            requests.pump(&mut engine);
+            let work = requests.wire.take_started();
+            assert_eq!(work.len(), 2, "each resource needs its own send for {room}");
+            for request in work {
+                assert!(request.url.ends_with(room));
+                requests.deliver(
+                    &mut engine,
+                    &request.capability,
+                    Reply::Response {
+                        status: 200,
+                        headers: vec![("cache-control".into(), "max-age=300".into())],
+                        body: br#""answer""#.to_vec(),
+                    },
+                );
+            }
+        }
     }
 }

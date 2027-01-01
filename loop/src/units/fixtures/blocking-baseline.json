@@ -344,7 +344,7 @@
   },
   {
     "id": "default:exact-apple-origin",
-    "check": "cargo test -p exact-apple-origin",
+    "check": "cargo test -p exact-apple-origin --features header-secrets",
     "package": "exact-apple-origin"
   },
   {

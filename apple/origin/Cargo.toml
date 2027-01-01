@@ -19,7 +19,8 @@ notebook-write-stamps = ["projected-order"]
 # the live clock they share.
 timer = []
 # The build selects this for a Mac app whose plan sends HTTP requests.
-requests = ["dep:exact-loader", "dep:exact-apple-keychain"]
+requests = ["dep:exact-loader"]
+header-secrets = ["requests", "dep:exact-apple-keychain", "exact-engine-origin/local-headers"]
 
 [target.'cfg(target_os = "macos")'.dependencies]
 exact-apple-keychain = { path = "../keychain", optional = true }
