@@ -339,15 +339,15 @@ impl Engine {
         }
         install(self, &row);
         let plays = self.animation_plays(node);
-        let gone = |track: &mut AnimationPlay| {
+        let gone = |play: &mut AnimationPlay| {
             // A value waits only while its entrance is in the row.
-            let set = track.animation.keyframes.0[0].values.first();
+            let set = play.animation.keyframes.0[0].values.first();
             let set = set.map(|(property, _)| *property);
             let enters =
                 |p: &AnimationPlay| p.turn == Turn::Entrance && animates(&p.animation, set);
             still
-                || track.local(now) >= track.animation.duration
-                || track.turn == Turn::Wait && !plays.iter().any(enters)
+                || play.local(now) >= play.animation.duration
+                || play.turn == Turn::Wait && !plays.iter().any(enters)
         };
         let gone: Vec<_> = tracks.extract_if(.., gone).collect();
         self.dirty_mask(node, super::animate::plays_mask(&gone, false));
