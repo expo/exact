@@ -815,7 +815,14 @@ To call WatchKit from Swift, use `Platform.mainThread`. The application and devi
 #endif
 ```
 
-Declare additional system frameworks in `app.json`, for example `"host": {"watchos": {"frameworks": ["HealthKit", "CoreMotion"]}}`. Supply the entitlements and purpose strings the framework requires. You can also call packages such as `@exact/device` directly. Put an app-owned Swift provider in `modules/<slug>/watchos/`.
+Declare additional system frameworks in `app.json`, for example `"host": {"watchos": {"frameworks": ["HealthKit", "CoreMotion"]}}`. Supply the entitlements and purpose strings the framework requires. Put an app-owned Swift provider in `modules/<slug>/watchos/`.
+
+See the [Watch package list](../../@main/modules/PACKAGES.md#apple-watch) for the operations available on the Watch. For example, add `@exact/location` to `packages`, grant `geolocation` and supply `NSLocationWhenInUseUsageDescription` in `apple.permissions`. Read the current permission without opening a prompt.
+
+```rust
+let permission = exact_packages::location::geolocation_permission().await?;
+let state = permission.state.as_str();
+```
 
 A shared `app.rs` can read the clipboard on the phone and export a separate greeting for the Watch. If only the compiled code refers to a package operation without a Watch provider, the Watch build warns with the package name and omits the operation. Calling it on the Watch returns `E_UNSUPPORTED`. Naming the same operation in the Watch Contract is a build error.
 
