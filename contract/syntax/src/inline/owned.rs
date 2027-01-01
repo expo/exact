@@ -1018,6 +1018,34 @@ pub(super) fn callback(
 }
 
 impl Component {
+    /// The first declaration whose owner cannot be moved into a shared body.
+    pub fn frame_blocker(&self) -> Option<(&'static str, &str, crate::Span)> {
+        if let Some(r) = self.resources.iter().find(|r| !reads_device(r)) {
+            return Some(("resource", &r.name, r.span));
+        }
+        if let Some(s) = self.states.iter().find(|s| s.name.starts_with("@report:")) {
+            return Some(("state", &s.name, s.span));
+        }
+        macro_rules! first {
+            ($list:expr, $kind:literal) => {
+                if let Some(d) = $list.first() {
+                    return Some(($kind, &d.name, d.span));
+                }
+            };
+        }
+        first!(self.mutations, "mutation");
+        first!(self.sequences, "sequence");
+        first!(self.tools, "tool");
+        first!(self.provides, "provide");
+        first!(self.exposes, "expose");
+        first!(self.params.list, "param");
+        first!(self.anatomy.parts, "part");
+        self.anatomy
+            .marks
+            .first()
+            .map(|m| ("part", m.part.as_str(), m.span))
+    }
+
     /// Whether each task can run in a mounted component frame. The root runs changes made in one
     /// commit in the order of the calls. Lift `change` there unless a call must keep its task.
     pub fn supports_frame_tasks(&self, kept: bool) -> bool {
@@ -1049,7 +1077,7 @@ pub(super) fn lift_tasks(
     child: &mut Subst<'_, Expr>,
     span: crate::Span,
     routed: bool,
-    screen: bool,
+    visit_mount: bool,
     ctx: &mut Ctx<'_>,
 ) -> Option<Vec<Action>> {
     let shown = placement(ctx, span).filter(|_| !routed);
@@ -1063,11 +1091,10 @@ pub(super) fn lift_tasks(
         let task = &timer.name;
         let page = ctx.route_entry.is_some();
         let mut frame = String::new();
-        if screen || framed_row(ctx) {
+        if visit_mount || (framed_row(ctx) && c.frame_blocker().is_none()) {
+            let mut steps = Vec::new();
             if c.states.is_empty() {
-                frame.push_str(&format!(
-                    " To run tasks here, declare a `state` in `{name}`."
-                ));
+                steps.push(format!("declare a `state` in `{name}`"));
             }
             if !timer.options.is_empty() {
                 let mut names = Vec::new();
@@ -1077,11 +1104,17 @@ pub(super) fn lift_tasks(
                         names.push(option);
                     }
                 }
-                frame.push_str(&format!(
-                    " To keep tasks here, remove {} from all tasks in `{name}`.",
+                steps.push(format!(
+                    "remove {} from all tasks in `{name}`",
                     names.join(", ")
                 ));
             }
+            let condition = if visit_mount {
+                "To run tasks on this visit"
+            } else {
+                "If this call can keep a component frame"
+            };
+            frame = format!(" {condition}, {}.", steps.join(" and "));
         }
         let rule = match page {
             true => format!("`{name}` owns task `{task}`, which cannot run on this route screen. Move the task and the state that it uses to the root component, `provide` them there and take them in `{name}` with `inject` (`contract vocab task`)."),

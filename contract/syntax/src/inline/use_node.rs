@@ -682,10 +682,13 @@ fn prepare_use<'a>(
         ctx.stack_read(*span)
     };
     let routed = route.is_some() || read.is_some();
-    let screen = (route.as_ref()).is_some_and(|(_, v, _)| v.parent_instance == ctx.instance);
     let framed = !c.tasks.is_empty() && c.supports_frame_tasks(true);
-    let visit_task = framed
-        && (screen || route.is_some_and(|(_, visit, _)| owned::page_element(ctx, visit, c, *span)));
+    // The visit can host a timer even when the component cannot keep its own frame.
+    let visit_mount = !c.tasks.is_empty()
+        && route.is_some_and(|(_, visit, _)| {
+            visit.parent_instance == ctx.instance || owned::page_element(ctx, visit, c, *span)
+        });
+    let visit_task = framed && visit_mount;
     if let Some((routes, visit, index)) =
         route.filter(|(_, v, _)| v.parent_instance == ctx.instance)
     {
@@ -1124,7 +1127,8 @@ fn prepare_use<'a>(
         .with_value_only(&value_names)
         .with_resources(&lifted_resources);
     if lift_tasks {
-        let Some(wrappers) = super::owned::lift_tasks(c, n, &mut child, *span, routed, screen, ctx)
+        let Some(wrappers) =
+            super::owned::lift_tasks(c, n, &mut child, *span, routed, visit_mount, ctx)
         else {
             // The actions that these mutations call are not lifted either.
             ctx.extra_mutations.truncate(mutations);

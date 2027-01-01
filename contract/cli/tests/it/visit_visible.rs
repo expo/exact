@@ -448,3 +448,40 @@ fn a_childs_refusal_names_the_timer_option_and_where_to_keep_it() {
         assert!(error.message.contains(&format!("`{option}=`")), "{error}");
     }
 }
+
+#[test]
+fn the_timer_remedy_distinguishes_a_visit_mount_from_a_child_frame() {
+    for declaration in [
+        "mutation saved as shape string",
+        "resource item = loadItem(\"a\") as shape string",
+        "provide:\n    total = beats",
+    ] {
+        let page = SCREEN.replace(
+            "component Reader:",
+            &format!("component Reader:\n  view:\n    Clock()\ncomponent Clock:\n  {declaration}"),
+        );
+        let nested = page.replace("    Clock()", "    column:\n      Clock()");
+        for (source, can_keep) in [(page, true), (nested, false)] {
+            let with_option = source.replace("1000, beat", "1000, beat, tolerance=50");
+            let error = contract::compile(&with_option).unwrap_err();
+            assert_eq!(error.id, "syntax-child-request-place", "{error}");
+            assert!(error.message.contains("root component"), "{error}");
+            assert_eq!(
+                error.message.contains("remove `tolerance=`"),
+                can_keep,
+                "{error}"
+            );
+            let result = contract::compile(&source);
+            if can_keep {
+                assert_eq!(result.unwrap().timers.len(), 1);
+            } else {
+                let error = result.unwrap_err();
+                assert_eq!(error.id, "syntax-child-request-place", "{error}");
+                assert!(
+                    error.message.contains("cannot keep a component frame"),
+                    "{error}"
+                );
+            }
+        }
+    }
+}
