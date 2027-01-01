@@ -331,18 +331,25 @@ export { label };"#;
     let staged = page.replace("label()", "heading()");
     let good = compile_module("app.ts", "export function heading() { return 'Updated' }").unwrap();
     let other = compile_module("app.ts", "export function label() { return 'Wrong' }").unwrap();
-    let (mut journey, origin, [wrong, secrets, good]) = install(
+    let plain = |text| format!("component App:\n  view:\n    text \"{text}\"\n");
+    let (bare, last) = (plain("Bare"), plain("Last"));
+    let (mut journey, origin, [wrong, secrets, bare, good, last]) = install(
         dir.path(),
         "f3-update-check-behaviour",
         page,
         [
             (&staged, Some(&other.bytes)),
             (page, Some(&kept.bytes)),
+            (&bare, None),
             (&staged, Some(&good.bytes)),
+            (&last, Some(&other.bytes)),
         ],
         "exact_ibex_update_loads",
         ProductKind::Core,
     );
+    let record = journey.app.bundle.with_file_name("linked-expressions.json");
+    let record: Value = serde_json::from_slice(&fs::read(record).unwrap()).unwrap();
+    assert_eq!(record["reads_script"], true);
     let launch =
         |journey: &mut Journey, label: &str| journey.launch_with(&["--main-stall-probe", label]);
     for (count, release, reason) in [(1, wrong, "heading"), (2, secrets, "exact:secrets")] {
@@ -355,14 +362,25 @@ export { label };"#;
         assert!(refusal.contains(reason), "{refusal}");
         journey.stop(&running);
     }
+    // The installed app opens the file even when the plan has no call left.
+    origin.serve(bare.json());
+    let running = launch(&mut journey, "Embedded");
+    running.screen("Embedded");
+    journey.refused(3, None);
+    journey.stop(&running);
     origin.serve(good.json());
     let kept = launch(&mut journey, "Embedded");
     kept.screen("Embedded");
-    journey.until("sequence 4 staged", 30, |r| sequence(&r["a"]) == Some(4));
+    journey.until("sequence 5 staged", 30, |r| sequence(&r["a"]) == Some(5));
     journey.stop(&kept);
-    origin.serve(Vec::new());
+    origin.serve(last.json());
     let updated = launch(&mut journey, "Updated");
     updated.screen("Updated");
+    journey.until("sequence 6 staged", 30, |r| sequence(&r["a"]) == Some(6));
+    journey.stop(&updated);
+    origin.serve(Vec::new());
+    let updated = launch(&mut journey, "Last");
+    updated.screen("Last");
     journey.stop(&updated);
 }
 

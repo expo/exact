@@ -6181,6 +6181,13 @@ Its result, when it passes:
             "partial",
             "not checked"
           ]
+        },
+        "unrecorded": {
+          "description": "Styles that need a reader without a name in an older build record. The check cannot tell whether the build has it.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
         }
       },
       "required": [

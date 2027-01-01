@@ -611,6 +611,20 @@ binary knows which functions the compiled code supplies. It checks the
 remaining exports before selection. Use the bundled bootstrap, which can
 differ from the source file.
 
+The check reads each plan in the manifest: `hello.plan`, or `origin.plan`
+for an app with an origin collection. If a manifest has both, `app.ibc`
+must supply the functions of both. The check refuses any other `.plan`
+file, because no iOS app opens it. An app with a build record opens only
+`hello.plan`, so `--ios-build` also refuses `origin.plan`.
+
+An installed app that loads TypeScript opens `app.ibc` from every update.
+Removing the last call from your source does not change that. The app
+quarantines an update without the file. Include the `app.ibc` of the
+earlier release. Its unused functions do no harm. With `--ios-build`, the
+check refuses a manifest without the file when the record says that the
+build loads TypeScript. Older records do not say it, and a check without
+`--ios-build` cannot know it.
+
 ```sh
 exact push --check --ios-build "$record_sha256:App.app/App" \
   --bootstrap App.app/delivery.json --recovery prior/update.json \
@@ -648,6 +662,16 @@ earlier check.
 
 Use a version 2 record. A missing, mismatched or expression-only record
 stops the command with `not checked`.
+
+A record lists the style readers that its version of Exact could name. If
+the update needs a reader that came later, the record cannot tell whether
+the build has it. The check then reads `hello.plan` in the archived app. A
+reader that this plan uses is in the build, so an unchanged app passes.
+Keep that file as the build wrote it, because the record holds no digest of
+it. For any other such reader the check still passes, and the text says
+that the record is too old to tell. `ios_styles.unrecorded` lists each
+element, property and offset. Test the update on that build, or make the
+build again with this version of Exact and check against the new record.
 Dynamic world products and separate Canvas archives have no fixed record.
 A build with [`"expressions": "any"`](#let-updates-use-new-expressions)
 records the instructions and functions of its evaluator and the kinds of
