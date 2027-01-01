@@ -18,6 +18,7 @@
 //! call again ([`Expanded::repeats`]).
 
 use super::ahead::LOOK_AHEAD;
+use super::arms::Places;
 use super::repeats::{Drawn, Place};
 use super::use_node::Origin;
 use super::{is_action, names_action, reads_device, untyped_leaf, Ctx, Expanded};
@@ -278,7 +279,7 @@ impl<'a> Ctx<'a> {
         let screen = self.route_entry.as_ref().is_some_and(|visit| {
             visit.parent_instance == self.instance && visit.depth == self.gates.len()
         });
-        if !self.mode.repeats() || self.sites <= LOOK_AHEAD || apart || screen {
+        if self.mode.places() != Places::Checked || self.sites <= LOOK_AHEAD || apart || screen {
             return None;
         }
         let body = self.calls.bodies.entry(index);
@@ -357,9 +358,14 @@ impl<'a> Ctx<'a> {
             nodes.push((at + moved, earlier(nodes, at)));
             declarations.push((at + moved, earlier(declarations, at)));
         }
+        // A call without children draws no fill from before it.
+        debug_assert_eq!(drawn.times.len(), drawn.instances.len());
         let before = self.instances.len() - drawn.times.len();
         self.times.resize(before, 1);
-        self.times.extend(&drawn.times);
+        self.times
+            .extend(drawn.times.iter().map(|&(_, times)| times));
+        let parents = drawn.use_parents.iter().map(|parent| parent + moved);
+        self.use_parents.extend(parents);
         true
     }
 

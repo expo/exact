@@ -397,6 +397,7 @@ selection_flags! {
         lossless_changes: true from exact_core_plan::lossless_changes(plan),
         shared_streams: true from exact_core_plan::shares_streams(plan),
         app_module_views: false from local_views,
+        native_measure: false,
         account_windows: false,
         wakelock: false from exact_core_plan::wakelock_required(plan),
         sounds: true from exact_core_plan::sounds_required(plan),
@@ -782,6 +783,8 @@ selection_flags! {
         text_shadow: true [hint] from exact_core_link::plan_uses_alpha_shadow(plan),
         box_shadow: true [hint] from exact_core_link::plan_uses_box_shadow(plan),
         gradient: true from exact_core_link::plan_uses_gradient(plan),
+        platform_gradient: true derived(base.gradient && base.archive_plan.platform_paint
+            && !config.uniform && exact_core_plan::uses_platform_gradient(plan, "macos")),
         text_selection: true from exact_core_plan::uses_text_selection(plan),
         selection_groups: true derived(base.text_selection && exact_core_plan::uses_appkit_selection_group(plan)),
         selectable_articles: true derived(base.text_selection && selection::selectable_articles(plan)),
@@ -1276,7 +1279,6 @@ pub(crate) fn select_with_modules(
     s.archive_plan.mac_presenter_title = !matches!(session, Session::Origin | Session::Account)
         && s.nav_chrome
         && s.native_hints
-        && s.clear_bars
         && s.document_head
         && crate::links_optional::route_toolbars(&s);
     let piece = match s.captured {

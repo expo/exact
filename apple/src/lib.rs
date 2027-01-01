@@ -48,11 +48,7 @@ mod drive;
 #[cfg(not(exact_core_no_std))]
 #[doc(hidden)]
 pub mod identifiers;
-#[cfg(all(
-    target_vendor = "apple",
-    not(exact_core_no_std),
-    any(not(exact_core_product), exact_kept_mutations)
-))]
+#[cfg(all(target_vendor = "apple", exact_kept_mutations, not(exact_core_no_std)))]
 pub mod kept_folder;
 #[cfg(any(
     exact_text_language,
@@ -85,6 +81,8 @@ mod combobox;
 mod focus_look;
 #[cfg(all(exact_native, exact_glass_unions))]
 mod glass_unions;
+#[cfg(exact_platform_paint)]
+mod gradient;
 #[cfg(exact_hover_look)]
 mod hover_look;
 #[cfg(exact_image_fade)]
@@ -1082,6 +1080,8 @@ mod core_product;
     all(exact_button_metrics, any(exact_core_dynamic, not(exact_core_product)))
 ))]
 mod session_dates;
+#[cfg(all(exact_native_measure, not(exact_core_product)))]
+pub use core_product::measure_native;
 #[cfg(all(target_os = "ios", exact_button_subtitles, not(exact_core_product)))]
 pub use core_product::prepare_buttons;
 #[cfg(all(target_os = "ios", not(exact_no_system_spacing)))]
