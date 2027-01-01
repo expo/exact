@@ -646,3 +646,24 @@ if(turn(()=>{})!=='Accepted'||installs!==3)throw Error('empty turn');
 "#;
     crate::tests::run_js(&format!("{runtime}{helper}{check}"));
 }
+
+#[test]
+fn inspector_positions_cover_state_outside_the_first_document() {
+    let source = r#"routes nav:
+  home "/" render=build
+  orders "/orders" render=build
+component App:
+  state count = 0
+  view:
+    column:
+      if top(nav).name == "orders":
+        text count.toString()
+"#;
+    let compiled = contract::compile(source).unwrap();
+    let plan = Plan::new(&compiled);
+    let mut census = Census::default();
+    census.dev_site = Some(Default::default());
+    census.inspector_documents = 2;
+    stages::host_session(&plan, &mut census, &mut String::new(), &[], (true, false)).unwrap();
+    assert!(census.inspector.unwrap().positions().is_some());
+}

@@ -541,9 +541,9 @@ impl DevServer {
                 let shown = active.retained.last().filter(|_| !force);
                 if let (Some(shown), Some(before), Some(views)) = (shown, &active.views, &mut views)
                 {
-                    // The policy is a header, which only a reload brings. That of a split page
-                    // also names its views, so it changes with each of them.
-                    if !views.only_sites() || active.policies == policies {
+                    if active.policies == policies
+                        || !views.only_sites() && same_split_policy(&active.policies, &policies)
+                    {
                         views.follow(before, shown, &out);
                     }
                 }
@@ -602,6 +602,32 @@ impl Drop for DevServer {
     fn drop(&mut self) {
         self.shutdown();
     }
+}
+
+/// A view edit changes the digest of the import map. Views::follow compares the
+/// scripts themselves. A change to the allowed origins still needs a new header.
+fn same_split_policy(before: &runs::Policies, after: &runs::Policies) -> bool {
+    let (Some(before), Some(after)) = (before, after) else {
+        return false;
+    };
+    fn script(policy: &str) -> Option<(&str, &str)> {
+        policy.strip_prefix("script-src ")?.split_once(';')
+    }
+    fn sources(script: &str) -> impl Iterator<Item = &str> {
+        script
+            .split_ascii_whitespace()
+            .filter(|word| !word.starts_with("'sha256-"))
+    }
+    before.len() == after.len()
+        && before.iter().all(|(file, old)| {
+            let Some(new) = after.get(file) else {
+                return false;
+            };
+            match (script(old), script(new)) {
+                (Some((a, rest)), Some((b, other))) => rest == other && sources(a).eq(sources(b)),
+                _ => old == new,
+            }
+        })
 }
 
 /// Whether two folders hold the same files with the same bytes.
