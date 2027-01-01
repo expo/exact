@@ -37,3 +37,7 @@ internal fun GestureController.motionTracks(id: Int): List<String> {
     val source = if (registrations[id]?.kind == 0) id else photos[id] ?: sheets[id] ?: return own
     return own + playerTracks(h, source.toLong(), now, null).map { "gesture $it" }
 }
+
+/** The explicit start of the keyframes on a box, as their row writes it. */
+internal fun GestureController.animationStart(id: Int): String? =
+    styles[id]?.style?.keyframes?.takeIf { it.startsWith('@') }?.substringBefore(':')

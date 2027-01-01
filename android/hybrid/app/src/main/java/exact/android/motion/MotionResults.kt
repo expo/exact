@@ -136,8 +136,7 @@ internal class MotionResults(
     private fun start(id: Int): String? {
         if (!ANIMATION_START) return null
         val node = scene.nodes[id] ?: return null
-        val wire = (sheet(node) ?: page).gestures.styles[id]?.style?.keyframes ?: return null
-        return if (wire.startsWith('@')) wire.substringBefore(':') else null
+        return (sheet(node) ?: page).gestures.animationStart(id)
     }
 
     /** What the element plays, and with [ENDED] what it has played to the end. */
