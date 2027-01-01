@@ -50,6 +50,15 @@ impl Lowerer<'_> {
         {
             return err("lower-collection-template", "For a fixed view beside the loop, use a vertical list with `height` and `listStyle=\"none\"`. Remove class, display, scroll snapping, selection, refresh, reordering and role, or put the view outside the list.", span);
         }
+        if !crate::scroll_bounds::has_height_limit(attrs.iter())
+            && !crate::scroll_bounds::flex_bounds(attrs)
+        {
+            return err(
+                "lower-collection-unbounded",
+                "For a fixed view beside the loop, limit the height of the list. Give it a height such as `height=400` or move the view outside the list.",
+                span,
+            );
+        }
         for n in children {
             if let Node::Element {
                 attrs,

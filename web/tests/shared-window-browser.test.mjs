@@ -385,6 +385,89 @@ const checkEnds = async page => {
 for (const size of ['height', 'min-height'])
   published(`fixed views at both ends scroll outside rows with ${size}`, 'fixed-ends-' + size, marked(size), '/', checkEnds);
 
+published('an empty list adopts its rail before any rows arrive', 'empty-rail', `component App:
+  state count = 0
+  action load:
+    count = 3
+  view:
+    column:
+      button "Load" press=load
+      list testId="rows" virtualized=true listStyle="none" height=90 estimated-item-height=30:
+        view height=1
+        for i in range(count) key=i:
+          text i.toString() height=30
+`, '/', async (page, mode) => {
+  const rail = page.getByTestId('rows').locator('[data-k="window-rail"]');
+  expect(await rail.count()).toBe(1);
+  if (mode === 'development') {
+    await page.addInitScript(() => { globalThis.exactSessionCold = true; });
+    await page.reload();
+    expect(await page.evaluate(() => !!document.body.sessionHost.inspect('rows').site)).toBe(true);
+    await page.evaluate(() => document.body.sessionHost.open('/'));
+  }
+  await press(page, 'Load');
+  await page.waitForFunction(() => document.querySelectorAll('[role=listitem]').length === 3);
+  expect(await rail.getByRole('listitem').allTextContents()).toEqual(['0', '1', '2']);
+});
+
+for (const [height, count, foot, size] of [[60, 100, 0, 'height'], [120, 100, 0, 'min-height'],
+  [60, 3, 0, 'height'], [10, 2, 30, 'min-height']])
+  published(`reachstart anchors ${count} rows between views of ${height} and ${foot} points`, `prepend-${height}-${count}`, `component App:
+  state added = 0
+  action load:
+    added = 4
+  view:
+    list testId="rows" virtualized=true listStyle="none" height=90 estimated-item-height=30 reach-margin="0px" reachstart=load scroll-start="end":
+      view height=${height}
+      for i in range(${count} + added) key=(i - added):
+        text \`Row \${i - added}\` ${size}=30
+${foot ? `      view height=${foot}` : ''}
+`, '/', async page => {
+    await settle(page);
+    await scroll('rows', 0)(page);
+    await page.waitForFunction(n => document.querySelector(`[aria-setsize="${n}"]`), count + 4);
+    await settle(page);
+    expect(await page.getByTestId('rows').evaluate(list => list.scrollTop)).toBe(120);
+  });
+
+published('one-sided lists skip style reads on empty wrappers', 'one-sided', `component App:
+  state count = 100
+  action add:
+    count = count + 1
+  view:
+    column:
+      button "Add" press=add
+      list testId="before" virtualized=true listStyle="none" height=90 estimated-item-height=30:
+        view height=1
+        for i in range(count) key=i:
+          text i.toString() min-height=30
+      list testId="after" virtualized=true listStyle="none" height=90 estimated-item-height=30:
+        for i in range(count) key=i:
+          text i.toString() min-height=30
+        view height=1
+`, '/', async page => {
+  await settle(page);
+  await page.evaluate(() => {
+    const style = window.getComputedStyle;
+    const empty = [document.querySelector('[data-testid=before]').lastElementChild,
+      document.querySelector('[data-testid=after]').firstElementChild];
+    window.reads = [0, 0];
+    window.getComputedStyle = (node, ...args) => {
+      const i = empty.indexOf(node);
+      if (i >= 0) reads[i]++;
+      return style(node, ...args);
+    };
+  });
+  for (const id of ['before', 'after']) await scroll(id, 1e6)(page);
+  await settle(page);
+  await press(page, 'Add');
+  await page.waitForFunction(() => ['before', 'after'].every(id => {
+    const list = document.querySelector(`[data-testid=${id}]`);
+    return list.scrollTop > 0 && list.querySelector('[aria-setsize="101"]');
+  }));
+  expect(await page.evaluate(() => reads)).toEqual([0, 0]);
+});
+
 // The HTML holds the views of a list on the page, and of a shared body with and without rows.
 const adopted = `type Port = { visibleKeys: number[] }
 type Seen = { scroll: Port? }
@@ -418,10 +501,13 @@ component Feed():
 `;
 published('the script keeps the fixed views of the HTML, whose keys are not visible keys', 'window-adopted', adopted, '/', async page => {
   const start = holdScripts();
-  page.reload({waitUntil: 'commit'}).catch(() => {});
-  await page.waitForFunction(() => document.querySelectorAll('[data-testid=mark]').length === 6);
-  await page.evaluate(() => { window.served = [...document.querySelectorAll('[data-testid=mark]')]; });
-  start();
+  try {
+    await page.reload({waitUntil: 'commit'});
+    await page.waitForFunction(() => document.querySelectorAll('[data-testid=mark]').length === 6);
+    await page.evaluate(() => { window.served = [...document.querySelectorAll('[data-testid=mark]')]; });
+  } finally {
+    start();
+  }
   await page.waitForFunction(() => document.querySelector('[data-testid=seen]').textContent !== 'none');
   await settle(page);
   const kept = () => page.evaluate(() => served.map(node => node.isConnected));

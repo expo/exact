@@ -84,10 +84,11 @@ function windowRows(node,row){
     /*pins{*//*either-pins{*/if(row.windowPins){node._windowPins=true;/*}else{*//*}either-pins*/node.addEventListener('focusout',queue,{signal});document.addEventListener('selectionchange',queue,{signal});/*either-pins{*/}/*}else{*//*}either-pins*//*}else{*//*}pins*/
   }
   /*marks{*/if(row.windowBefore){
-    state.before=node.firstElementChild;
-    state.after=node.lastElementChild;
-    patch(state.before,row.windowBefore);
-    patch(state.after,row.windowAfter);
+    const before=node.firstElementChild,after=node.lastElementChild;
+    patch(before,row.windowBefore);
+    patch(after,row.windowAfter);
+    state.before=row.windowBefore.length&&before;
+    state.after=row.windowAfter.length&&after;
   }
   /*}else{*//*}marks*//*held-rows{*/if(gone&&state.row&&!gone.lists?.has(state))(gone.lists??=new Map()).set(state,state.refused||state.row);state.refused=null;state.row=row;/*}else{*//*}held-rows*/
   /*widgets{*/if(state.widget){
@@ -219,8 +220,9 @@ function windowBand(node,state/*landing{*/,landing/*}else{*//*}landing*//*measur
   /*start{*/let at=rowAt(actual/*exact{*/+(resized?state.leant+state.pitch/2:0)/*}else{*//*}exact*/),paged;
   // `reachstart` brings rows in front of the reader's, or behind one that leads the list. They
   // move the next row too, unlike a row that changes its place. In a page whose list begins further
-  // down, the reader is at the content above it.
-  if(previous&&changed&&node._startQueue&&actual<=0&&-2*actual<height&&offsetAt(previous.length)>height)
+  // down, the reader is at the content above it. A leading view belongs to the list itself.
+  if(previous&&changed&&node._startQueue&&actual<=0&&-2*/*marks{*/(state.before?port.scrollTop:actual)/*}else{*/actual/*}marks*/<height&&offsetAt(previous.length)/*marks{*/
+    +(state.before?state.inset:0)+(state.after?parseFloat(getComputedStyle(state.after).height)||0:0)/*}else{*//*}marks*/>height)
     for(const i of [at+1,at]){const now=state.keys.get(previous[i]?.key);if(now>i&&(state.keys.get(previous[i+1]?.key)??now+1)===now+1){at=i;paged=true;}}
   /*}else{*/const at=rowAt(actual/*exact{*/+(resized?state.leant+state.pitch/2:0)/*}else{*//*}exact*/);/*}start*/const key=previous?.[at]?.key;
   const top=offsetAt(at);

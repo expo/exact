@@ -206,6 +206,8 @@ fn emit_window(
     } else {
         format!("{}px", total as f64 * window.pitch)
     };
+    // Adoption skips the rail and its siblings even when the first page has no rows.
+    page.window_baked = true;
     page.keyed += 1;
     page.html.push_str(&format!(
         "<div data-k=\"window-rail\" style=\"position:relative;overflow-anchor:none;flex:none;{size}:{length}{gap}\">"
@@ -213,7 +215,6 @@ fn emit_window(
     let mut occurrences = BTreeMap::new();
     let limit = window.cold_count(collection);
     for row in collection.rows.iter().take_while(|row| row.index < limit) {
-        page.window_baked = true;
         let index = row.index;
         let child = runner
             .view_node(row.root)

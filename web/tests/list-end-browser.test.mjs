@@ -513,7 +513,9 @@ test('a list that cannot hold its end is refused, and others carry none of its c
         for i in range(60) key=i:
           text i.toString() height="50%"
 `;
+  const unbounded = beside.replace('height=200', 'height="auto" max-height="none"').replace('height="50%"', 'height=50');
   const refused = [
+    [unbounded, 'limit the height of the list'],
     [beside, 'a window to place a fixed view beside the loop'],
     [grown, 'grows with its page'],
     [apps.measured.replace(measured, 'height="50%"'), 'draws every row'],
