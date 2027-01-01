@@ -239,3 +239,30 @@ fn ios_against_reports_one_site_when_uikit_refuses_the_guide_example() {
         "{next:?}"
     );
 }
+
+#[test]
+fn ios_against_warns_when_the_archived_root_runs_out_soon() {
+    let (_, bootstrap) = ios_fixture();
+    let source = "component App:\n  view:\n    text \"Hello\"\n";
+    let out = source_check(source, source, &bootstrap);
+    assert_eq!(out.verdict, Verdict::Pass, "{out:?}");
+    assert!(
+        out.findings
+            .iter()
+            .any(|f| f.message.contains("runs out in less than a day")),
+        "{out:?}"
+    );
+}
+
+#[test]
+fn policy_check_warns_when_the_source_root_runs_out_soon() {
+    let (_, bootstrap) = ios_fixture();
+    let out = super::super::run("exact push --check", &[("delivery.json", &bootstrap)]).0;
+    assert_eq!(out.verdict, Verdict::Pass, "{out:?}");
+    assert!(
+        out.findings
+            .iter()
+            .any(|f| f.message.contains("runs out in less than a day")),
+        "{out:?}"
+    );
+}

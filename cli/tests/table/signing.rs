@@ -450,11 +450,36 @@ fn a_renewal_does_not_print_the_keys_folder() {
     assert!(!said.contains(feed.dir.0.to_str().unwrap()), "{said}");
 }
 
-#[test]
-fn a_mac_push_from_a_source_whose_root_ran_out_names_the_renewed_file() {
-    use exact_delivery::{DeliveryBootstrap, MAC_HOST};
+pub(super) fn expired_first_root(dir: &std::path::Path) -> exact_delivery::DeliveryBootstrap {
+    use exact_delivery::DeliveryBootstrap;
     use exact_trust::{encode_envelope, key_id, serialize_root, SignatureEntry};
     use ring::signature::{Ed25519KeyPair, KeyPair};
+    // The same root, made 91 days ago.
+    let bytes = std::fs::read(dir.join("private/delivery.json")).unwrap();
+    let (mut old, mut root) = DeliveryBootstrap::parse_for_launch(&bytes).unwrap();
+    root.issued_at -= 91 * 86_400;
+    root.expires_at -= 91 * 86_400;
+    let key = std::fs::read(dir.join("private/root.pk8")).unwrap();
+    let key = Ed25519KeyPair::from_pkcs8(&key).unwrap();
+    let text = serialize_root(&root);
+    let signature = SignatureEntry {
+        key_id: key_id(key.public_key().as_ref().try_into().unwrap()),
+        signature: key.sign(text.as_bytes()).as_ref().try_into().unwrap(),
+    };
+    old.root_text = encode_envelope(&text, &[signature]);
+    for name in ["delivery.json", "private/delivery.json"] {
+        std::fs::write(dir.join(name), serde_json::to_vec(&old).unwrap()).unwrap();
+    }
+    let list = serde_json::to_vec(&[&old.root_text]).unwrap();
+    for name in ["private/roots.json", "private/release/roots.json"] {
+        std::fs::write(dir.join(name), &list).unwrap();
+    }
+    old
+}
+
+#[test]
+fn a_mac_push_from_a_source_whose_root_ran_out_names_the_renewed_file() {
+    use exact_delivery::MAC_HOST;
     let config = serde_json::json!({
         "domain": "example.app", "channel": "stable", "origin": "https://example.org/update.json",
         "target": "macos-arm64", "runtime_abi": 1, "plan_format": 7, "schema_version": 1
@@ -473,26 +498,7 @@ fn a_mac_push_from_a_source_whose_root_ran_out_names_the_renewed_file() {
         exact_cli::run(&args, &dir.0)
     };
     assert_eq!(run("keys config.json --out private").verdict, Verdict::Pass);
-    // The same root, made 91 days ago.
-    let bytes = std::fs::read(dir.0.join("private/delivery.json")).unwrap();
-    let (mut old, mut root) = DeliveryBootstrap::parse_for_launch(&bytes).unwrap();
-    root.issued_at -= 91 * 86_400;
-    root.expires_at -= 91 * 86_400;
-    let key = std::fs::read(dir.0.join("private/root.pk8")).unwrap();
-    let key = Ed25519KeyPair::from_pkcs8(&key).unwrap();
-    let text = serialize_root(&root);
-    let signature = SignatureEntry {
-        key_id: key_id(key.public_key().as_ref().try_into().unwrap()),
-        signature: key.sign(text.as_bytes()).as_ref().try_into().unwrap(),
-    };
-    old.root_text = encode_envelope(&text, &[signature]);
-    for name in ["delivery.json", "private/delivery.json"] {
-        std::fs::write(dir.0.join(name), serde_json::to_vec(&old).unwrap()).unwrap();
-    }
-    let list = serde_json::to_vec(&[&old.root_text]).unwrap();
-    for name in ["private/roots.json", "private/release/roots.json"] {
-        std::fs::write(dir.0.join(name), &list).unwrap();
-    }
+    let mut old = expired_first_root(&dir.0);
     old.linked_capabilities.insert(MAC_HOST.into());
     std::fs::write(
         dir.0.join("shipped.json"),
@@ -554,9 +560,24 @@ fn a_release_under_an_older_root_than_the_app_has_warns_at_once() {
     };
     assert!(
         warning.message.contains("signed under root 1")
-            && warning.message.contains("delivery.json has root 2"),
+            && warning.message.contains("delivery.json has root 2")
+            && warning.message.contains("Copy the newest roots.json")
+            && warning.message.contains("--keys"),
         "{}",
         warning.message
+    );
+    // A second renewal needs the missing intermediate signature too.
+    std::fs::rename(dir.0.join("next/update.json"), dir.0.join("first.json")).unwrap();
+    run("keys renew delivery.json --keys private");
+    copy("private/delivery.json", "delivery.json");
+    copy("stale.json", "private/release/roots.json");
+    let out = run(&format!("sign next/manifest.json --keys private/release --bootstrap shipped.json --sha256 {digest} --sequence 2 --commit r2"));
+    let message = &out.findings[0].message;
+    assert!(
+        message.contains("no signatures")
+            && message.contains("Copy the newest roots.json")
+            && message.contains("--keys"),
+        "{message}"
     );
 }
 

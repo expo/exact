@@ -325,7 +325,12 @@ fn renew_with(
     if !dir.is_dir() {
         return Err("--keys does not name a folder. Name the one that holds the root key".into());
     }
-    let _lock = lock(dir)?;
+    // A signer takes only the inner lock. Keep both until the new keys and list agree.
+    let _root_lock = lock(dir)?;
+    if !release.is_dir() {
+        private_dir(&release)?;
+    }
+    let _release_lock = lock(&release)?;
     let mut roots = match (Roots::read(dir)?, Roots::read(&release)?) {
         (Some(a), Some(b)) => {
             let rank = |list: &Roots| (list.newest().version, list.0.roots().len());
@@ -353,14 +358,14 @@ fn renew_with(
     let root_file = dir.join(file("root"));
     let targets_file = release.join(file("targets"));
     let timestamp_file = release.join(file("timestamp"));
-    for dir in [dir, &release] {
-        if dir.is_dir() {
-            roots.check_keys(dir)?;
-        }
-    }
+    roots.check_keys(dir)?;
+    roots.check_keys(&release)?;
     let output = dir.join("delivery.json");
     if output.try_exists()? {
         let (last, _) = DeliveryBootstrap::parse_for_launch(&fs::read(&output)?)?;
+        if last.domain != prior.domain || last.channel != prior.channel {
+            return Err("the delivery.json beside the root key has a different domain or channel. Move it to the keys folder of its app before renewing".into());
+        }
         // The record can have forgotten an older root, and then that file is out of date.
         if last.root_version >= roots.0.roots()[0].1.version
             && roots.0.position(&last.root_text).is_none()
@@ -418,9 +423,6 @@ fn renew_with(
     let bytes = serde_json::to_vec_pretty(&app)?;
     DeliveryBootstrap::parse_for_launch(&bytes)?;
 
-    if !release.is_dir() {
-        private_dir(&release)?;
-    }
     let mut handed = vec![release.join(RECORD)];
     // A renewal that stopped after the record was written never listed its new keys.
     for (stem, role) in [("targets", &next.targets), ("timestamp", &next.timestamp)] {

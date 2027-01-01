@@ -111,10 +111,18 @@ pub(super) fn root_warning(
             continue;
         };
         let (held, later) = (root.version, other.version);
-        let (message, fix) = if !signer::roots::Roots::follows(keys.as_deref(), text, next) {
-            (format!("The app's delivery.json has root {later}, and no signatures were found that lead to it from root {held} of this release. Name the folder with the newest roots.json in --keys, or restore the delivery.json of this app."), ("push", "Show the options"))
+        let follows = signer::roots::Roots::follows(keys.as_deref(), text, next);
+        let remedy = if request.verb == "sign" {
+            "Copy the newest roots.json from the release folder on the machine that renewed the root into the folder named by --keys, then sign again."
+        } else if follows {
+            "Sign the release again with the newest roots.json."
+        } else {
+            "Name the folder with the newest roots.json in --keys."
+        };
+        let (message, fix) = if !follows {
+            (format!("The app's delivery.json has root {later}, and no signatures were found that lead to it from root {held} of this release. {remedy} If delivery.json belongs to another app, restore the file for this app."), (request.verb, "Show the options"))
         } else if signed {
-            (format!("This release is signed under root {held}, and the app's delivery.json has root {later}. Sign the release again with the newest roots.json."), ("sign", "Review the signing inputs"))
+            (format!("This release is signed under root {held}, and the app's delivery.json has root {later}. {remedy}"), ("sign", "Review the signing inputs"))
         } else {
             newest.push(other.clone());
             continue;
@@ -140,6 +148,10 @@ pub(super) fn expiry_warning(root: &exact_trust::RootMetadata) -> Option<Diagnos
                 "Show how to renew the root",
             )),
     )
+}
+
+pub(super) fn source_warning(app: &Path) -> Option<Diagnostic> {
+    expiry_warning(&app_root(app)?.1)
 }
 
 /// The root in the delivery.json of the app's source.
