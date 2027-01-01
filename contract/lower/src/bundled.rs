@@ -186,7 +186,14 @@ fn literal(expr: &Expr) -> Option<String> {
     }
 }
 
-type Locals<'a> = Vec<(&'a str, Option<&'a Expr>)>;
+#[derive(Clone)]
+enum Local<'a> {
+    Value(&'a Expr),
+    Argument(&'a Expr, std::rc::Rc<Locals<'a>>),
+    Unknown,
+}
+
+type Locals<'a> = Vec<(&'a str, Local<'a>)>;
 
 #[derive(Default)]
 struct Scope<'a> {
@@ -210,7 +217,7 @@ impl<'a> Scope<'a> {
             let mut locals = action
                 .params
                 .iter()
-                .map(|p| (p.name.as_str(), None))
+                .map(|p| (p.name.as_str(), Local::Unknown))
                 .collect();
             scope.writes(&action.body, &mut locals);
         }
@@ -229,17 +236,27 @@ impl<'a> Scope<'a> {
                     .entry(target)
                     .or_default()
                     .push((expr, locals.clone())),
-                Stmt::Let { name, expr, .. } => locals.push((name, Some(expr))),
+                Stmt::Let { name, expr, .. } => locals.push((name, Local::Value(expr))),
                 Stmt::Match {
                     subject,
                     some,
                     none,
                     ..
                 } => {
-                    locals.push((&some.0, Some(subject)));
+                    locals.push((&some.0, Local::Value(subject)));
                     self.writes(&some.1, locals);
                     locals.pop();
                     self.writes(none, locals);
+                }
+                Stmt::MatchArms { arms, .. } => {
+                    for arm in arms {
+                        let depth = locals.len();
+                        for name in arm.pattern.bindings() {
+                            locals.push((name, Local::Unknown));
+                        }
+                        self.writes(&arm.body, locals);
+                        locals.truncate(depth);
+                    }
                 }
                 _ => {
                     for block in stmt.blocks() {
@@ -265,9 +282,14 @@ impl<'a> Scope<'a> {
                 let Some(action) = component.actions.iter().find(|a| a.name == *name) else {
                     continue;
                 };
-                let mut params = locals.clone();
+                // Arguments share the caller's scope. Only parameters enter the action.
+                let caller = std::rc::Rc::new(locals.clone());
+                let mut params = Vec::new();
                 for (i, p) in action.params.iter().enumerate() {
-                    params.push((&p.name, args.get(i)));
+                    let arg = args
+                        .get(i)
+                        .map_or(Local::Unknown, |e| Local::Argument(e, caller.clone()));
+                    params.push((p.name.as_str(), arg));
                 }
                 self.writes(&action.body, &mut params);
             }
@@ -280,7 +302,7 @@ impl<'a> Scope<'a> {
                         Node::Let { value, .. } => Some(value),
                         _ => None,
                     };
-                    locals.push((name, value));
+                    locals.push((name, value.map_or(Local::Unknown, Local::Value)));
                 }
                 self.nodes(component, children, locals);
                 locals.truncate(depth);
@@ -291,7 +313,7 @@ impl<'a> Scope<'a> {
     fn results(
         &self,
         e: &'a Expr,
-        locals: &[(&'a str, Option<&'a Expr>)],
+        locals: &[(&'a str, Local<'a>)],
         fields: &[&'a str],
         direct: bool,
         seen: &mut HashSet<(&'a str, Vec<&'a str>)>,
@@ -300,9 +322,12 @@ impl<'a> Scope<'a> {
         match e {
             Expr::Ident(name, _) => {
                 if let Some(i) = locals.iter().rposition(|(local, _)| local == name) {
-                    if let Some(value) = locals[i].1 {
-                        self.results(value, &locals[..i], fields, false, seen, visit);
-                    }
+                    let (value, env) = match &locals[i].1 {
+                        Local::Value(value) => (value, &locals[..i]),
+                        Local::Argument(value, caller) => (value, caller.as_slice()),
+                        Local::Unknown => return,
+                    };
+                    self.results(value, env, fields, false, seen, visit);
                 } else if let Some(values) = self.values.get(name.as_str()) {
                     // State assignments can read the previous value, including through another slot.
                     if seen.insert((name, fields.to_vec())) {
@@ -358,7 +383,7 @@ impl<'a> Scope<'a> {
                             Expr::Let { value, .. } => Some(value.as_ref()),
                             _ => None,
                         };
-                        env.push((name, value));
+                        env.push((name, value.map_or(Local::Unknown, Local::Value)));
                     }
                     self.results(result, &env, fields, direct, seen, visit);
                 }

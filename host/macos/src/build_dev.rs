@@ -21,8 +21,8 @@ fn shared_host_key(
         hash.update(field);
         hash.update([0]);
     }
-    // Shared fragments are selected and embedded by the builder, including
-    // those that never appear on the Swift compiler's command line.
+    // Generated links reflect fragments embedded when the builder was compiled.
+    // Read the files listed below on each key calculation to detect live edits.
     let (header, swift) = emit_links(&select::dynamic_dev_selection(minimum_os));
     hash.update(header);
     hash.update([0]);

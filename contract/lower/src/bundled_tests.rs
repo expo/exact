@@ -97,3 +97,43 @@ component Photo(photo: string):
         assert_eq!(super::image_svg_paths(&file), [expected]);
     }
 }
+
+#[test]
+fn action_arguments_use_the_callers_bindings() {
+    let file = contract_syntax::parse(
+        r#"component App:
+  state picked = ""
+  state a = "assets/work.svg"
+  action pick(a: string, b: string):
+    picked = b
+  view:
+    column:
+      image picked alt=""
+      button "Work" press=pick("x", a)"#,
+    )
+    .unwrap();
+    assert_eq!(super::image_svg_paths(&file), ["assets/work.svg"]);
+}
+
+#[test]
+fn match_payload_hides_an_outer_path() {
+    let file = contract_syntax::parse(
+        r#"enum Choice = Home | Work(path: string)
+component App:
+  state picked = "assets/label.svg"
+  state other = ""
+  state choice = Choice.Home
+  action pick():
+    match choice:
+      case Work(picked):
+        other = picked
+      case Home:
+        other = "assets/home.svg"
+  view:
+    column:
+      image other alt=""
+      button picked press=pick"#,
+    )
+    .unwrap();
+    assert_eq!(super::image_svg_paths(&file), ["assets/home.svg"]);
+}
