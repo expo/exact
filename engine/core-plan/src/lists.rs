@@ -389,6 +389,12 @@ pub fn uses_strip(p: &Plan) -> bool {
         .any(|id| enabled(p, id) && runs_across(p, id))
 }
 
+pub fn uses_rtl_strip(p: &Plan) -> bool {
+    (0..p.nodes.len() as u32)
+        .map(NodesId)
+        .any(|id| enabled(p, id) && runs_across(p, id) && can_run_left(p, id))
+}
+
 /// Whether a windowed list is one row of items that keeps the order of
 /// its keys (LLP 1070).
 pub fn runs_across(p: &Plan, id: NodesId) -> bool {

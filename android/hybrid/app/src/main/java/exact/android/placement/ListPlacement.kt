@@ -19,7 +19,7 @@ private inline var SceneNode.along: Float
     set(value) = if (placesAcross) scrollX = value else scrollY = value
 private inline val SceneNode.maximum: Float get() = if (placesAcross) maxScrollX else maxScrollY
 
-private inline val SceneNode.fromRight: Boolean get() = placesAcross && leftward
+private inline val SceneNode.fromRight: Boolean get() = RTL_STRIP && placesAcross && leftward
 private inline val SceneNode.listEnd: Float get() = if (fromRight) 0f else maximum
 
 internal fun SceneState.reportLists(above: List<Int>) = placements.report(this, above)
@@ -170,7 +170,8 @@ internal class ListPlacement {
                     (i == rows.lastIndex || ordered(rows[i].now, rows[i + 1].now))
             } ?: shown.firstOrNull()
             val shift = row?.let { round((rows[it].now - rows[it].at) * 64) / 64.0 } ?: 0.0
-            return next.copy(shownShift = start - list.along + shift)
+            val resize = if (rtl) list.width - viewport else 0f
+            return next.copy(shownShift = start - list.along + shift - resize)
         }
     }
 

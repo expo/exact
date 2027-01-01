@@ -142,7 +142,10 @@ right, emit the last key first and exchange start and end alignment.
 
 An Android build compiles the horizontal axis into its scroll code
 (`placement/ListStrip.kt`) only for a plan with a horizontal window. Other
-builds get `ListStripStub.kt`, whose constant removes it.
+builds get `ListStripStub.kt`, whose constant removes it. Only a plan with a
+strip that can run left selects `placement/RtlStrip.kt`. During a drag the
+host measures a surviving card from the right edge of the viewport, including
+when the viewport changes width in the same update as the cards.
 
 On Linux, GTK shows every plan with a horizontal window, and the presenter that
 draws straight to a Wayland surface leaves such a plan to GTK. One GTK scroller

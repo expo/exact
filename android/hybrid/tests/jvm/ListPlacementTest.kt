@@ -332,6 +332,20 @@ object ListPlacementTest {
         fun Trace.cards(vararg starts: Int) = starts.mapIndexed { i, x ->
             listOf((8 + i).toString(), "1", x.toString(), "40")
         }
+        with(Trace()) {
+            rtl = true
+            viewport = 390f
+            extent = 113986f
+            wrappers = cards(840, 780, 720)
+            publish(top = -113096f)
+            begin(node)
+            viewport += 50f
+            extent += 114f
+            publish(1, 1, -114f, incremental = true)
+            check(shown + viewport == 890f) { "right edge during resize at ${shown + viewport}" }
+            rest(node)
+            check(at == 450f) { "released after resize at $at" }
+        }
         for (change in listOf(114f, -1140f)) with(Trace()) {
             rtl = true
             extent = 113986f
