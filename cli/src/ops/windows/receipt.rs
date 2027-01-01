@@ -43,37 +43,6 @@ pub(super) fn display_calls(
     calls
 }
 
-pub(super) fn prepare_display(path: &Path, directory: &Path) -> io::Result<()> {
-    use std::io::Read;
-    let mut bytes = Vec::new();
-    const LIMIT: u64 = 32 * 1024 * 1024;
-    fs::File::open(path)?
-        .take(LIMIT + 1)
-        .read_to_end(&mut bytes)?;
-    if bytes.len() as u64 > LIMIT {
-        return Err(io::Error::other("Use a display PNG up to 32 MiB."));
-    }
-    let invalid = |e: png::DecodingError| {
-        io::Error::other(format!("Use a display PNG for {} ({e}).", path.display()))
-    };
-    let mut reader = png::Decoder::new(io::Cursor::new(&bytes))
-        .read_info()
-        .map_err(invalid)?;
-    // Match the Windows picture loader and its WIC decoder.
-    let (width, height) = reader.info().size();
-    if width > 8192 || height > 8192 || width * height > 1 << 24 {
-        return Err(io::Error::other(
-            "Use a display PNG up to 8192 pixels per side and 16,777,216 pixels in total.",
-        ));
-    }
-    let size = reader
-        .output_buffer_size()
-        .filter(|n| *n <= 128 * 1024 * 1024)
-        .ok_or_else(|| io::Error::other("Use a smaller display PNG."))?;
-    reader.next_frame(&mut vec![0; size]).map_err(invalid)?;
-    fs::write(directory.join("display.png"), bytes)
-}
-
 /// Left, top, right and bottom, in logical pixels.
 type Edges = [i32; 4];
 
@@ -807,44 +776,6 @@ mod tests {
             "{why}"
         );
         assert!(matches!(frame(|_| {}).delivery(None), Ok(0)));
-    }
-
-    #[test]
-    fn display_file_is_decoded_before_launch() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("fixture.png");
-        fs::write(&path, [0; 24]).unwrap();
-        assert!(prepare_display(&path, dir.path()).is_err());
-        let display = dir.path().join("display.png");
-        assert!(!display.exists());
-        let mut bytes = Vec::new();
-        png::Encoder::new(&mut bytes, 2, 1)
-            .write_header()
-            .unwrap()
-            .write_image_data(&[17, 94])
-            .unwrap();
-        fs::write(&path, &bytes).unwrap();
-        prepare_display(&path, dir.path()).unwrap();
-        assert_eq!(fs::read(display).unwrap(), bytes);
-        fs::File::options()
-            .write(true)
-            .open(&path)
-            .unwrap()
-            .set_len(33 << 20)
-            .unwrap();
-        assert!(prepare_display(&path, dir.path()).is_err());
-    }
-
-    #[test]
-    fn display_fits_the_windows_picture_decoder() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("wide.png");
-        png::Encoder::new(fs::File::create(&path).unwrap(), 8193, 1)
-            .write_header()
-            .unwrap()
-            .write_image_data(&[0; 8193])
-            .unwrap();
-        assert!(prepare_display(&path, dir.path()).is_err());
     }
 
     #[test]

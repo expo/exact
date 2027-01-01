@@ -11,6 +11,13 @@ use windows_sys::Win32::{
 
 /// The smallest rectangle around all displays, in physical pixels.
 fn displays() -> [i32; 4] {
+    #[cfg(feature = "authored-tests")]
+    if let Some(bounds) = std::env::var("EXACT_TEST_DESKTOP")
+        .ok()
+        .and_then(|value| serde_json::from_str(&value).ok())
+    {
+        return bounds;
+    }
     [
         SM_XVIRTUALSCREEN,
         SM_YVIRTUALSCREEN,

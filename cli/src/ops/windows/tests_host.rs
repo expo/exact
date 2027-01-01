@@ -104,8 +104,16 @@ const LIMIT: Duration = Duration::from_secs(15);
 impl Window {
     fn open(exe: &Path, display: Option<&Path>) -> io::Result<Self> {
         let data = tempfile::tempdir()?;
+        let mut vars: Vec<_> = std::env::vars_os().collect();
+        vars.retain(|(name, _)| !name.eq_ignore_ascii_case("EXACT_TEST_DESKTOP"));
         if let Some(path) = display {
-            receipt::prepare_display(path, data.path())?;
+            let manifest: serde_json::Value =
+                serde_json::from_slice(&fs::read(path.join("screens.json"))?)?;
+            vars.push(("EXACT_TEST_DESKTOP".into(), manifest[0].to_string().into()));
+            for file in fs::read_dir(path)? {
+                let file = file?;
+                fs::rename(file.path(), data.path().join(file.file_name()))?;
+            }
         }
         let mut name: Vec<_> = format!(
             "ExactTest-{}",
@@ -115,7 +123,6 @@ impl Window {
         .chain([0])
         .collect();
         let program: Vec<_> = exe.as_os_str().encode_wide().chain([0]).collect();
-        let mut vars: Vec<_> = std::env::vars_os().collect();
         for key in ["LOCALAPPDATA", "APPDATA", "EXACT_TEST_DIRECTORY"] {
             vars.retain(|(name, _)| !name.eq_ignore_ascii_case(key));
             vars.push((key.into(), data.path().as_os_str().to_owned()));
