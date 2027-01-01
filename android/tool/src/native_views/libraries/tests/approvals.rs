@@ -478,7 +478,7 @@ fn seeded_an_aidl_file_may_only_name_compiled_classes() {
             &[
                 ("AndroidManifest.xml", b"<manifest/>", 0),
                 ("aidl/sdk/Event.aidl", aidl.as_bytes(), 8),
-                // Neither changes what the library does.
+                // These files do not contribute code or rules to this build.
                 ("baseline-prof.txt", b"HSPLsdk/Event;-><init>()V", 8),
                 ("inspector.jar", b"inspector", 0),
                 ("dexguard.txt", b"-keepresourcefiles assets/sdk", 0),

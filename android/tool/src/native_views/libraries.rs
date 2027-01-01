@@ -946,7 +946,8 @@ def refuse(source, problem, remedy):
 # replaces the classes of both with the names that they match in the library's scope.
 modifier = r'(?:allow(?:optimization|obfuscation|shrinking|accessmodification|repackage)|includecode|includedescriptorclasses)'
 keep = r'-keep(?:names|classmembers|classmembernames|classeswithmembers|classeswithmembernames)?'
-pattern = r'[\w$.*?<>]+'
+# Desugaring puts interface methods in a companion whose name ends in $-CC.
+pattern = r'[\w$.*?<>]+(?:\$-CC)?'
 kind = rf'(?:!?@{pattern}\s+|!?(?:public|final|abstract|synthetic)\s+)*!?(?:class|interface|@interface|enum)\s+'
 spec = rf'!?{pattern}(?:\s*,\s*!?{pattern})*(?:\s+(?:extends|implements)\s+(?:@{pattern}\s+)?{pattern})?\s*(?:\{{[\w$.*?<>@!,;()\[\]\s%]*\}})?'
 class_rule = re.compile(rf'((?:{keep}|-if)(?:\s*,\s*{modifier})*\s+{kind})({spec})')
@@ -977,7 +978,7 @@ def consumer(source, data):
     condition = None
     # R8 accepts multiple options per line. Never pass an unparsed option or
     # an @file include to the compiler, including after a closing brace.
-    for match in re.finditer(r'-(?:assume[a-z]+|identifiernamestring)\s[^{}-]*(?:\{[^{}]*\})?|-?(?:module-info|[^-])+|-', text):
+    for match in re.finditer(r'-(?:assume[a-z]+|identifiernamestring)\s[^{}-]*(?:\{[^{}]*\})?|-?(?:module-info|\$-CC|[^-])+|-', text):
         rule = match[0].strip()
         if not rule:
             continue
