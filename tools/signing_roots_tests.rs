@@ -612,8 +612,9 @@ fn a_stolen_release_key_leaves_numbers_for_the_root_after_it() {
 fn a_renewal_names_the_next_number_only_beside_the_last_one() {
     for absent in [false, true] {
         let mut stream = Stream::new(true);
+        let release = stream.dir().join("release");
         if absent {
-            fs::remove_file(stream.dir().join("release/sequence")).unwrap();
+            fs::remove_file(release.join("sequence")).unwrap();
         }
         let renewal = stream.renew(change("release"), NOW);
         assert_eq!(renewal.above_old_keys, None, "absent: {absent}");
@@ -684,7 +685,8 @@ fn no_sequence_is_signed_above_the_last_that_every_host_holds() {
     );
     // So does a stream that was above it before the limit.
     let old = Stream::new(true);
-    fs::write(old.dir().join("release/sequence"), (1u64 << 60).to_string()).unwrap();
+    let release = old.dir().join("release");
+    fs::write(release.join("sequence"), (1u64 << 60).to_string()).unwrap();
     let refusal = why(old.sign(0, NOW));
     assert!(
         refusal.contains("`channel` or `domain` of its own"),
