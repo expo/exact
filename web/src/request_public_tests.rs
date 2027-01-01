@@ -1014,7 +1014,8 @@ fn request_export_with_root_handles() {
     ]);
     let mut manifest: serde_json::Value = serde_json::from_str(MANIFEST).unwrap();
     manifest["web_routes"] = json!({"client_shell":true});
-    seven(&export_editor_app(&manifest.to_string(), &source));
+    let app = app_of(&manifest.to_string(), &source, &[("app.ts", APP)]);
+    check_answered_markup(app.path());
 }
 
 fn export_editor_app(manifest: &str, source: &str) -> Server {
@@ -1050,6 +1051,35 @@ fn request_export_guarded_editor() {
 }
 
 #[test]
+fn request_export_covered_editor() {
+    let source = FIXTURE
+        .split_once("  view:")
+        .unwrap()
+        .0
+        .replace("render=build", "render=client")
+        + r#"  state draft = ""
+  view:
+    main height="100%" navigationKey=`${top(nav).id}` navigate=follow:
+      for visit in stack(nav) key=visit.id:
+        column navigationKey=`${visit.id}` height="100%":
+          if visit.name == "list":
+            textarea aria-label="Draft" bind=draft markup="markdown"
+          else:
+            scroll document scrollTop=300 flex=1 min-height=0:
+              text item.title
+"#;
+    let app = app_of(MANIFEST, &source, &[("app.ts", APP)]);
+    let site = release_at(app.path(), app.path().join("site"));
+    let built = build_public(&site, None, &["lookup"]);
+    assert_ne!(built.exit_code, 0);
+    assert_eq!(
+        built.findings[0].message,
+        "--request-server cannot export live Markdown"
+    );
+    assert!(!site.out.exists());
+}
+
+#[test]
 fn request_export_no_data_editor() {
     let source = r#"routes nav:
   list "/" render=build:
@@ -1062,6 +1092,8 @@ component App:
     let app = app_of(MANIFEST, source, &[]);
     let site = release_at(app.path(), app.path().join("site"));
     let built = build_public(&site, None, &[]);
+    assert_ne!(built.exit_code, 0);
+    assert!(!site.out.exists());
     assert_eq!(
         built.findings[0].message,
         "--request-server cannot export live Markdown"

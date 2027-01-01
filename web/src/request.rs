@@ -764,23 +764,22 @@ fn policy(plan: &Plan, routes: &RouteTables, sample: &str, config: Option<&Prepa
     if let Some(why) = crate::request_answers::refusal(plan).filter(|_| interactive) {
         return Policy::Refuse(why.into());
     }
-    let runner = match plan.boot(sample) {
-        Ok(runner) => runner,
-        Err(d) => return Policy::Refuse(d.message),
+    let select = || {
+        plan.boot(sample).map(|runner| {
+            let arms = crate::regions::selection(plan, &runner);
+            (runner, arms)
+        })
     };
-    let mut selected = plan.selection();
-    let mut arms = crate::regions::selection(plan, &runner);
-    // A retained stack also mounts the pages under the active visit.
-    if interactive && crate::page_scroll::offset(plan) {
-        if let Ok(name) = crate::regions::route_name(&runner) {
-            let mut targets = crate::regions::RouteTargets::default();
-            targets.observe(plan, &runner);
-            arms.extend(targets.excluded(&name));
-        }
-    }
-    selected.facts.route_arms = Some(arms).into();
-    if config.is_some_and(|c| c.export) && plan.facts.replies.editor {
+    // A retained stack mounts covered visits too. Only the active route's name
+    // can rule out an editor here. Narrow the scroll offsets separately below.
+    let checked = if config.is_some_and(|c| c.export) && plan.facts.replies.editor {
+        let (runner, arms) = match select() {
+            Ok(pair) => pair,
+            Err(d) => return Policy::Refuse(d.message),
+        };
         use exact_kernel_style::PropId;
+        let mut selected = plan.selection();
+        selected.facts.route_arms = Some(arms.clone()).into();
         for (prop, feature) in [
             (PropId::Atoms, "text fields with atoms"),
             (PropId::Markup, "live Markdown"),
@@ -793,7 +792,10 @@ fn policy(plan: &Plan, routes: &RouteTables, sample: &str, config: Option<&Prepa
                 return Policy::Refuse(format!("--request-server cannot export {feature}"));
             }
         }
-    }
+        Some((runner, arms))
+    } else {
+        None
+    };
     // The published page already shows all of it, and has nothing to fetch.
     if interactive && !crate::request_answers::has_data(plan) {
         return Policy::Shell;
@@ -858,6 +860,19 @@ fn policy(plan: &Plan, routes: &RouteTables, sample: &str, config: Option<&Prepa
     if crate::admission::auth::declared(plan) || script && !interactive {
         return Policy::Refuse("Serve the published shell for client state or timers".into());
     }
+    let (runner, mut arms) = match checked.map(Ok).unwrap_or_else(select) {
+        Ok(pair) => pair,
+        Err(d) => return Policy::Refuse(d.message),
+    };
+    if interactive && crate::page_scroll::offset(plan) {
+        if let Ok(name) = crate::regions::route_name(&runner) {
+            let mut targets = crate::regions::RouteTargets::default();
+            targets.observe(plan, &runner);
+            arms.extend(targets.excluded(&name));
+        }
+    }
+    let mut selected = plan.selection();
+    selected.facts.route_arms = Some(arms).into();
     if !interactive && crate::tx_opt::has_cold_interactive_handlers(&selected) {
         return Policy::Refuse("Serve the published shell for a page with event handlers".into());
     }
