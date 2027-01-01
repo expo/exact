@@ -267,6 +267,7 @@ pub(super) fn unchecked(mut out: Outcome) -> Outcome {
 
 #[test]
 fn ios_update_checks_target_admission_even_when_the_build_has_a_length_reader() {
+    use contract_lower::{style_names::STYLE_NAMES, tags::AttrTarget};
     use exact_apple_tool::build::delivery::LinkedValues;
     use exact_schema::StyleId;
     let plan = |value| {
@@ -302,8 +303,15 @@ fn ios_update_checks_target_admission_even_when_the_build_has_a_length_reader() 
                 .is_empty()
             {
                 let why = check(&wire).unwrap_err();
+                let property = STYLE_NAMES
+                    .iter()
+                    .find_map(|&(name, _, ref target)| {
+                        matches!(target, AttrTarget::Styles([row]) if *row == id).then_some(name)
+                    })
+                    .map(str::to_owned)
+                    .unwrap_or_else(|| id.name().replace('_', "-"));
                 assert!(
-                    why.contains(&id.name().replace('_', "-")) && why.contains("View element"),
+                    why.contains(&format!("View element 0, {property} at offset ")),
                     "{id:?}: {why}"
                 );
                 refused += 1;
