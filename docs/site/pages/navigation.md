@@ -684,7 +684,42 @@ To link to a part of a page, give the part an `id`, as in `h2 "Install" id="inst
 
 Back and Forward within the same document use the reader's saved position instead of the part. A reload does too, unless the app reads `fragment(top(nav))`: it can then go to the part again.
 
-On the web, `scroll document` makes a screen's scroller the page itself: the window scrolls it, so Page Down works from the first moment and a phone's browser hides its toolbar. Around it, use `column` boxes with the height of the window, with `height="100%"`, `flex=1 min-height=0` or `position="absolute" inset=0`. A `header` before the scroller stays at the top. A box with `position="fixed"` can stand beside it too. Move any other box into the header or into the scroller, where `position="sticky"` with `bottom=0` pins it. A web app built with `--embed` can use the word when it also has `--history document`, and its offsets then begin where the app is mounted. While a screen with `navigationPresentation="modal"` is open over the page, the page keeps its place and does not scroll, and its rows stay up to date. That screen is at most as high as the window and scrolls what does not fit. On the other platforms the word changes nothing.
+On the web, `scroll document` makes a screen's scroller the page itself: the window scrolls it, so Page Down works from the first moment and a phone's browser hides its toolbar. Around it, use `column` boxes with the height of the window, with `height="100%"`, `flex=1 min-height=0` or `position="absolute" inset=0`. A `header` before the scroller stays at the top. A box with `position="fixed"` can stand beside it too. Move any other box into the header or into the scroller, where `position="sticky"` with `bottom=0` pins it. A web app built with `--embed` can use the word when it also has `--history document`, and its offsets then begin where the app is mounted. On the other platforms the word changes nothing.
+
+In a standalone web app, opening a screen with `navigationPresentation="modal"` over `scroll document` holds the window still. The modal is at most as high as the window and scrolls what does not fit. In an embedded app with `--history document`, the host can still scroll the window. When Close reveals the same `scroll document` page, the window stays where the reader last saw it. A wheel step during Back starts there too.
+
+Open `/compose` directly in the example below. Because `compose` is a child of `inbox`, the inbox is visible behind the modal. It takes no input, but a script can still scroll the list. With no earlier history entry to restore, Close keeps the list where the script left it. This applies to stacks without a split layout. If the inbox uses `scroll document`, Close keeps the window in place too.
+
+A list directly under the modal keeps its measured row heights and continues to fetch pictures just beyond the visible rows when the browser is idle. This works whether the list scrolls with the window or in its own box. In a hand-written stack, give the root and each page a `navigationKey`. Scroll down the inbox, open Compose, press Send and then close it. The new message appears at the end of the list and the same message stays in view.
+
+```contract
+routes nav:
+  inbox "/":
+    compose "/compose"
+
+component App:
+  state count = 400
+  action open(url: string):
+    nav = push(nav, url)
+  action send:
+    count = count + 1
+  action close:
+    nav = back(nav)
+  view:
+    view navigationKey=`${top(nav).id}` navigate=open position="relative":
+      for e in stack(nav) key=e.id:
+        if e.name == "inbox":
+          column navigationKey=`${e.id}`:
+            button "Compose" press=open("/compose")
+            list aria-label="Messages" virtualized=true height=400 estimated-item-height=40 overflow-y="auto":
+              for i in range(count) key=i:
+                row:
+                  text `Message ${i}` height=50
+        if e.name == "compose":
+          column navigationKey=`${e.id}` navigationPresentation="modal" position="fixed" inset=0:
+            button "Send" press=send
+            button "Close" press=close
+```
 
 Each path argument fills one segment. It cannot be empty, equal `.` or `..`, or contain `/`, `\` or NUL. Pass the original text to `path()`. For example, `"%2F"` becomes `%252F` in the address and comes back as the three characters `%2F`.
 
@@ -718,6 +753,85 @@ A "Next" button on a page can change the page in place. Both of these leave the 
 On the web, neither adds an entry to the browser's history, and nor does `reset` in an action. The address changes in place, so the browser's Back button skips the page that was there. A `link` that `navigate=follow` handles does add an entry, even where the new page takes the place of the one on top, and Back returns to the page with the link.
 
 Neither step tells a screen reader that the page is a different one. On iOS, VoiceOver stays where the button was and says nothing. Say it in a [live region](accessibility.md#announce-a-result) of the root component, outside the `outlet`, because a region on the page itself is new too. Set its text in the action that steps, as in `heard = "Message 3 of 12"`.
+
+### Replace a screen under the current one
+
+A draft can finish saving while another screen covers it. `replaceCovered(nav, visit, location)` changes the draft's screen where it is in the stack, so a swipe back shows the saved document from its start. Take the visit's ID, `top(nav).id`, when the save starts:
+
+```contract
+routes nav:
+  inbox "/" Inbox
+  draft "/draft" Draft
+  document "/documents/:id" Document
+  contact "/contact" Contact
+
+type Saved = { id: string }
+
+source upload(text: string) -> Saved:
+  url "https://mail.example/documents"
+  method "POST"
+  body json
+
+component App:
+  state draftVisit = -1
+  mutation saved as shape Saved
+    then showSaved
+  action save(text: string):
+    draftVisit = top(nav).id
+    send saved = upload(text)
+  action showSaved(reply: Saved):
+    nav = replaceCovered(nav, draftVisit, path("document", reply.id))
+  action follow(url: string):
+    nav = go(nav, url)
+  provide:
+    save = save
+  view:
+    main navigationKey=`${top(nav).id}` navigate=follow width="100%" height="100%" position="relative":
+      outlet
+
+component Inbox:
+  view:
+    column position="absolute" inset=0:
+      h1 "Inbox"
+      link "New draft" href=path("draft")
+
+component Draft:
+  inject:
+    save: action(string)
+  state text = ""
+  view:
+    column position="absolute" inset=0:
+      h1 "Draft"
+      input bind=text aria-label="Message"
+      button "Save" press=save(text)
+      link "Contact" href=path("contact")
+
+component Document(id: string):
+  view:
+    column position="absolute" inset=0:
+      h1 `Document ${id}`
+
+component Contact:
+  state note = ""
+  view:
+    column position="absolute" inset=0:
+      h1 "Contact"
+      input bind=note aria-label="Note"
+```
+
+The contact stays on screen with its note and its scroll position. The document gets the visit ID that `replace` would give it: another route, path parameter or `identity` query is a new visit.
+
+Only a visit under the top of the selected stack changes. Otherwise the router stays as it is:
+
+- The person went back from the draft. A later visit to `/draft` has another ID, so a late reply leaves it alone.
+- The draft is on top. Use `replace` for that case, as in `nav = top(nav).id == draftVisit ? replace(nav, url) : replaceCovered(nav, draftVisit, url)`.
+- The draft is in the stack of another tab.
+
+If no route matches the path and the app has no `notfound` route, `replaceCovered` and `replace` leave the router as it was. The other writes in the action still take effect. The first screen of a stack keeps its route or changes to a [peer](#change-a-filter-or-section) of its tab.
+
+On the web, the browser can change only the current history entry. The draft's entry keeps its old address until you return to it. For example, if the save returns `7`, Back from Contact opens `/documents/7` and corrects the address. This also works after a reload or a jump back from another site. If a second save replaces Document 7 with Document 8 while Contact is still open, Back opens `/documents/8`. Forward returns to the same visit to Contact. If the browser discards the history entry’s state and blocks tab storage, only the original address remains.
+
+If you change only the fragment, as in `nav = replaceCovered(nav, draftVisit, "/draft#saved")`, Back opens the same draft at its new address. A link to `/draft` still opens a draft.
 
 ### Change a filter or section
 
@@ -1229,7 +1343,7 @@ component Article:
 - `navigationSplit="collapsed"`, with which a page hides its own column, does not change `paneHidden`. The list is on screen only while neither hides it.
 - Only the first column can hide. On macOS, the main window and each named window remember the View menu choice for each split across launches. If your app calls `hidePane` or `showPane`, it must save that choice itself to keep it across launches. A window without a name starts with the list shown, as does each window on iPadOS.
 - The component in `empty` can ask `paneHidden(nav, "library")` and call `showPane`. It reads `nav` but cannot assign it.
-- On iOS, run `exact dev ios` with a CLI built from an Exact checkout, which [links the whole app](platforms/ios.md#link-the-whole-app-from-a-checkout), or build [a standalone `core` app](platforms/ios.md#build-the-app). The `exact dev ios` of an installed toolchain and stamped `exact build ios` builds refuse the three calls. Every iOS build refuses them in an app that draws a canvas or declares `surfaces` or `worlds`.
+- On iOS, run `exact dev ios` with a CLI built from an Exact checkout, which [links the whole app](platforms/ios.md#link-the-whole-app-from-a-checkout), or build [a standalone `core` app](platforms/ios.md#build-the-app). The `exact dev ios` of an installed toolchain and stamped `exact build ios` builds refuse the three calls. `exact check ios` refuses them in an app that uses a collection, draws a canvas from its `data/` crate or declares `worlds`.
 - Android, Linux, Windows and the web refuse the three calls (`route-split-target`).
 
 A covered or hidden page keeps its timers and requests running. To pause one of them, use [`visitVisible()`](contract.md#pause-while-a-page-is-covered).

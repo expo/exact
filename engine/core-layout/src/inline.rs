@@ -17,6 +17,8 @@ mod hyphens;
 pub use hyphens::{Divide, LabelBreaks, DIVIDES_WORDS};
 
 mod fragments;
+#[cfg(exact_run_room)]
+mod sides;
 use exact_core::layout_seam::driver::PlacedRuns;
 
 /// Session-local slot populated once by [`attach_shaper`] before the first layout turn.
@@ -122,17 +124,31 @@ impl InlineState {
 /// its element and after it at the end side (CSS 2.2 §8.6).
 #[cfg(exact_run_room)]
 fn run_box(plain: &Rc<BoxStyle>, run: &OwnedTextRun) -> Rc<BoxStyle> {
-    if run.room == [0.; 2] {
+    if run.placed == [0.; 2] && run.image.is_none() {
         return plain.clone();
     }
     let mut style = BoxStyle::clone(plain);
-    let [mut left, mut right] = run.room.map(LengthValue::Px);
+    if let Some((_, [width, height])) = run.image {
+        // A box without lines stands on the baseline (CSS 2.2 §10.8.1).
+        style.display = Display::InlineBlock;
+        style.size = [width, height].map(LengthValue::Px);
+    }
     if run.turned {
         style.writing.direction = Direction::Rtl;
-        (left, right) = (right, left);
     }
-    (style.padding[3], style.padding[1]) = (left, right);
+    [style.padding[3], style.padding[1]] = beside(run).map(LengthValue::Px);
     Rc::new(style)
+}
+
+/// The room at the left and right of a run in the lines, without the width of an image.
+#[cfg(exact_run_room)]
+fn beside(run: &OwnedTextRun) -> [f32; 2] {
+    let mut room = run.placed;
+    room[0] -= run.image.map_or(0., |(_, [width, _])| width);
+    if run.turned {
+        room.reverse();
+    }
+    room
 }
 
 fn default_balance_policy() -> exact_text::lines::BalancePolicy {
@@ -463,9 +479,26 @@ fn font_style(font: FontSize, typo: &TypographyRows, lang: Lang) -> TextStyle {
     }
 }
 
+/// The text of a run in the engine's lines, where an image takes one byte. As it collapses, the box
+/// of the image has no line.
+fn laid_text(run: &OwnedTextRun) -> &str {
+    match run.image {
+        Some(_) => " ",
+        None => &run.text,
+    }
+}
+
 /// Build a `TextStyle` for one styled span inside a multi-run Tier-2 paragraph. The core has
 /// given the run what it inherits, so an unset property here is its initial value.
 fn run_text_style(base: &TextStyle, run: &OwnedTextRun, lang: Lang) -> TextStyle {
+    if run.image.is_some() {
+        // Whether a line can break beside it is up to the paragraph (CSS Text 3 §5.1). A layout is
+        // kept when only the text style of the elements around an image changes.
+        return TextStyle {
+            white_space: WhiteSpace::Normal,
+            ..base.clone()
+        };
+    }
     let size = run.size;
     let font = if run.face.family != 0 || run.face.slant != 0 {
         face_font_id(run.face, size)
@@ -1094,8 +1127,8 @@ impl CoreLayoutDriver {
             self.job
                 .txn_set_shared_style(child, run_box(&inline.inline_box, run));
             let divided = divided.as_mut().and_then(Iterator::next);
-            if self.job.tree().text(child) != divided.as_ref().unwrap_or(&run.text) {
-                let wanted = divided.unwrap_or_else(|| run.text.clone());
+            if self.job.tree().text(child) != divided.as_deref().unwrap_or(laid_text(run)) {
+                let wanted = divided.unwrap_or_else(|| laid_text(run).into());
                 self.job.txn_set_text(child, wanted);
             }
         }
@@ -1303,7 +1336,7 @@ impl CoreLayoutDriver {
             run_styles.reserve_exact(runs.len());
             for run in runs.iter() {
                 let start = owned_source.len();
-                owned_source.push_str(&run.text);
+                owned_source.push_str(laid_text(run));
                 run_styles.push(RunPresentation {
                     range: start..owned_source.len(),
                     size: run.size,
@@ -1349,11 +1382,17 @@ impl CoreLayoutDriver {
                 ellipsis.as_ref(),
             )
         };
+        #[cfg(exact_run_room)]
+        let settled = |records: &[LineRecord]| self.settled(id, records);
+        #[cfg(not(exact_run_room))]
+        let settled = |_: &[LineRecord]| None::<Vec<LineRecord>>;
         Some(match (fitted, added) {
             (Some(records), _) => encode(records),
-            (None, None) => self.job.with_lines(lines_id?, encode),
+            (None, None) => self.job.with_lines(lines_id?, |records| {
+                encode(settled(records).as_deref().unwrap_or(records))
+            }),
             (None, Some(added)) => self.job.with_lines(lines_id?, |records| {
-                let mut records = records.to_vec();
+                let mut records = settled(records).unwrap_or_else(|| records.to_vec());
                 added.take_out(&mut records);
                 encode(&records)
             }),

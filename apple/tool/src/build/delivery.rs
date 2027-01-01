@@ -362,6 +362,7 @@ pub fn ios_needs(plan: &exact_plan::Plan) -> std::collections::BTreeSet<String> 
         .map(|kind| format!("{PLACED_KIND}{kind}"));
     let routes = route_settings(plan);
     let screen = selection::screen_turn(plan).then(|| SCREEN_TURN.to_owned());
+    let models = exact_plan_analysis::arguments::model_call(plan, "ios", |_, _| Ok(()));
     let controls = exact_core_plan::native_controls(plan).map(|kind| match kind {
         "handlers.swipe-toggle" => SWIPE_TOGGLES.to_owned(),
         _ => format!("{CONTROL}{kind}"),
@@ -374,6 +375,7 @@ pub fn ios_needs(plan: &exact_plan::Plan) -> std::collections::BTreeSet<String> 
         .chain(selection::glass_availability(plan).then(|| GLASS_AVAILABILITY.to_owned()))
         .chain(selection::menu_pictures(plan).then(|| MENU_PICTURES.into()))
         .chain(screen)
+        .chain((models != Ok(None)).then(|| WORLD_MODELS.into()))
         .chain(controls)
         .chain(
             exact_apple_stamp::classify::unlinked_template(plan).map(|_| SHARE_TEMPLATE.to_owned()),
@@ -463,6 +465,7 @@ const SCREEN_TURN: &str = "host.ios.v1.screen_turn";
 const CONFIRM_LEAVE: &str = "host.ios.v1.confirm_leave";
 const DELIVERY_REFUSALS: &str = "host.ios.v1.delivery-refusals";
 const SWIPE_TOGGLES: &str = "host.ios.v1.swipe_toggles";
+const WORLD_MODELS: &str = "host.ios.v1.world_models";
 const FRAME_COUNTS: &str = "host.ios.v1.frame_counts";
 const PLACED_KIND: &str = "host.ios.v1.placed:";
 
@@ -572,6 +575,9 @@ pub fn check_ios_update(
         && prior.is_some_and(|plan| plan.declared_defaults().is_empty())
     {
         return Err("The first field default needs a new iOS build with the field-default reader. Ship that build before this update.".into());
+    }
+    if needs.contains(WORLD_MODELS) && !listed.contains(WORLD_MODELS) {
+        return Err(format!("The update uses loadModel or unloadModel. Ship a binary with game model support. {COPY}"));
     }
     if needs.contains(CONFIRM_LEAVE) && !listed.contains(CONFIRM_LEAVE) {
         return Err(format!(
@@ -938,10 +944,12 @@ pub fn target_archive(plan: &CoreArchivePlan) -> Result<PathBuf> {
 #[derive(Clone, Copy)]
 pub(super) struct AccountArchive<'a> {
     pub app_modules: bool,
+    pub uniform: bool,
     pub opening_display: bool,
     pub app_socket: bool,
     pub app_code: bool,
     pub app_http: bool,
+    pub picture_cache: bool,
     pub app_services: exact_library_build::ServicesNeed,
     pub restoration_state: bool,
     pub catalogue: &'a str,
@@ -1080,6 +1088,7 @@ fn archive_variant(
             account.is_some_and(|a| a.archive.root_settings),
             "-settings",
         ),
+        (account.is_some_and(|a| a.picture_cache), "-pictures"),
         (account.is_some_and(|a| a.restoration_state), "-restore"),
         (account.is_some_and(|a| a.archive.wall_clock), "-clock"),
         (account.is_some_and(|a| a.archive.page), "-page"),
@@ -1163,6 +1172,7 @@ fn archive_variant(
             account.is_some_and(|a| a.origin.account_windows),
             "-windows",
         ),
+        (account.is_some_and(|a| a.uniform), "-uniform"),
         (account.is_some_and(|a| a.app_code), "-app-code"),
         (
             account.is_some_and(|a| a.app_code && a.app_http),
@@ -1256,6 +1266,7 @@ fn archive_variant(
             (account.live_options, "exact_live_options"),
             (account.search_tokens, "exact_search_tokens"),
             (account.archive.root_settings, "exact_root_settings"),
+            (account.picture_cache, "exact_picture_cache"),
             (account.restoration_state, "exact_restoration_state"),
             (account.archive.wall_clock, "exact_wall_clock"),
             (
@@ -1295,6 +1306,7 @@ fn archive_variant(
             (account.archive.list_selection, "exact_list_selection"),
             (account.archive.list_primary, "exact_list_primary"),
             (account.archive.geometry, "exact_geometry_observers"),
+            (account.uniform, origin_product::TEXT),
             (account.app_code, "exact_app_library"),
             (account.app_code && account.app_http, "exact_app_http"),
         ]));
@@ -1308,6 +1320,7 @@ fn archive_variant(
             (account.app_modules, "account-modules"),
             (app.account_files, "account-files"),
             (app.account_windows, "windows"),
+            (account.uniform, origin_product::UNIFORM),
             (app.account_sources && !app.account_files, "app-sources"),
         ]) {
             args.extend(strings(&["--features", feature]));

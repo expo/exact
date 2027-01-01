@@ -178,7 +178,12 @@ struct State {
     #[cfg(not(exact_core_product))]
     sent: Option<Box<BTreeMap<u32, (u64, Vec<Value>)>>>,
     last_turn_reset: bool,
-    #[cfg(any(not(exact_core_product), exact_host_appkit, exact_key_routes))]
+    #[cfg(any(
+        not(exact_core_product),
+        exact_host_appkit,
+        exact_key_routes,
+        exact_pointer_capture
+    ))]
     stopped_key: bool,
     timers: Vec<timers::TimerSlot>,
     /// Each mounted framed instance's own timers (`component_def_timers`).
@@ -267,6 +272,15 @@ impl State {
         crate::baked::row_literals::<SELECT>(self.no_grid).filter(|_| plan.theme.is_empty())
     }
 
+    /// Only a plan with a carried column has live times, so no other product links their code.
+    fn live_times<const SELECT: u32>(&self) -> Option<&crate::live_time::LiveTimes> {
+        if SELECT & crate::CARRIED != 0 {
+            self.live_times.as_deref()
+        } else {
+            None
+        }
+    }
+
     fn columns<const SELECT: u32>(&self) -> Option<&'static crate::ColumnLink> {
         if SELECT & crate::CARRIED != 0 {
             self.columns
@@ -307,7 +321,7 @@ pub struct Session<const DATA: bool = true, const SELECT: u32 = { u32::MAX }> {
     mounted: Sites,
     pending_views: Option<Box<geometry::PendingViews>>,
     #[cfg(all(exact_kept_mutations, not(exact_core_no_std)))]
-    kept_mutations: kept_mutations::Local,
+    kept_mutations: Box<kept_mutations::Local>,
     journal: Vec<String>,
     now_ms: f64,
 }
@@ -484,7 +498,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                     ));
                 }
             }
-            s.invoke_input(action, &args, context)
+            s.invoke_event(action, &args, context, kind)
         })
     }
 
@@ -1006,7 +1020,12 @@ fn install<const DATA: bool, const SELECT: u32>(
         }
         None => (Vec::new(), Vec::new(), None, None),
     };
-    #[cfg(any(not(exact_core_product), exact_host_appkit, exact_key_routes))]
+    #[cfg(any(
+        not(exact_core_product),
+        exact_host_appkit,
+        exact_key_routes,
+        exact_pointer_capture
+    ))]
     {
         state.stopped_key = false;
     }
@@ -1026,7 +1045,12 @@ fn install<const DATA: bool, const SELECT: u32>(
             state.commands.push((name, sent));
             continue;
         }
-        #[cfg(any(not(exact_core_product), exact_host_appkit, exact_key_routes))]
+        #[cfg(any(
+            not(exact_core_product),
+            exact_host_appkit,
+            exact_key_routes,
+            exact_pointer_capture
+        ))]
         if name == "stopPropagation" {
             state.stopped_key = true;
             continue;

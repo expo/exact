@@ -7,7 +7,11 @@
 //! - `ParsedDesignCache`: parsed `Arc<exact_forma::Design>` keyed by SHA-256 of `.forma` bytes.
 //! - `DataCache`: raw UTF-8 `Arc<str>` for static `data ... from "..."` files keyed by
 //!   `(canonical_path, sha256(bytes))`.
-//! - Bounded LRU eviction (`MAX_CACHE_ENTRIES = 1,024`) so long-running `exact dev` and
+//! - `Scripts`: the imports, exports, grants and native calls of each TypeScript file that
+//!   `app.ts` reaches. A file is read again unless its size, its times and its identity are as they
+//!   were, and parsed again only if its text changed. It is dropped after eight walks that did
+//!   not reach it, and no number of files limits it.
+//! - Elsewhere, bounded LRU eviction (`MAX_CACHE_ENTRIES = 1,024`) so long-running `exact dev` and
 //!   `exact dev-preflight` sessions keep bounded memory with zero process-wide state (`P12`).
 //!
 //! The session also keeps one plan and the inputs needed to validate it.
@@ -31,6 +35,7 @@ pub(crate) struct LoweredKey {
     pub(crate) host: Option<String>,
     pub(crate) web_target: bool,
     pub(crate) web_mounted_references: bool,
+    pub(crate) spaced_views: bool,
     pub(crate) declared_views: std::collections::BTreeMap<String, contract_lower::DeclaredView>,
 }
 
@@ -86,6 +91,10 @@ pub struct CacheStats {
     pub data_misses: u64,
     /// Number of builds that reused the last lowered plan.
     pub plan_hits: u64,
+    /// Number of TypeScript files read for the imports of `app.ts`.
+    pub script_reads: u64,
+    /// Number of those files that were parsed.
+    pub script_parses: u64,
 }
 
 /// Caches owned by one [`crate::CompileSession`] (`P12`).
@@ -96,18 +105,62 @@ pub struct SessionCache {
     designs: HashMap<[u8; 32], Entry<Arc<forma::Design>>>,
     data: HashMap<(PathBuf, [u8; 32]), Entry<Arc<str>>>,
     pub(crate) lowered: Option<Arc<Lowered>>,
+    #[cfg(feature = "ts-imports")]
+    pub(crate) scripts: crate::sources::scripts::Scripts,
     stats: CacheStats,
+}
+
+impl crate::CompileSession {
+    /// A web build collects warnings, so it cannot use an earlier lowered plan.
+    /// Keep the most recent parses that fit and report their authored view nodes.
+    pub fn trim_for_web_publication(&mut self) -> usize {
+        const LIMIT: usize = 16_384;
+        self.cache.lowered = None;
+        let files = &mut self.cache.files;
+        let mut recent: Vec<_> = files.values().collect();
+        recent.sort_unstable_by_key(|entry| std::cmp::Reverse(entry.last_used));
+        let mut remaining = LIMIT;
+        let mut discard = std::collections::HashSet::new();
+        for entry in recent {
+            let file = &entry.value.file;
+            let nodes = file
+                .components
+                .iter()
+                .chain(&file.members)
+                .flat_map(|component| contract_syntax::Node::walk(&component.view))
+                .take(remaining + 1)
+                .count();
+            if nodes > remaining {
+                discard.insert(entry.last_used);
+            } else {
+                remaining -= nodes;
+            }
+        }
+        files.retain(|_, entry| !discard.contains(&entry.last_used));
+        LIMIT - remaining
+    }
 }
 
 impl SessionCache {
     /// Snapshot of hit/miss counters for this session.
     pub fn stats(&self) -> CacheStats {
-        self.stats
+        CacheStats {
+            #[cfg(feature = "ts-imports")]
+            script_reads: self.scripts.reads,
+            #[cfg(feature = "ts-imports")]
+            script_parses: self.scripts.parses,
+            ..self.stats
+        }
     }
 
     /// Reset hit/miss counters (useful between warm-edit benchmark turns).
     pub fn reset_stats(&mut self) {
         self.stats = CacheStats::default();
+        #[cfg(feature = "ts-imports")]
+        {
+            self.scripts.reads = 0;
+            self.scripts.parses = 0;
+        }
     }
 
     /// A cache that holds only this one's lowered plan, for a compile that can be dropped.
@@ -130,6 +183,8 @@ impl SessionCache {
         self.designs.clear();
         self.data.clear();
         self.lowered = None;
+        #[cfg(feature = "ts-imports")]
+        self.scripts.clear();
     }
 
     pub(crate) fn reuse_lowered(&mut self, file: &File, key: &LoweredKey) -> Option<&Lowered> {
@@ -344,4 +399,30 @@ component App:
         assert_eq!(plan.str(plan.routes[1].detents), stops);
         assert_eq!(session.cache_stats().plan_hits, hits);
     }
+}
+
+#[test]
+fn web_publication_keeps_recent_parses_within_a_view_budget() {
+    let mut session = crate::CompileSession::new();
+    let mut load = session.cache.file_load();
+    let mut remember = |path: &str, nodes| {
+        let text = format!(
+            "component Screen:\n  view:\n    column:\n{}",
+            "      text \"Loading\"\n".repeat(nodes),
+        );
+        session
+            .cache
+            .parse_unit(&mut load, Path::new(path), &text, 0)
+            .ok()
+            .unwrap();
+    };
+    remember("first.contract", 9_000);
+    remember("last.contract", 9_000);
+    remember("oversized.contract", 17_000);
+    assert_eq!(session.trim_for_web_publication(), 9_001);
+    let files = &session.cache.files;
+    assert_eq!(files.len(), 1);
+    assert!(files
+        .keys()
+        .any(|(path, _)| path == Path::new("last.contract")));
 }

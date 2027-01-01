@@ -114,6 +114,7 @@ impl SwiftHooks {
         self.recycled_glass_groups = self.ordered_materials
             && self.row_recycle
             && (reloadable || selection::native_property(plan, &[PropId::GlassGroup]));
+        self.popover_toggle = reloadable || selection::popover_toggle(plan);
         self.alert_default = reloadable || selection::alert_default(plan);
         self.shortcut_only = reloadable
             || exact_core_plan::native_tables::plan_uses_menu_placement(plan, "shortcut");
@@ -488,6 +489,7 @@ impl SwiftHooks {
             || selection::listens(plan, exact_plan::EventKind::Hover);
         self.hover_pointer = shared || super::super::hover_look::pointer(plan);
         self.pointer_events = shared || exact_core_plan::pointer_events(plan);
+        self.down_capture = shared || plan.captures_down();
         self.pointer_samples = shared || plan.names_samples();
         self.touch_facts = shared || plan.reads_touch_facts();
         self.context_events = shared || selection::context_events(plan);

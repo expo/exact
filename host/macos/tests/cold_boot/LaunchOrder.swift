@@ -31,6 +31,7 @@ let macosCanHideButtons = true
 let macosHasHiddenTitle = false
 let macosHasWindowBackground = false
 let macosUsesOrigin = false
+let macosHasSharedApp = false
 let macosIsUniform = false
 let macosHasMultiWindow = false
 let macOpensStore = false
@@ -133,7 +134,7 @@ struct MacBackground {
   func reset() {}
   func painted(_ layer: CALayer?) {}
 }
-struct ExactScenePaint {}
+struct ExactScenePaint { var background_light: UInt32 = 0, background_dark: UInt32 = 0 }
 struct MacPaintedSelection {}
 extension SceneTextView {
   var paintsSelection: Bool { false }

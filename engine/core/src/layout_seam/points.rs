@@ -46,6 +46,17 @@ fn without_system_border(style: &ComputedStyle) -> bool {
     cfg!(exact_host_appkit) && (style.appearance == PLAIN || style.content_sized_field())
 }
 
+/// An element in a paragraph with room at its left and right.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct RunElement {
+    pub runs: core::ops::Range<usize>,
+    pub room: [f32; 2],
+    /// It goes from right to left.
+    pub turned: bool,
+    /// The runs whose `placed` has the room at its start and at its end.
+    pub at: [usize; 2],
+}
+
 /// Owned styled run stored on a multi-run Tier-1 measured leaf (LLP 1186.005 D1).
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct OwnedTextRun {
@@ -65,8 +76,17 @@ pub struct OwnedTextRun {
     pub language: crate::style_ir::Language,
     /// Points before and after the text, which the padding of the elements around it adds.
     pub room: [f32; 2],
-    /// `room` begins at the right.
+    /// `room` in Exact's own lines.
+    pub placed: [f32; 2],
+    /// `placed` begins at the right.
     pub turned: bool,
+    /// The elements that start with this run and have room beside them.
+    pub elements: alloc::vec::Vec<RunElement>,
+    /// An image, with its width and height, for the lines that Exact breaks. `room` has the width
+    /// too, for a host that measures the image as a letter.
+    pub image: Option<(SlotId, [f32; 2])>,
+    /// An element without any text in it. Only the lines that Exact breaks have its room.
+    pub textless: bool,
     /// The size in 1/64 px and the line height it was authored with, for a paragraph that shrinks.
     #[cfg(exact_text_fit)]
     pub own: (i32, crate::style_ir::named::FontStart),
@@ -208,8 +228,11 @@ impl PlatformText {
         let displayed: &[alloc::string::String] = &[];
         #[cfg(exact_run_room)]
         let with_room: Vec<alloc::string::String>;
+        // Every question looks through all pieces of its paragraph.
         #[cfg(exact_run_room)]
-        let displayed: &[alloc::string::String] = if runs.iter().any(|r| r.room != [0.; 2]) {
+        let room = (runs.iter()).fold(0, |any, r| any | r.room[0].to_bits() | r.room[1].to_bits());
+        #[cfg(exact_run_room)]
+        let displayed: &[alloc::string::String] = if room != 0 {
             let no_words = runs.iter().all(|r| collapses(&r.text, r.whitespace));
             let shown = |(i, r): (usize, &OwnedTextRun)| {
                 let text = displayed.get(i).unwrap_or(&r.text);

@@ -3977,8 +3977,11 @@ gives and pass its name. An operation or a stream in `linux/lib.rs` or
 [read a stream of `bytes`](#read-a-stream-in-appts).
 
 A provider in Rust can [send a stream](#send-a-stream-from-rust) on iOS, macOS,
-Android, Linux and Windows, and not on the web. Views, published values and
-`present` operations need a provider in the host’s own folder on every host.
+Android, Linux and Windows. On the web it has no threads, but
+[its calls can send](#add-a-stream). Views, published values and `present`
+operations need a provider in the host’s own folder. Linux refuses published
+values there too. Windows refuses all three, except for `startListening()` of the
+installed `global-pointer` module.
 
 The build needs [Rust](https://rustup.rs) and the target
 `aarch64-apple-ios`, `aarch64-apple-ios-sim` for the simulator,
@@ -4242,10 +4245,11 @@ export function implementation() {
 #### Add a stream
 
 A module with a `stream` can run in Rust on the web too. The provider has no
-threads there, so it sends only while one of its calls runs: from the function
-that opens the stream, or from a later call through a `Sender` that it kept. The
-page gets the values when that call returns. This module counts, and tells each
-reader the new total:
+threads there, so its calls send the values: the function that opens the
+stream, or a later call through a `Sender` that the provider kept. When the page
+closes a stream, its `on_close` hook can also send to another open stream. The
+page gets the values when that call or close returns. This module counts, and
+tells each reader the new total:
 
 ```text
 module:
@@ -4661,8 +4665,8 @@ component App:
 
 On iOS, macOS, Android, Linux, Windows and the web, `app.ts` can read a stream of the app’s own module with
 `for await`. The values can be `bytes`, or records with `bytes` in them, which
-Contract cannot hold. On iOS and macOS, use a standalone app without collections
-or `dataActor`. On Android use an app without `dataActor`.
+Contract cannot hold. On iOS and macOS, use a standalone app without collections.
+On Android use an app without `dataActor`.
 
 Declare the packets in `modules/link/module.contract` and put the Rust provider
 in `modules/link/rust/lib.rs`. List `"local/link"` in `packages` in `app.json`.
@@ -4826,6 +4830,27 @@ The function goes on after the page has the value. When it returns, the resource
 keeps the last one. It fails if it throws, or returns before the first `yield`.
 When the resource closes or its arguments change, its streams close too.
 
+In a standalone macOS app or iOS development app without collections, the
+reader can share TypeScript state with other calls. For the example above,
+add `dataActor` to `app.json` and list the functions that share the state.
+
+```json
+{
+  "app": { "id": "dev.exact.link", "name": "Link" },
+  "packages": ["local/link"],
+  "dataActor": { "scope": "session-reset", "sources": ["received"] }
+}
+```
+
+Each call to `received` opens its own subscription. Keep the connection in
+the Rust provider and use `sender.on_close` to unsubscribe just that reader.
+Start the loop before the first `await`, as `received` does, and the
+subscription ends as soon as its reader closes. Any call in the shared state
+can have opened a later one, so while another call waits or reads on, it can
+stay open until the next value after its reader closes.
+On sign-out, reset navigation to discard the shared state and close all its
+subscriptions. Closing the window also ends the session.
+
 On the web, Exact aborts the module read before it calls `return()` on the iterator.
 Use `finally` for cleanup in `app.ts`. If the generator awaits something else,
 its `finally` block can wait until that promise settles. In the provider, pass
@@ -4836,9 +4861,8 @@ to run `finally` at a `yield` or while awaiting a module reply. Keep that cleanu
 synchronous. Use `sender.on_close` in the Rust provider to unsubscribe. A
 `lossless(8)` sender can queue eight more packets while the loop holds one.
 
-A resource with `pages` and a function that an action calls with `send` take one
-answer. Everywhere else, each resource has an iterator of its own. See
-[a list whose rows each follow a stream](#follow-a-stream-in-each-row).
+A function that an action calls with `send` takes one answer. A resource can
+have one iterator [for each row or each page](#follow-a-stream-in-each-row).
 
 In `exact test`, give the loop its packets with
 [`answer events`](https://github.com/expo/exact/blob/main/docs/site/pages/testing.md#answer-a-stream)
@@ -4902,6 +4926,58 @@ test "A row that leaves ends its stream":
   tap "leave-birds"
   clock +100
   expect text "size-trees" == "trees: 4"
+  expect sent packets times == 2
+```
+
+**Keep each page live.** A resource with `pages` opens an iterator for each
+page you load. For example, suppose the workspace has two log pages, each
+with a stream of revision numbers. With the [packet provider](#read-a-stream-in-appts)
+above, use the first byte as the revision and the room as the page address.
+
+```ts
+import { packets } from "local/link";
+
+export async function* revisions(workspace: string, cursor: string | null) {
+  const part = cursor ?? "recent";
+  for await (const { body } of packets({ room: workspace + "/" + part })) {
+    yield { label: part + " " + body[0], next: cursor === null ? "older" : null };
+  }
+}
+```
+
+```contract
+type Batch = { label: string, next: string? }
+component App:
+  resource log = revisions("notes", cursor)
+    pages cursor: string
+    next batch => batch.next
+    limit 2
+    as shape Batch
+  action older:
+    more log
+  view:
+    column:
+      text log.map(p => p.label).join(", ") testId="log"
+      button "Older" press=older testId="older"
+```
+
+A new value replaces just its page while the next token stays the same.
+When it changes, Exact closes the later streams and asks for those pages
+again in order. Each old page stays visible until its replacement arrives.
+A `null` token removes all later pages at once. A failed stream keeps its
+last value. Use `failure(log)` for the first page and `failureMore(log)` for
+a later one. The message names the page, counting from 1. `retry log` opens
+the failed page again.
+
+```contract-test
+test "Both pages stay live":
+  answer events "packets" with [at 0 {"room":"any","body":"KQ=="}, at 100 {"room":"any","body":"Kg=="}]
+  expect text "log" == "recent 41"
+  tap "older"
+  expect text "log" == "recent 41, older 41"
+  clock +100
+  expect text "log" == "recent 42, older 42"
+  expect sent packets.0.room == "notes/older"
   expect sent packets times == 2
 ```
 
@@ -5045,9 +5121,16 @@ adds it. Declare this one in the manifest of the module `glance` and in the app'
 </service>
 ```
 
-A library can write `tools:node="merge"`, which is the default, and
-`tools:ignore` and `tools:targetApi`, which only lint reads. The build refuses
-any other `tools:` attribute of a library and names its element.
+On an element that needs your approval, a library can write
+`tools:node="merge"`, which is the default, and `tools:ignore` and
+`tools:targetApi`, which only lint reads. A library can also mark a permission
+for removal with a `<uses-permission>` that has only `android:name` and
+`tools:node="remove"`, besides those lint attributes. Exact ignores that
+marker. If another library requests the same permission, you still approve or
+remove that request.
+
+If you keep an element with any other `tools:` attribute, the build refuses it
+and names the element.
 
 AndroidX declares a permission under `${applicationId}` with the protection
 level `signature`. Only your app can hold it. Copy the `<permission>` element.
@@ -5169,11 +5252,27 @@ condition, such as `<1>JsonAdapter`. The build leaves out these rules:
   that renames classes, and Exact renames no class.
 - `LineNumberTable`, `SourceFile` or a name that is no attribute in
   `-keepattributes`. R8 keeps line numbers without a rule.
+- An option that lets R8 change more, that serves renamed classes or that R8
+  ignores, such as `-allowaccessmodification`, `-adaptresourcefilenames` or
+  `-dontpreverify`.
 
-`assets/ExactKeep.json` in the APK lists the rules of the last three kinds.
+`assets/ExactKeep.json` in the APK lists the rules of all kinds but the first.
 
-Exact refuses an app-wide switch, a file include or a request to write
-output and reports the archive, file and line. It also refuses
+Use `-dontwarn` for a class that the library refers to and an app can do
+without. Name the class or its package.
+
+```proguard
+-dontwarn org.codehaus.mojo.animal_sniffer.*
+```
+
+A `-dontwarn` without a name, or for `**`, covers every class that is missing
+from the library’s own code. The build still stops when other code of the app
+refers to a missing class.
+
+Exact refuses a switch that turns off shrinking, optimization or the checks
+for the whole app, such as `-dontoptimize` or `-ignorewarnings`. It also
+refuses a file include or a request to write output. The message names the
+archive, file and line. It also refuses
 `-keepattributes` with `SourceDebugExtension`, `LocalVariableTable`,
 `LocalVariableTypeTable` or `StackMapTable`, or with a pattern that matches
 one of them, such as `*`. Remove that option from the library’s consumer
@@ -6564,11 +6663,13 @@ class ItemEntry {
 export const roster = { "item-entry": { view: ItemEntry } }
 ```
 
-After the page opens, it fetches the code of the app's own modules when it is
-idle, so a page that goes offline later can still show their views and call
-their operations. If the connection is lost before that, the view shows
-“View unavailable. Retry”. Load a file that the module fetches itself, such as
-a font or a WebAssembly binary, before the person needs it offline.
+When the page mounts, it waits up to two seconds for idle time before
+fetching the code of the app's own modules. A view or a call that needs a
+module sooner starts the download at once. Once the code arrives, the page
+can show the view or make the call offline. If the connection is lost
+before that, the view shows “View unavailable. Retry”. Load a file that
+the module fetches itself, such as a font or a WebAssembly binary, before
+the person needs it offline.
 
 A view also shows “View unavailable. Retry” when its `constructor` or
 `setProps` throws. Each time a view shows it, the browser console has the
@@ -8400,9 +8501,9 @@ call. For live registration, enable push on the app identifier and sign
 with a matching profile.
 
 The app must select the module: mount its view, call one of its operations or
-add `"link": ["local/<slug>"]` to `app.json`. Omit collections, Canvas drawers
-in `data/`, `surfaces`, `worlds` and `@exact/shader` canvases. With any of
-them, `exact check ios` refuses the requirement of a selected module.
+add `"link": ["local/<slug>"]` to `app.json`. Omit collections, `worlds` and
+Canvas drawers in `data/`. With any of them, `exact check ios` refuses the
+requirement of a selected module.
 
 Prebuilt hosts, other platforms and Rust providers cannot use this callback.
 If the app also ships on another platform, [use the module on iOS
@@ -9450,8 +9551,8 @@ an operation from a previous process. The receiving activity, scene or
 window owns the navigation.
 
 For **Spotlight results** in a standalone iOS or macOS app without
-collections (and on iOS, without Canvas drawers in `data/`, `surfaces`
-or `worlds`), let one Swift provider map the selected item to a route.
+collections (and on iOS, without `worlds` or Canvas drawers in `data/`),
+let one Swift provider map the selected item to a route.
 Add `requires app.spotlight` to its `module.contract` and include
 `"app.spotlight"` in the app's `grants`. Only one module in the app can
 require this grant.

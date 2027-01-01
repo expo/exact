@@ -32,6 +32,8 @@ mod inline;
 mod native;
 mod palette;
 pub use inline::{fill_inline, Run};
+#[cfg(any(feature = "line-looks", feature = "desktop"))]
+pub use palette::LineLook;
 pub use palette::{Contrast, Desktop, Palette, Tone};
 mod offsets;
 #[cfg(feature = "pages")]
@@ -52,7 +54,7 @@ pub(crate) use video::video_keys;
 #[cfg(feature = "desktop-video")]
 pub use video::VideoBox;
 mod words;
-use face::face;
+use face::{destination, face};
 #[cfg(feature = "native-fields")]
 pub use fields::{bullets, field_content};
 #[cfg(feature = "glass")]
@@ -75,7 +77,7 @@ use solid::{boxed, corners, has_own_box, solid};
 pub(crate) use words::field_value;
 #[cfg(test)]
 use words::wrapped_for_paint;
-pub use words::{button_symbol, label, single_caption};
+pub use words::{button_symbol, label, named_apart, read_apart, single_caption};
 use words::{field_tail, lines, text_scale};
 
 /// The display's ground and ink, and the pair a disabled control is drawn in.
@@ -94,11 +96,8 @@ const CONTROL_RADII: Radii = [(3, 3); 4];
 const FIELD_PAD: i32 = 3;
 
 pub(crate) fn text_action(kind: Kind, meta: Option<&TerminalNodeMeta>) -> bool {
-    let presses = || meta.is_some_and(|m| m.has_press);
-    kind == Kind::Box && presses()
-        || cfg!(feature = "text-links")
-            && matches!(kind, Kind::Text | Kind::Box)
-            && (presses() || meta.is_some_and(|m| m.href.is_some()))
+    matches!(kind, Kind::Text | Kind::Box)
+        && meta.is_some_and(|m| m.has_press || cfg!(feature = "text-links") && m.href.is_some())
 }
 
 #[cfg(feature = "app-surfaces")]
@@ -689,13 +688,8 @@ impl Effect {
 }
 
 mod paint_scene;
+pub use paint_scene::part_of_source;
 pub(crate) use paint_scene::*;
-
-/// The open dialogs' nodes, in the order they were opened.
-pub(crate) fn open_dialogs(companion: &TerminalCompanion) -> impl Iterator<Item = u32> + '_ {
-    let open = companion.open_modals.iter();
-    open.filter_map(|id| companion.dialog(id))
-}
 
 #[allow(clippy::too_many_arguments)]
 fn node<'scene, const HARDWARE: bool>(
@@ -890,6 +884,15 @@ fn node<'scene, const HARDWARE: bool>(
             finish::<HARDWARE>(&mut out.frame, batch, native);
             native.turn(&mut out.frame);
         }
+    }
+    #[cfg(windows)]
+    if alpha != 0
+        && (kind.drawn_by_role()
+            || matches!(kind, Kind::Pressable | Kind::Svg)
+            || source.is_some()
+            || alpha == 255 && own.is_some_and(|p| p.background_light & 255 == 255))
+    {
+        native.cover_selection(grid.rect(rect.intersect(from.clip.rect)));
     }
     if let Some(paint) = own {
         if cfg!(feature = "smooth-pictures") && picture.is_some() && widths == [0; 4] {
@@ -1167,11 +1170,12 @@ fn node<'scene, const HARDWARE: bool>(
                 out.visited += joined.as_ref().map_or(0, |p| p.visited);
             }
             composed = joined.is_some() || shapes && !item.children.is_empty();
-            #[cfg(feature = "frames")]
+            #[cfg(feature = "line-looks")]
             if let Some(text) = flat.filter(|_| shapes) {
-                joined = inline::inked(view, id, text, palette, faded(label_ink(), alpha));
+                let colours = (palette, faded(label_ink(), alpha));
+                joined = inline::inked(view, id, text, white_space, colours);
             }
-            if let Some(text) = flat.or_else(|| joined.as_ref().map(|p| p.text.as_str())) {
+            if let Some(text) = joined.as_ref().map(|p| p.text.as_str()).or(flat) {
                 let runs = joined.as_ref().map_or(&[][..], |p| p.runs.as_slice());
                 let label = Label {
                     id,
@@ -1423,11 +1427,6 @@ fn node<'scene, const HARDWARE: bool>(
         finish::<HARDWARE>(&mut out.frame, batch, native);
         posed::close(layer, out, native);
     }
-}
-
-fn destination(rect: Rect, fit: u32, iw: f64, ih: f64) -> Rect {
-    let [x, y, w, h] = crate::frame::image_box(fit, rect.w, rect.h, iw, ih).map(|n| n as f32);
-    Rect::snap(rect.x as f32 + x, rect.y as f32 + y, w, h)
 }
 
 #[cfg(any(feature = "native-fields", feature = "desktop-video"))]

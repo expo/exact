@@ -848,7 +848,7 @@ impl<'a> Lowerer<'a> {
             let mut view = std::borrow::Cow::Borrowed(c.view.as_slice());
             if def.context.a11y_merged {
                 crate::a11y_merge::mark_merged_view(view.to_mut(), c.span)?;
-            } else if crate::a11y_merge::needs_pass(&view) {
+            } else if crate::a11y_merge::needs_pass(Node::walk(&view)) {
                 let templates = child_templates.get_or_insert_with(|| {
                     let mut templates = BTreeMap::new();
                     for ((name, _), child) in &self.components.defs {
@@ -878,7 +878,9 @@ impl<'a> Lowerer<'a> {
                 std::rc::Rc::new((Expr::Ident(DIRECTION.into(), c.span), scope.clone()))
             });
             let outer = std::mem::replace(&mut self.shortcut_direction, inherited);
+            let start = self.view_start();
             self.nodes(&view, None, Some(def.arm), &scope, 0, parent_tag);
+            self.space_view(start, c.span);
             self.shortcut_direction = outer;
             self.sharing.svg_arm_owners = outer_arm_owners;
             self.swap_mappings(&mut tables);

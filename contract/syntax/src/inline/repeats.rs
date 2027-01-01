@@ -8,7 +8,7 @@
 //! ([`Expanded::repeats`]).
 
 use super::owned::{framed_row, keyed_mount};
-use super::{Ctx, Expanded, Gate, Owner};
+use super::{arms::Places, Ctx, Expanded, Gate, Owner};
 use crate::{Node, Span};
 use std::cell::RefCell;
 use std::collections::BTreeMap;
@@ -20,7 +20,7 @@ pub(super) type Draws = RefCell<BTreeMap<Option<String>, Rc<Drawn>>>;
 
 /// What an expansion reads of the place where it draws a fill.
 #[derive(PartialEq)]
-struct Place {
+pub(super) struct Place {
     flags: [bool; 11],
     /// The outlet arm around it, and whether the fill is directly in it.
     visit: Option<(String, u32, usize, bool)>,
@@ -42,21 +42,34 @@ pub(super) struct Drawn {
     tags: u32,
     names: u32,
     sites: usize,
-    instances: Range<usize>,
-    /// How often each of these instances stands in this draw.
-    times: Vec<usize>,
+    /// The instances that this draw made.
+    pub(super) instances: Range<usize>,
+    /// How often each instance stands in this draw. A fill drawn in it can hold the nodes, and so
+    /// the instances, of a draw before it.
+    pub(super) times: Vec<(usize, usize)>,
+    /// [`Expanded::use_parents`] of the calls that these nodes retain.
+    pub(super) use_parents: Vec<u32>,
+    /// [`Drawing::states`].
+    pub(super) states: bool,
     copies: BTreeMap<Span, usize>,
 }
 
 /// A draw that later ones can repeat.
 pub(super) struct Drawing {
     place: Place,
+    pub(super) owner: Owner,
+    /// Whether `owner` also owns a state that this draw declares.
+    pub(super) states: bool,
     work: Work,
     tags: u32,
     names: u32,
     sites: usize,
     /// The first instance that this draw makes.
     instance: usize,
+    /// How often this draw repeats each instance before that one.
+    older: BTreeMap<usize, usize>,
+    /// The first call that it retains.
+    call: usize,
     /// How many copies of each fill another such draw would add.
     copies: BTreeMap<Span, usize>,
 }
@@ -93,11 +106,16 @@ pub(super) fn count(drawing: &mut [Drawing], instance: u32, span: Span, first: b
 impl Ctx<'_> {
     /// Whether a draw can hold the nodes of an earlier one in this expansion.
     pub(super) fn repeats_fill(&self, name: &str) -> bool {
-        self.mode.repeats() && self.parts_fill(name)
+        self.mode.places() != Places::Own && self.parts_fill(name)
+    }
+
+    /// What owns a state that is declared here.
+    pub(super) fn owner(&self) -> Owner {
+        self.arms.last().copied().unwrap_or(Owner::Instance)
     }
 
     fn place(&self) -> Place {
-        let owner = self.arms.last().copied().unwrap_or(Owner::Instance);
+        let owner = self.owner();
         Place {
             flags: [
                 self.in_element,
@@ -117,8 +135,22 @@ impl Ctx<'_> {
                 let entry = visit.entry.clone();
                 (entry, visit.parent_instance, visit.depth, direct)
             }),
-            asks: (self.requests.values().any(|&(of, _)| of == owner)).then_some(owner),
+            asks: self.asks().then_some(owner),
         }
+    }
+
+    /// [`Self::place`] for a component that asks nothing of the visit around it.
+    pub(super) fn place_of_call(&self) -> Place {
+        Place {
+            visit: None,
+            ..self.place()
+        }
+    }
+
+    /// Whether a request has the owner of what is declared here.
+    pub(super) fn asks(&self) -> bool {
+        let owner = self.owner();
+        self.requests.values().any(|&(of, _)| of == owner)
     }
 
     fn path_of_arms(&self) -> Path {
@@ -141,24 +173,49 @@ impl Ctx<'_> {
         ])
     }
 
-    /// Draw `slot` as `drawn` did, unless this place differs for it. A page that passes a limit
-    /// here is expanded further, so that it stops where it would without this.
+    /// Draw a fill as `drawn` did, unless this place differs for it.
     #[inline(never)]
     pub(super) fn repeat(&mut self, drawn: &Drawn, out: &mut Vec<Node>) -> bool {
-        let deeper = self.depth > drawn.depth.0 || self.site_depth > drawn.depth.1;
-        if deeper || self.place() != drawn.place || self.copies.passes(&drawn.copies) {
+        if self.place() != drawn.place {
             return false;
         }
         let path = self.path_of_arms();
         if !drawn.paths.borrow().iter().all(|p| exclude(p, &path)) {
             return false;
         }
+        let Some(held) = self.hold(drawn, out) else {
+            return false;
+        };
+        if held {
+            drawn.paths.borrow_mut().push(path);
+            self.times.resize(self.instances.len(), 1);
+            for &(at, more) in &drawn.times {
+                self.times[at] += more;
+                for draw in self.drawing.iter_mut().filter(|draw| at < draw.instance) {
+                    *draw.older.entry(at).or_default() += more;
+                }
+            }
+            self.use_parents.extend_from_slice(&drawn.use_parents);
+            if self.sites >= self.count_at {
+                self.count(self.instances[self.instance as usize].call);
+            }
+        }
+        true
+    }
+
+    /// Take the nodes of `drawn`, and count what another expansion of them would. `None` if that
+    /// passes a limit: the page is expanded further, so that it stops where it would without
+    /// this. `false` if the page was refused.
+    pub(super) fn hold(&mut self, drawn: &Drawn, out: &mut Vec<Node>) -> Option<bool> {
+        let deeper = self.depth > drawn.depth.0 || self.site_depth > drawn.depth.1;
+        if deeper || self.copies.passes(&drawn.copies) {
+            return None;
+        }
         let ahead = self.sites <= super::ahead::LOOK_AHEAD
             && self.sites + drawn.sites > super::ahead::LOOK_AHEAD;
         if ahead && self.look_ahead() {
-            return true;
+            return Some(false);
         }
-        drawn.paths.borrow_mut().push(path);
         self.copies.add(&drawn.copies);
         for draw in &mut self.drawing {
             for (&span, copies) in &drawn.copies {
@@ -170,26 +227,23 @@ impl Ctx<'_> {
         self.repeated += drawn.sites;
         self.next_tag += drawn.tags;
         *self.counter += drawn.names;
-        self.times.resize(self.instances.len(), 1);
-        for (times, more) in self.times[drawn.instances.clone()]
-            .iter_mut()
-            .zip(&drawn.times)
-        {
-            *times += more;
-        }
         out.extend_from_slice(&drawn.nodes);
-        true
+        Some(true)
     }
 
     #[inline(never)]
     pub(super) fn begin_draw(&mut self) {
         let drawing = Drawing {
             place: self.place(),
+            owner: self.owner(),
+            states: false,
             work: self.work(),
             tags: self.next_tag,
             names: *self.counter,
             sites: self.sites,
             instance: self.instances.len(),
+            older: BTreeMap::new(),
+            call: self.use_parents.len(),
             copies: BTreeMap::new(),
         };
         self.drawing.push(drawing);
@@ -202,8 +256,9 @@ impl Ctx<'_> {
         if self.copies.over || draw.work != self.work() {
             return None;
         }
-        let instances = draw.instance..self.instances.len();
         self.times.resize(self.instances.len(), 1);
+        let instances = draw.instance..self.instances.len();
+        let own = instances.clone().map(|at| (at, self.times[at]));
         Some(Rc::new(Drawn {
             place: draw.place,
             paths: RefCell::new(vec![self.path_of_arms()]),
@@ -212,14 +267,37 @@ impl Ctx<'_> {
             tags: self.next_tag - draw.tags,
             names: *self.counter - draw.names,
             sites: self.sites - draw.sites,
-            times: self.times[instances.clone()].to_vec(),
             instances,
+            times: draw.older.into_iter().chain(own).collect(),
+            use_parents: self.use_parents[draw.call..].to_vec(),
+            states: draw.states,
             copies: draw.copies,
         }))
     }
 }
 
+/// The most thunks that an expansion for the checks keeps. Each holds its expression with every
+/// argument and derived value written out, so in a large page they can take as much memory as
+/// the view.
+const CHECKED_THUNKS: usize = 4_096;
+
+impl Ctx<'_> {
+    /// Whether to record another thunk ([`Expanded::thunks_left_out`]).
+    pub(super) fn records_thunks(&mut self) -> bool {
+        if self.mode.places() == Places::Checked && self.thunks.len() >= CHECKED_THUNKS {
+            self.thunks = Vec::new();
+            self.thunks_left_out = true;
+        }
+        !self.thunks_left_out
+    }
+}
+
 impl Expanded {
+    /// Whether lowering has to expand the page again: places share nodes, or thunks are missing.
+    pub fn for_checks(&self) -> bool {
+        self.repeats || self.thunks_left_out
+    }
+
     /// At how many places instance `at` stands.
     pub fn times(&self, at: usize) -> usize {
         self.times.get(at).copied().unwrap_or(1)

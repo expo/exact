@@ -20,6 +20,10 @@ fn enabled(name: &str) -> bool {
 }
 
 fn main() {
+    product::marked(
+        "exact_pointer_capture",
+        product::code_links::POINTER_CAPTURE,
+    );
     println!("cargo:rustc-check-cfg=cfg(exact_platform_paint)");
     if cfg!(feature = "desktop-capture") {
         println!("cargo:rustc-cfg=exact_canvas_capture");
@@ -230,7 +234,7 @@ fn main() {
         println!("cargo:rustc-cfg=exact_lazy_keys");
     }
     println!("cargo:rustc-check-cfg=cfg(exact_world_models)");
-    if general || (!no_std && enabled("WORLD_MODELS")) {
+    if general || enabled("WORLD_MODELS") {
         println!("cargo:rustc-cfg=exact_world_models");
     }
     println!("cargo:rustc-check-cfg=cfg(exact_world_motion)");

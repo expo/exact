@@ -36,6 +36,8 @@ pub(crate) mod ime;
 mod keys;
 #[cfg(feature = "authored-tests")]
 pub(super) mod observations;
+#[cfg(feature = "authored-tests")]
+pub use observations::keep_errors;
 #[cfg(feature = "full-screen")]
 mod screen;
 #[cfg(feature = "sounds")]
@@ -728,7 +730,11 @@ unsafe fn pump<C: crate::Sources>(hwnd: HWND, app: App<C>) -> Result<(), String>
     let mut panel = None;
     let mut msg = MSG::default();
     let status = loop {
-        match GetMessageW(&mut msg, null_mut(), 0, 0) {
+        #[cfg(feature = "forms")]
+        let next = port.next_message(&mut msg);
+        #[cfg(not(feature = "forms"))]
+        let next = GetMessageW(&mut msg, null_mut(), 0, 0);
+        match next {
             -1 => break Err(error("GetMessageW")),
             0 if msg.wParam == 0 => break Ok(()),
             0 if msg.wParam == 2 => break Err("Windows input queue exceeded 256 messages".into()),
@@ -1273,6 +1279,10 @@ unsafe fn handle(hwnd: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) -> LR
             #[cfg(feature = "surfaces")]
             if message == WM_KILLFOCUS {
                 post(Input::BlurCanvas);
+            }
+            #[cfg(all(feature = "pointers", feature = "copy-text"))]
+            if message != WM_CAPTURECHANGED {
+                post(Input::ClearSelection);
             }
             post(Input::Cancel);
             return DefWindowProcW(hwnd, message, wparam, lparam);

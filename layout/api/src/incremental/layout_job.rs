@@ -61,6 +61,9 @@ impl LayoutJob {
         if !work.record_observations && !deferred {
             self.state.deferred.roots.push(node);
         }
+        if !work.record_observations {
+            self.state.deferred.note_waiting();
+        }
         let env = match &kind {
             QuestionKind::Layout(space) | QuestionKind::Measure(space) => space.env,
             QuestionKind::Intrinsic(input) => input.env,
@@ -281,7 +284,8 @@ impl LayoutJob {
 
     /// The layout of `node` that the host has. The one on record, `recorded`, can have another
     /// baseline that nobody reads, where a turn laid the box out twice and one answer was of before.
-    pub(super) async fn held_by_host(
+    /// `WALK`: each caller has its own copy, which the compiler then inlines.
+    pub(super) async fn held_by_host<const WALK: bool>(
         &self,
         node: NodeKey,
         recorded: FragmentId,

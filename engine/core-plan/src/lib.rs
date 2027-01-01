@@ -152,6 +152,8 @@ const REVEAL_RESULTS: bool = cfg!(any(not(exact_core_product), exact_reveal_resu
 pub const SWIPE_TOGGLES: bool = cfg!(any(not(exact_core_product), exact_swipe_toggles));
 /// Whether this build sends the fields of an event record that only some apps read.
 pub const EVENT_FACTS: bool = cfg!(any(not(exact_core_product), exact_event_facts));
+/// A fixed plan with no capture listeners omits the capture route.
+pub const DOWN_CAPTURE: bool = cfg!(exact_pointer_capture);
 /// Whether a field gives an action its range and takes it back (LLP 1258.001 D3.2).
 const TEXT_RANGES: bool = cfg!(any(not(exact_core_product), exact_text_ranges));
 /// Whether an action can ask which elements are under a point.
@@ -179,6 +181,8 @@ pub const PASTES: bool = cfg!(any(
 ));
 /// Whether a fixed product can validate sheets and publish dialog rows.
 pub const DIALOG_ROWS: bool = cfg!(exact_dialog_rows);
+/// Whether a corner calculation can read the viewport when the scene is painted.
+pub const CORNER_MATH: bool = cfg!(exact_corner_math);
 /// Whether the host tells the hours that a person chose.
 pub const FORMAT_HOURS: bool = cfg!(exact_format_hours);
 /// Whether the host tells the first day of the week that a person chose.
@@ -884,10 +888,11 @@ impl Links {
     }
 
     fn admission_host(self) -> AdmissionHost {
-        // The test runner can select UIKit and Linux can select GTK. An APK always
-        // uses its compiled presenter, even when it can load another plan.
+        // The test runner can select UIKit and Linux can select GTK. A mobile product
+        // keeps its compiled presenter even when it can load another plan.
         #[cfg(all(
             not(target_os = "android"),
+            not(all(target_os = "ios", exact_core_product)),
             any(not(exact_core_product), not(exact_native), target_os = "linux")
         ))]
         if let Some(host) = self.native.and_then(|t| t.host) {
@@ -927,7 +932,11 @@ impl Links {
         let desktop = matches!(host, AdmissionHost::Portable | AdmissionHost::Gtk);
         let routes = appkit
             || desktop && cfg!(not(exact_core_product))
-            || cfg!(any(not(exact_native), exact_key_routes));
+            || cfg!(any(
+                not(exact_native),
+                exact_key_routes,
+                exact_pointer_capture
+            ));
         let players = AUDIO_REPORTS && (apple || host == AdmissionHost::AndroidCanvas);
         let error_events = apple
             || host == AdmissionHost::Gtk
@@ -1116,7 +1125,7 @@ impl Links {
                         && (apple && !uniform || !matches!(key, "style.text_stroke_width" | "style.text_stroke_color"))
                         && (uniform || matches!(host, AdmissionHost::UIKit | AdmissionHost::AndroidCanvas) || !matches!(rule, Lower::Paint(id) if *id == crate::vocab::StyleId::Filter as u16 || !appkit && *id == crate::vocab::StyleId::TextShadow as u16))
                         && (host != AdmissionHost::Portable || uikit || spacing || !matches!(rule, Lower::Style(p) if p.scroll_spacing()))
-                        && (apple || matches!(host, AdmissionHost::Gtk | AdmissionHost::AndroidCanvas) || !matches!(rule, Lower::Paint(id) if *id == crate::vocab::StyleId::CaretColor as u16))
+                        && (apple || windows_fields || matches!(host, AdmissionHost::Gtk | AdmissionHost::AndroidCanvas) || !matches!(rule, Lower::Paint(id) if *id == crate::vocab::StyleId::CaretColor as u16))
                 })
                 .or_else(|| metadata(appkit && MAC_BEFORE_UNLOAD && key == "handlers.event.beforeunload"))
                 .or_else(|| metadata(clipboard_writer && key == "command.copyText"))
@@ -1159,6 +1168,7 @@ impl Links {
                 .or_else(|| (routes && key == "command.stopPropagation").then_some(Lower::Metadata))
                 .or_else(|| metadata((apple || authored || matches!(host, AdmissionHost::AndroidCanvas | AdmissionHost::Gtk)) && matches!(key,
                     "handlers.event.pointerdown" | "handlers.event.pointermove" | "handlers.event.pointerup" | "handlers.event.pointercancel")))
+                .or_else(|| metadata(DOWN_CAPTURE && (apple || host == AdmissionHost::AndroidCanvas) && key == "handlers.event.pointerdowncapture"))
                 // A list with `bind`, which the other hosts refuse, has it.
                 .or_else(|| metadata((apple || authored) && key == "handlers.event.delete"))
                 .or_else(|| metadata(appkit && (key == "timers.wait.2"

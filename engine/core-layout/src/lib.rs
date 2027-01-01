@@ -108,6 +108,16 @@ const _: () = assert!(core::mem::size_of::<NodeMeta>() <= 176);
 /// A slot's box, optional root viewport and shared style.
 type NewBox = (NodeKey, Option<NodeKey>, Rc<ComputedStyle>);
 
+#[derive(Clone, Debug)]
+struct Reservation {
+    text: Rc<str>,
+    #[cfg(all(
+        exact_native,
+        any(not(exact_core_product), all(exact_hint_size, exact_field_sizing))
+    ))]
+    hint_size: Option<u8>,
+}
+
 pub struct CoreLayoutDriver {
     job: DriverJob,
     key_to_slot: Pages<SlotId>,
@@ -127,8 +137,10 @@ pub struct CoreLayoutDriver {
     /// Recheck these boxes even without a solver receipt. A new leaf can move
     /// its first line and a change of controller can move the local origin.
     releafed: Vec<SlotId>,
-    /// Whether a box has begun or ceased to be fixed or to contain fixed boxes. It can stay where
-    /// it is in the layout and still be published elsewhere (`moved_right`).
+    /// Whether a box has begun or ceased to be fixed or to contain fixed boxes, a fixed box has
+    /// gained or lost an inset, a box has shifted into a safe area or back, or a controller has
+    /// come or gone. Boxes can stay where they are in the layout and still be published elsewhere
+    /// (`moved_right`, `dom_offset`).
     refixed: bool,
     /// The list of roots a flush lays out, empty between flushes.
     root_specs: Vec<(NodeKey, ConstraintSpace, Solver)>,
@@ -147,7 +159,7 @@ pub struct CoreLayoutDriver {
     /// Host-reported natural sizes of replaced image boxes, in points.
     intrinsic: BTreeMap<SlotId, (f32, f32)>,
     /// Measurement candidates for live times and fallback titles for native pop-ups.
-    reservations: BTreeMap<SlotId, Rc<str>>,
+    reservations: BTreeMap<SlotId, Reservation>,
     /// For the symbol of each button that names other titles, the width its host last reported
     /// for the whole face, and how much of a face is not its title.
     face_rooms: [BTreeMap<SlotId, (f32, i32)>; SIZING_TITLES as usize],
@@ -928,7 +940,11 @@ impl LayoutDriver for CoreLayoutDriver {
         system_spacing! { self.mark_spacing(id); }
         let old = self.job.tree().style(key);
         let redisplayed = old.display != box_style.display;
-        let contained = |style: &BoxStyle| (style.position, style.contains_fixed);
+        let contained = |style: &BoxStyle| {
+            let fixed = style.position == Position::Fixed;
+            let insets = fixed.then(|| style.inset.map(|inset| inset.is_auto()));
+            (style.position, style.contains_fixed, insets)
+        };
         let refixed = contained(&old) != contained(&box_style);
         self.refixed |= refixed;
         let renested = redisplayed || refixed;
@@ -1129,13 +1145,35 @@ impl LayoutDriver for CoreLayoutDriver {
         self.set_leaf_baseline(id, baseline)
     }
 
+    #[cfg(all(
+        exact_native,
+        any(not(exact_core_product), all(exact_hint_size, exact_field_sizing))
+    ))]
+    fn set_hint_size(&mut self, id: SlotId, size: Option<u8>) -> Result<(), CoreFault> {
+        unmounted!(self, "set_hint_size");
+        let old = self.reservations.get(&id);
+        if old.and_then(|r| r.hint_size) == size {
+            return Ok(());
+        }
+        let text = old.map(|r| r.text.clone()).unwrap_or_default();
+        self.set_leaf_reservation(id, Some(&text), size)
+    }
+
     fn set_text_reservation(
         &mut self,
         id: SlotId,
         reservation: Option<&str>,
     ) -> Result<(), CoreFault> {
         unmounted!(self, "set_text_reservation");
-        self.set_leaf_reservation(id, reservation)
+        self.set_leaf_reservation(
+            id,
+            reservation,
+            #[cfg(all(
+                exact_native,
+                any(not(exact_core_product), all(exact_hint_size, exact_field_sizing))
+            ))]
+            self.reservations.get(&id).and_then(|r| r.hint_size),
+        )
     }
 
     fn set_table_span(

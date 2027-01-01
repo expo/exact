@@ -46,6 +46,12 @@ The `linux` profile keeps the presenters small, and compiles for speed what a pa
 
 An app whose TypeScript [shares state across calls](../typescript.md#keep-a-client-on-linux) with `dataActor` needs a presenter that you install by itself, and another one if it has a collection.
 
+An app with [compiled app code](../compiled-app-code.md) uses an installed presenter unless it uses host services (timers, life, secrets, files, or background work), native modules or packages that run Rust on Linux (such as `local/<slug>`, `@exact/clipboard`, or `@exact/notifications`), `host.linux.drawing`, signed updates, `dataActor`, collections, accounts, documents, live activities, Rust query crates, optional window parts, or `"renderer": "uniform"` (in which case `exact build linux` compiles its window directly). Install the compiled-code presenters from the clone:
+
+```sh
+cargo install --locked --profile linux --path host/linux --features desktop-app-code,desktop-app-code-http,desktop-script-app-code,desktop-script-app-code-http --bin exact-linux-app-code --bin exact-linux-app-code-http --bin exact-linux-script-app-code --bin exact-linux-script-app-code-http
+```
+
 An app with [`"renderer": "uniform"`](../../../@main/contract/reference/APP-JSON.md#draw-the-app-with-exacts-renderer) uses no presenter. Each build compiles the app's window with the parts that the app needs, so skip the installs of presenters on this page. Install the development files that they name, such as those of GStreamer for a video.
 
 Such an app can also use styles that `exact check linux` refuses in other apps, on boxes, texts, pictures and buttons: `dashed` and `dotted` borders, `box-shadow`, [`text-shadow` and `drop-shadow()`](../styles.md#cast-a-shadow-from-text-or-artwork), [`blur()`](../styles.md#blur-a-picture) and, on boxes, [gradients](../styles.md#layer-gradients-behind-a-container). GTK draws text fields and other form controls, which refuse them.
@@ -347,7 +353,7 @@ A panel, a menu or a [context menu](../interactions.md#a-menu-on-selectable-text
 Without a background of its own, the panel has the light or dark one of the desktop. Give it a `role` such as `"dialog"` and an `aria-label` for screen readers.
 
 - Give the panel an `id`, and write `popover` and `role` as literals.
-- An app with live activities, server regions or a game has no panels. Neither has one with [signed updates](#signed-updates), unless it also has [compiled app code](../rust.md) such as `app.rs`.
+- An app with live activities, server regions or a game has no panels. Neither has one with [signed updates](#signed-updates), unless it also has [compiled app code](../compiled-app-code.md) such as `app.rs`.
 - An app with [live Rust queries](../rust-data.md#live-queries) needs presenters that you install with the `context-menus` Cargo feature.
 
 ### Open a panel from an action
@@ -384,9 +390,10 @@ component App:
 - `toggle` runs when a panel or a menu opens and when it closes, also after Escape or a press outside. It does not run when the panel moves.
 - If the focus is in the panel when it closes, it returns to what had it before the panel opened.
 - `popovertargetaction="show"` on a button opens the panel and leaves an open one alone. `"toggle"` opens a closed panel and closes an open one, also one that an action or another button opened.
-- An app that shows a [collection](../data.md) opens its popovers from buttons only. `sourceRect` and the text offsets do not work on Linux.
+- A row of a [collection](../data.md) can be the source. The panel stays beside the row when other rows arrive, and closes when the row leaves the list or scrolls out of view.
+- `sourceRect` and the text offsets do not work on Linux.
 
-Install [presenters with the `popover-commands` feature](#install-the-tools) for such an app. `exact dev` and `exact build` name the feature if it is missing.
+Install [presenters with the `popover-commands` feature](#install-the-tools) for such an app. For one with a collection, add `origin` to the features. `exact dev` and `exact build` name the feature if it is missing.
 
 ## Put an icon in the panel
 
@@ -486,7 +493,7 @@ An app without an icon opens its window at login.
 An app with a [collection](../data.md) offers the setting in the same way, also with an account or `app.ts`. The setting belongs to the installed app, so it stays when a person signs out. Beside it, such an app cannot read `exactPage()`, call `openWindow`, show remote images, or use native views and modules other than these:
 
 - With a collection that stays on the device, the clipboard and reminders. The app cannot send network requests.
-- With a collection that belongs to an account, the clipboard without `readImage`. The app can send only the `GET` request that reads the profile of the signed-in person, and follow [declared streams](../../../@main/web/DATA.md#follow-a-declared-stream).
+- With a collection that belongs to an account, the clipboard without `readImage`. The app can [send requests with its token](../sign-in.md#requests-of-a-linux-app-with-sign-in) and follow [declared streams](../../../@main/web/DATA.md#follow-a-declared-stream).
 
 If the collection belongs to an account, the sign-in screen opens at login for a person who is signed out, unless that screen has an icon too.
 
@@ -544,7 +551,7 @@ An app that puts [its own controls in a sidebar](../navigation.md#tabs) with `as
 cargo install --locked --profile linux --path host/linux --features local,sends,commands,script-http,custom-sidebar,wayland-desktop --bins
 ```
 
-An app with native modules or `copyText` needs no other presenter, because `exact build` compiles its window. Leave the feature out if none of your apps has such a sidebar.
+An app with native modules, `copyText` or [compiled app code](../compiled-app-code.md) needs no other presenter, because `exact build` compiles its window. Leave the feature out if none of your apps has such a sidebar.
 
 ## Start a command-line tool
 
@@ -913,7 +920,7 @@ component App:
 
 Place the release operator's [`delivery.json`](../../../@main/toolchain/guides/app.md#opt-a-build-into-signed-updates) in the app directory. For the first build, match `domain` to `app.id`, set `target` to `"linux"` and omit `embedded_bundle_id`. Use runtime ABI 1, the current plan format, schema version 1 and empty grants and linked capabilities. A [variant](../../../@main/contract/reference/APP-JSON.md#install-a-development-build-beside-the-app) takes updates only with a file of its own, such as `delivery.dev.json`.
 
-For an ordinary GTK app, run this command from the clone to install the update presenter beside `exact`. The presenter requires `signed-live`, `signed-network` and `orientation` even for next-launch updates, because an update can use more than the first release. The first two enable `signed-updates` automatically.
+For an ordinary GTK app that uses no compiled app code, run this command from the clone to install the update presenter beside `exact`. The presenter requires `signed-live`, `signed-network` and `orientation` even for next-launch updates, because an update can use more than the first release. The first two enable `signed-updates` automatically. An app that uses compiled app code links its own presenter and does not need this binary.
 
 ```sh
 cargo install --locked --profile linux --path host/linux --bin exact-linux-updates --features signed-live,signed-network,orientation
@@ -1032,6 +1039,10 @@ An update brings no video files. It can play each clip that the installed app ha
 
 An update brings no font files. A live update can use the installed [`font` declarations](../styles.md#bundled-fonts) in other lists of families, and its text has them as soon as it shows. To add a font file, install a new build. A drawing app with other fonts or lists of families shows them at its next start.
 
-Linux updates exclude collections, `app.ts` and `app.ibc`. Ordinary GTK apps must be self-contained Contract apps without a Rust query worker. Live mode requires `exactDelivery()` and allows optional `exactViewport()` reads. The allowed commands are `deliveryCheck()`, `deliveryActivate()`, `setScheme(scheme)`, `setMode(axis, value)` and `fastSeek(id, second)`. A live update keeps the scheme, and each [mode](../forma.md) that the new release still declares. Linux drawing apps build their own presenter, keep `"slots": {}` in live mode and can also call `reload()`.
+Linux updates exclude collections and `app.ibc`. A Linux drawing app cannot have an `app.ts`, and an ordinary GTK app cannot have a Rust query worker.
+
+In `nextLaunch` mode, an ordinary GTK app can use [compiled app code](../rust.md), such as `app.rs`, with or without an `app.ts`. In `live` mode, or if neither the Contract nor `app.ts` uses compiled code, it must be a self-contained Contract app without an `app.ts`.
+
+Live mode requires `exactDelivery()` and allows optional `exactViewport()` reads. The allowed commands are `deliveryCheck()`, `deliveryActivate()`, `setScheme(scheme)`, `setMode(axis, value)` and `fastSeek(id, second)`. A live update keeps the scheme, and each [mode](../forma.md) that the new release still declares. Linux drawing apps build their own presenter, keep `"slots": {}` in live mode and can also call `reload()`.
 
 Run `exact check linux` on any computer. On Linux x86-64 with GTK 4, inspect the plan with `exact build linux --release --plan --json`, then run `exact build linux --release`. Save the build's copy of `delivery.json` for [checking and staging updates](../../../@main/toolchain/guides/app.md#check-one-pair-of-updates). It identifies the installed presenter and embedded app.

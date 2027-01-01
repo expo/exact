@@ -862,8 +862,10 @@ On these hosts, `exact check` refuses a literal path that
 no grant covers or that contains `%`, `\` or an empty, `.` or `..` part. Exact checks computed
 paths when the action runs. It refuses missing files and symbolic links, and logs the refusal.
 
-On iOS and macOS, use a standalone app without a Rust world or surface, and on iOS
-without a Canvas drawer. Quick Look reads a private copy and Exact removes it on close.
+On iOS, use a standalone app without a collection, `worlds` or a Canvas drawer
+in `data/`. On macOS, use a standalone app without a collection, `surfaces`,
+`worlds` or a [shader canvas](../contract/reference/docs/recipes/gpu-shader.md).
+Quick Look reads a private copy and Exact removes it on close.
 The file can be under `app:/data/`, `app:/cache/` or `app:/tmp/`. On iOS the preview
 opens over the page or sheet.
 
@@ -1130,8 +1132,9 @@ its request.
 
 On iOS and macOS, `exact check` refuses `wakelock` if the app declares an
 origin collection or has a nonempty `worlds` object in `app.json`. On macOS,
-it also refuses `wakelock` beside `surfaces`. On iOS, it refuses `wakelock` if
-the app has both a `canvas` element and a `data/Cargo.toml` file.
+it also refuses `wakelock` beside `surfaces` or a
+[shader canvas](../contract/reference/docs/recipes/gpu-shader.md). On iOS, it
+refuses `wakelock` if the app draws a canvas from its `data/` crate.
 
 ## Keep a screen out of screenshots
 
@@ -1295,7 +1298,10 @@ change of the request there, and releases the lock when it leaves. `"current"`
 keeps the orientation the screen has when full screen begins. While
 [one element](../docs/site/pages/migrate.md#keep-custom-video-controls-in-full-screen-on-the-web)
 has the screen, only the requests on it, inside it and on a sheet above it
-count. Outside full screen the attribute does nothing, and `orientation` in
+count. When a narrow split hides the list, its requests stop counting even
+if a child sets `visibility="visible"`. They count again when the list returns.
+
+Outside full screen the attribute does nothing, and `orientation` in
 `app.json` does not limit the request. Computers and Safari do not lock the screen, and other
 browsers can decline. The console then says why and the page stays as it is, so
 lay it out for both orientations.

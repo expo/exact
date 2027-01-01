@@ -143,6 +143,13 @@ fn whole_i64(n: f64) -> bool {
 }
 /// A CSS-text row's refusal with the kernel's own reason (LLP 1077).
 fn named(e: &StyleValueError, v: &exact_kernel_style::StyleValue) -> Option<&'static str> {
+    if let (StyleValueError::OutOfRange { style }, Some(_)) = (e, crate::cx::percentage(v)) {
+        return Some(match style {
+            // A percentage of the font size, which ends where an `em` does.
+            StyleId::LineHeight => "this percentage is at most 209,715,187%",
+            _ => "this percentage is at most 21,474,836.47%",
+        });
+    }
     let exact_kernel_style::StyleValue::Text(t) = v else {
         return None;
     };
@@ -180,12 +187,10 @@ pub(crate) fn describe(e: &StyleValueError) -> String {
         ),
         StyleValueError::AutoNotAdmitted { .. } => "`auto` is not admitted here".into(),
         StyleValueError::OutOfRange { style: StyleId::FontWeight } => "a weight is a whole number from 1 to 1000".into(),
-        StyleValueError::OutOfRange { style: StyleId::FontSize } => "a font size is at most 3,355,443 pixels".into(),
-        StyleValueError::OutOfRange {
-            style: StyleId::RowGap | StyleId::ColumnGap | StyleId::LineHeight
-                | StyleId::BorderWidthTop | StyleId::BorderWidthRight
-                | StyleId::BorderWidthBottom | StyleId::BorderWidthLeft,
-        } => "this length is at most 33,554,430 pixels".into(),
+        StyleValueError::OutOfRange { style: StyleId::FontSize } => "a font size is at most 3,355,443 pixels (209,715rem). Limit a responsive size with `min(6vw, 24px)`".into(),
+        StyleValueError::OutOfRange { style } if crate::cx::ends_at_length(*style) => {
+            "this length is at most 33,554,430 pixels (2,097,151rem)".into()
+        }
         StyleValueError::OutOfRange { .. } => "out of the row's range".into(),
         StyleValueError::BadColor { .. } => "a color is a CSS colour: hex, `rgb()`, `hsl()`, `hwb()`, a named colour, `transparent`, or one in its own space: `color(display-p3 1 0 0)`, `oklch()`, `oklab()`, `lab()`, `lch()` — `light-dark(a, b)` of two, a role (`\"-exact-secondary-label\"`, `\"CanvasText\"`), or `-exact-platform-color(ios <name>Color, …, <fallback>)` written whole as a string literal".into(),
         StyleValueError::BadShapeOutside { .. } => "expected none, circle(), ellipse(), inset() with one round radius, or polygon() with at most 64 vertices; lengths are points/px or percentages".into(),
@@ -199,7 +204,7 @@ pub(crate) fn describe(e: &StyleValueError) -> String {
         StyleValueError::BadCornerShape { .. } => "expected one to four of round, squircle, square, bevel, scoop, notch, superellipse(<number>) or -exact-continuous".into(),
         StyleValueError::BadDragTimeline { .. } => "expected none, or a `--name` and an optional axis (`x` or `y`)".into(),
         StyleValueError::BadAnimationTimeline { .. } => "expected auto, a `--name`, `scroll([nearest | root | self] [block | inline | x | y])` or `view([axis] [inset])`".into(),
-        StyleValueError::BadAnimationRange { .. } => "expected normal, or one or two ends, each normal, a length or percentage, or a range name (cover, contain, entry, exit, entry-crossing, exit-crossing) with an optional length or percentage (`0px 300px`, `entry 20% cover 50%`)".into(),
+        StyleValueError::BadAnimationRange { .. } => "expected a swipe range (`knee 0% knee 100%`), normal, or one or two ends, each normal, a length or percentage, or a range name (cover, contain, entry, exit, entry-crossing, exit-crossing) with an optional length or percentage (`0px 300px`, `entry 20% cover 50%`)".into(),
         StyleValueError::BadPositionTryFallbacks { .. } => "expected none, or comma-separated attempts, each one to three of flip-block, flip-inline and flip-start, applied in order; flip-x, flip-y and named rules are not implemented".into(),
         StyleValueError::BadTimelineScope { .. } => "expected none, all, or `--name`s separated by commas".into(),
         StyleValueError::BadTimelineName { .. } => "expected none or one `--name`".into(),
@@ -745,7 +750,7 @@ fn style_value(
         if syntax == StyleSyntax::IntrinsicHeight
             && !matches!(
                 value,
-                Expr::Ternary(..) | Expr::Match { .. } | Expr::Let { .. }
+                Expr::Ternary(..) | Expr::Match { .. } | Expr::EnumMatch { .. } | Expr::Let { .. }
             )
         {
             crate::containment::check_contain_intrinsic_height_leaf(value, &a.name, span)?;
@@ -953,14 +958,21 @@ fn style_value(
                             span,
                         );
                     }
-                    if let Err(e) = cache.check(*row, &v) {
+                    if let Err(e) = cache.check(*row, &v, cx.web_target) {
                         let ranged = matches!(e, StyleValueError::OutOfRange { .. });
-                        let span =
-                            if ranged || matches!(a.name.as_str(), "border-width" | "z-index") {
-                                value.span()
-                            } else {
-                                span
-                            };
+                        let at_value = box_sides::FAMILIES.iter().any(|family| {
+                            matches!(
+                                family[0],
+                                StyleId::BorderWidthTop
+                                    | StyleId::BorderRadiusTopLeft
+                                    | StyleId::ScrollPaddingTop
+                            ) && family.contains(row)
+                        });
+                        let span = if ranged || at_value || *row == StyleId::ZIndex {
+                            value.span()
+                        } else {
+                            span
+                        };
                         // @ref LLP 1116.014 D1 — the edit leads when the fix is one.
                         if let Some(edit) = edits::value_edit(&a.name, value, rows, &e) {
                             return err("lower-attr-value", edit, span);
@@ -990,6 +1002,13 @@ fn style_value(
                             ),
                             span,
                         );
+                    }
+                }
+                if let (StyleSyntax::Grid, false, Expr::Str(text, at)) =
+                    (syntax, cx.web_target, value)
+                {
+                    if text.contains('%') {
+                        style_syntax::check_grid_percentages(&a.name, text, *at)?;
                     }
                 }
             }
@@ -1087,7 +1106,10 @@ fn style_value(
             .any(|row| exact_kernel_style::style::takes_text(*row))
     {
         let offending = computed_string_arm(&a.value, scope, shapes, rows, &[]).or_else(|| {
-            (ty.is_string() && !css_wide_branches(&a.value, rows)).then_some(a.value.span())
+            (ty.is_string()
+                && !css_wide_branches(&a.value, rows)
+                && !matches!(a.value, Expr::EnumMatch { .. }))
+            .then_some(a.value.span())
         });
         if let Some(span) = offending {
             return err(
@@ -1111,6 +1133,7 @@ fn css_wide_branches(e: &Expr, rows: &[StyleId]) -> bool {
         Expr::Match { some, none, .. } => {
             css_wide_branches(some, rows) && css_wide_branches(none, rows)
         }
+        Expr::EnumMatch { arms, .. } => arms.iter().all(|arm| css_wide_branches(&arm.body, rows)),
         Expr::Let { body, .. } | Expr::Typed(body, _, _) => css_wide_branches(body, rows),
         _ => false,
     }
@@ -1195,6 +1218,30 @@ fn computed_string_arm<'a>(
                 .all(|row| StyleValue::Text(s.as_str().into()).unsets(*row)) =>
         {
             None
+        }
+        Expr::EnumMatch {
+            subject,
+            outcome,
+            arms,
+            span,
+        } => {
+            let mut found = None;
+            contract_types::each_match_arm(
+                subject,
+                outcome.as_deref(),
+                arms,
+                *span,
+                scope,
+                shapes,
+                |body, inner| {
+                    if found.is_none() {
+                        found = computed_string_arm(body, inner, shapes, rows, bound);
+                    }
+                    Ok(())
+                },
+            )
+            .ok()?;
+            found
         }
         _ => match scope.probe(e, shapes) {
             Ok(Ty::String | Ty::Enum(_)) => Some(e.span()),

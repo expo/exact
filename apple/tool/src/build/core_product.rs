@@ -285,6 +285,9 @@ impl Selected {
         standalone: bool,
     ) -> std::result::Result<(), String> {
         self.config.kept_mutations = plan.has_kept_mutations();
+        if self.config.picture_cache && standalone {
+            self.own.get_or_insert(Own::Core);
+        }
         self.select_vector_features(plan);
         self.config.uikit.push_wakes = crate::admit::push_wakes(plan, standalone)?;
         self.config.module_emissions = exact_core_plan::host_facts::foreground_events(plan);
@@ -783,6 +786,8 @@ impl Selected {
         header: &mut String,
         registry: &mut String,
     ) -> Result<()> {
+        // The no_std engine omits the hit test that routes a captured down.
+        self.config.host_requires_std = plan.captures_down();
         self.config.switch_control = exact_core_plan::needs_switch(plan);
         self.config.kept_mutations = plan.has_kept_mutations();
         self.config.system_spacing = exact_core_plan::needs_system_spacing(plan);
@@ -947,7 +952,7 @@ func initialPublication(_: SessionView.Type) -> FixedTextPublication { .init() }
             tier2: self.is_tier2(),
             tier2_stress_lab: self.has_tier2_stress_lab(),
             text_root: self.text_root,
-            host_requires_std,
+            host_requires_std: host_requires_std || self.config.host_requires_std,
             app_modules: self.packages.calls || self.config.uikit.push_wakes,
             app_module_views: self.packages.local_views(),
             bundle_version: self.config.bundle_version || self.config.uikit.delivery_check,
@@ -961,16 +966,25 @@ func initialPublication(_: SessionView.Type) -> FixedTextPublication { .init() }
         out: &Path,
         options: Options,
         (catalogue, target, piece): (&str, Option<&str>, &str),
-        resident: Option<&prebuilt::Recipe>,
+        (resident, canvas): (
+            Option<&prebuilt::Recipe>,
+            Option<&super::canvas::CanvasProduct>,
+        ),
+        origin: Option<(&origin::Origin, &swift_hooks::SwiftHooks)>,
         minimum_os: &str,
     ) -> Result<Option<PathBuf>> {
         let Some(target) = target.filter(|_| self.config.uniform) else {
             return Ok(None);
         };
-        let recipe = if let Some(resident) = resident {
+        let recipe = if let Some(canvas) = canvas {
+            vec![canvas.rust_flags.clone()]
+        } else if let Some(resident) = resident {
             // Its Swift reads the archive's copy of the scene that has pictures.
             let pictures = "'exact_canvas_images'".to_owned();
             vec![resident.rust_flags(options.development, None), pictures]
+        } else if let Some(origin) = origin {
+            let target = (target, options.development);
+            origin_product::product_recipe(out, target, (catalogue, piece), origin)?
         } else {
             let plan = self.ios_plan(options.development, (catalogue, target, piece), false);
             core_archive_recipe("out", &plan, Some("links.rs"))?

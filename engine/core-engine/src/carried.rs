@@ -30,12 +30,25 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         let start = core::mem::replace(read, journal.len());
         journal.get(start..).unwrap_or(journal).to_vec()
     }
-    /// A fixed hint size in logical pixels, absent when the editor sets the size.
-    pub fn placeholder_size(&self, node: u32) -> Option<u8> {
-        let properties = self.properties(node)?;
-        let set = properties.carried()?;
-        column_text(set.as_ref(), PropId::Dataset)?
-            .with_str(exact_core_plan::native_tables::placeholder_size)
+    /// A hint's size and, for growing editors, its line height in logical pixels.
+    /// A zero line height lets the font supply its normal metrics.
+    #[cfg(exact_native)]
+    pub fn placeholder_metrics(&self, node: u32, growing: bool) -> Option<(u8, f32)> {
+        let reader = self.session.as_ref()?.reader();
+        let id = self
+            .view
+            .numbers
+            .id(node)
+            .or_else(|| reader.resolve(node))?;
+        let row = reader.get(id)?;
+        let set = row.properties.carried()?;
+        let size = column_text(set.as_ref(), PropId::Dataset)?
+            .with_str(exact_core_plan::native_tables::placeholder_size)?;
+        let pitch = row
+            .layout
+            .filter(|_| growing)
+            .and_then(|layout| layout.text.start.line_height(f32::from(size)));
+        Some((size, pitch.unwrap_or_default()))
     }
 
     pub(super) fn properties(&self, node: u32) -> Option<exact_core::scene_delta::Properties> {
@@ -775,7 +788,19 @@ pub(super) fn keyframe_anim_row(
 }
 
 #[cfg(all(exact_native, any(exact_host_appkit, exact_pointer_events)))]
-pub(super) fn uses_pointer(uses: &exact_core_plan::Counts) -> bool {
+#[derive(Clone, Copy, PartialEq)]
+pub(crate) enum PointerListeners {
+    Direct,
+    #[cfg(exact_pointer_capture)]
+    Capture,
+}
+
+#[cfg(all(exact_native, any(exact_host_appkit, exact_pointer_events)))]
+pub(super) fn uses_pointer(uses: &exact_core_plan::Counts) -> Option<PointerListeners> {
+    #[cfg(exact_pointer_capture)]
+    if uses.contains_key("handlers.event.pointerdowncapture") {
+        return Some(PointerListeners::Capture);
+    }
     [
         "style.cursor",
         "handlers.event.pointerdown",
@@ -788,6 +813,7 @@ pub(super) fn uses_pointer(uses: &exact_core_plan::Counts) -> bool {
     ]
     .iter()
     .any(|key| uses.contains_key(*key))
+    .then_some(PointerListeners::Direct)
 }
 
 #[cfg(all(exact_native, exact_host_appkit))]
@@ -866,7 +892,9 @@ pub(super) fn pointer_target(
     let mut flags = [0u32; 5];
     for id in item.handlers.iter() {
         match plan.handler(id).event {
-            EventKind::Pointerdown => flags[0] = 1,
+            EventKind::Pointerdown => flags[0] |= 1,
+            #[cfg(exact_pointer_capture)]
+            EventKind::Pointerdowncapture => flags[0] |= 2,
             EventKind::Pointermove => flags[1] = 1,
             EventKind::Pointerup | EventKind::Pointercancel => flags[2] |= 1,
             // A pressed element hears its double-click after the press.

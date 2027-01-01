@@ -1,6 +1,5 @@
 //! Shared package builder for compiled app code (`app.rs`, `app.c`, `app.cpp`, `app.zig`,
-//! `app.lsr`, `app.blood`, `app.swift`, `app.kt`, `app.aln`) beside `app.contract` (LLP 1279 D2, D5, D6).
-mod alien;
+//! `app.lsr`, `app.blood`, `app.swift`, `app.kt`) beside `app.contract` (LLP 1279 D2, D5, D6).
 mod apple;
 mod blood;
 mod c;
@@ -11,15 +10,12 @@ mod code_text;
 pub use apple::{apple_target, apple_triple, xcrun_sdk_path, AppleTarget};
 pub use code_config::drawing_only_module;
 pub mod codegen;
-pub mod codegen_alien;
-mod codegen_alien_entry;
-pub mod codegen_alien_packages;
-mod codegen_alien_table;
 pub mod codegen_blood;
 pub mod codegen_c;
 pub mod codegen_cpp;
 pub mod codegen_kotlin;
 mod codegen_kotlin_jni;
+mod codegen_kotlin_native;
 mod codegen_kotlin_table;
 pub mod codegen_laser;
 pub mod codegen_packages;
@@ -32,7 +28,6 @@ mod cpp;
 pub mod delivery;
 pub mod desktop;
 pub mod direct;
-mod direct_alien;
 mod direct_blood;
 mod direct_c;
 mod direct_cpp;
@@ -46,29 +41,25 @@ mod kotlin;
 #[cfg(test)]
 mod kotlin_android_tests;
 mod kotlin_maven;
+pub mod kotlin_native;
+mod kotlin_native_desktop;
 mod laser;
 #[cfg(test)]
 mod random_tests;
 pub mod rust_naming;
 mod services;
 mod swift;
+#[cfg(test)]
+mod swift_android_tests;
+mod swift_cross;
+mod swift_desktop;
 mod swift_pkg;
 #[cfg(test)]
 mod swift_pkg_tests;
+pub mod swift_sdk;
+mod swift_wasm;
 #[cfg(test)]
 mod tests;
-#[cfg(test)]
-mod typed_alien_direct_ret_tests;
-#[cfg(test)]
-mod typed_alien_faults2_tests;
-#[cfg(test)]
-mod typed_alien_faults_tests;
-#[cfg(test)]
-mod typed_alien_pass3_tests;
-#[cfg(test)]
-mod typed_alien_step5c_tests;
-#[cfg(test)]
-mod typed_alien_tests;
 #[cfg(test)]
 mod typed_blood_tests;
 #[cfg(test)]
@@ -87,9 +78,6 @@ mod typed_tests;
 mod typed_zig_tests;
 mod zig;
 
-pub use alien::{
-    alien_types_source, find_alien, rewrite_wasm_exact_imports, REQUIRED_ALIEN_VERSION,
-};
 pub use blood::{blood_types_source, find_blood, REQUIRED_BLOOD_VERSION};
 pub use c::{c_headers, c_types_source};
 pub use capabilities::Host;
@@ -104,9 +92,17 @@ pub use kotlin::{
     check_kotlin_tools, check_kotlin_wasm_tools, kotlin_types_source, KotlinDevCompiler,
 };
 pub use kotlin_maven::{cmp_maven_version, kotlin_manifest_placeholders};
+pub use kotlin_native::{
+    build_kotlin_native_cdylib, check_kotlin_native_tools, KotlinNativeDevCompiler,
+    REQUIRED_KOTLIN_NATIVE_VERSION,
+};
 pub use laser::{find_laser, laser_types_source, REQUIRED_LASER_COMMIT, REQUIRED_LASER_SHORT};
 pub use services::{check_service_grants, services_need, ServicesNeed};
 pub use swift::swift_types_source;
+pub use swift_sdk::{
+    check_swift_android_tools, check_swift_wasm_tools, find_swift_android_sdk,
+    find_swift_org_toolchain, find_swift_wasm_sdk, REQUIRED_SWIFT_VERSION,
+};
 pub use zig::{find_zig, zig_types_source, REQUIRED_ZIG_VERSION};
 
 use oxc_allocator::Allocator;
@@ -132,7 +128,6 @@ pub enum Language {
     Blood,
     Swift,
     Kotlin,
-    Alien,
 }
 
 /// Whether a test can use the compiler of `language`. A machine without it says so and skips the
@@ -143,15 +138,20 @@ pub fn test_compiler(language: Language) -> bool {
         Language::Zig => find_zig(&[]).map(|_| ()),
         Language::Laser => find_laser(&[]).map(|_| ()),
         Language::Blood => find_blood(&[]).map(|_| ()),
-        Language::Alien => find_alien(&[]).map(|_| ()),
         Language::Swift => {
             if cfg!(target_os = "macos") {
                 Ok(())
             } else {
-                Err("Swift compiler requires macOS on this machine".into())
+                find_swift_org_toolchain(&[], false).map(|_| ())
             }
         }
-        Language::Kotlin => check_kotlin_tools(),
+        Language::Kotlin => {
+            if cfg!(windows) {
+                check_kotlin_native_tools(&[])
+            } else {
+                check_kotlin_tools()
+            }
+        }
         _ => return true,
     };
     let Err(why) = found else { return true };
@@ -164,7 +164,7 @@ pub fn test_compiler(language: Language) -> bool {
 }
 
 impl Language {
-    pub const ALL: [Self; 9] = [
+    pub const ALL: [Self; 8] = [
         Self::Rust,
         Self::C,
         Self::Cpp,
@@ -173,7 +173,6 @@ impl Language {
         Self::Blood,
         Self::Swift,
         Self::Kotlin,
-        Self::Alien,
     ];
 
     pub const fn id(self) -> &'static str {
@@ -186,7 +185,6 @@ impl Language {
             Self::Blood => "blood",
             Self::Swift => "swift",
             Self::Kotlin => "kotlin",
-            Self::Alien => "alien",
         }
     }
 
@@ -200,7 +198,6 @@ impl Language {
             Self::Blood => "app.blood",
             Self::Swift => "app.swift",
             Self::Kotlin => "app.kt",
-            Self::Alien => "app.aln",
         }
     }
 
@@ -214,7 +211,6 @@ impl Language {
             Self::Blood => "exact_library_blood",
             Self::Swift => "exact_library_swift",
             Self::Kotlin => "exact_library_kotlin",
-            Self::Alien => "exact_library_alien",
         }
     }
 
@@ -229,7 +225,6 @@ impl Language {
                 | Self::Blood
                 | Self::Swift
                 | Self::Kotlin
-                | Self::Alien
         )
     }
 
@@ -244,32 +239,7 @@ impl Language {
                 | Self::Blood
                 | Self::Swift
                 | Self::Kotlin
-                | Self::Alien
         )
-    }
-
-    /// Whether this language carries its own large runtime / collector (LLP 1279 D6).
-    /// An app may carry at most one large-runtime library alongside small-runtime ones.
-    pub const fn has_large_runtime(self) -> bool {
-        matches!(self, Self::Kotlin | Self::Alien)
-    }
-
-    /// Refuses any app that combines two large-runtime languages by name (LLP 1279 D6).
-    pub fn check_large_runtimes(langs: &[(Self, PathBuf)]) -> Result<(), String> {
-        let mut first: Option<Self> = None;
-        for &(lang, _) in langs {
-            if lang.has_large_runtime() {
-                if let Some(prev) = first {
-                    return Err(format!(
-                        "{} and {} both carry a large runtime (collector); an app can use at most one large-runtime language beside small-runtime ones (LLP 1279 D6). Remove one of them.",
-                        prev.file_name(),
-                        lang.file_name()
-                    ));
-                }
-                first = Some(lang);
-            }
-        }
-        Ok(())
     }
 
     pub const fn work_subdir(self) -> &'static str {
@@ -282,7 +252,6 @@ impl Language {
             Self::Blood => "blood",
             Self::Swift => "swift",
             Self::Kotlin => "kotlin",
-            Self::Alien => "alien",
         }
     }
 
@@ -294,7 +263,6 @@ impl Language {
             Self::Laser => "const EXACT_SOURCES",
             Self::Blood => "pub const EXACT_SOURCES",
             Self::Swift | Self::Kotlin => "exactExport",
-            Self::Alien => "(def exact-sources ...)",
         }
     }
 
@@ -316,7 +284,6 @@ impl Language {
             Self::Blood => Ok(direct_blood::parse_blood_export_header(text)?.sources),
             Self::Swift => Ok(direct_swift::parse_swift_export_header(text)?.sources),
             Self::Kotlin => Ok(direct_kotlin::parse_kotlin_export_header(text)?.sources),
-            Self::Alien => Ok(direct_alien::parse_alien_export_header(text)?.sources),
         }
     }
 }
@@ -330,15 +297,13 @@ pub(crate) fn is_ident(arg: &str) -> bool {
         && chars.all(|c| c.is_ascii_alphanumeric() || c == '_')
 }
 
-/// Finds every compiled app code file present beside `app.contract` in deterministic order,
-/// refusing apps that mix more than one large-runtime language (LLP 1279 D6).
+/// Finds every compiled app code file present beside `app.contract` in deterministic order.
 pub fn detect_all(app: &Path) -> Result<Vec<(Language, PathBuf)>, String> {
     let found: Vec<(Language, PathBuf)> = Language::ALL
         .into_iter()
         .map(|lang| (lang, app.join(lang.file_name())))
         .filter(|(_, path)| path.is_file())
         .collect();
-    Language::check_large_runtimes(&found)?;
     Ok(found)
 }
 
@@ -348,8 +313,25 @@ pub fn detect_all_for(app: &Path, host: Host) -> Result<Vec<(Language, PathBuf)>
     for (lang, _) in &found {
         lang.check_host(host)?;
     }
+    let has = |language| found.iter().any(|(lang, _)| *lang == language);
+    if host == Host::Windows && has(Language::Kotlin) {
+        for other in [Language::Swift, Language::Blood]
+            .into_iter()
+            .filter(|&l| has(l))
+        {
+            return Err(format!(
+                "On Windows app.kt cannot be in one app with {}: Kotlin/Native links with MinGW's C runtime and {} with Microsoft's. Remove one of them.",
+                other.file_name(),
+                other.file_name()
+            ));
+        }
+    }
     Ok(found)
 }
+
+/// The linker gives WebAssembly 64 KB of stack, and can place it where too deep a call overwrites
+/// the library's data. This is `rustc`'s choice: 1 MB, below the data, so such a call traps.
+pub(crate) const WASM_STACK: [&str; 2] = ["-zstack-size=1048576", "--stack-first"];
 
 /// Any compiled code file present beside `app.contract`.
 pub fn file(app: &Path) -> Option<PathBuf> {
@@ -962,7 +944,6 @@ impl Package<'_> {
             Language::Blood => self.build_blood(&source, release),
             Language::Swift => self.build_swift(release, &source),
             Language::Kotlin => self.build_kotlin(release, &source),
-            Language::Alien => self.build_alien(&source, release),
         }
     }
 
@@ -1037,15 +1018,17 @@ impl Package<'_> {
                     self.check_blood(&source)?;
                 }
                 Language::Swift => {
-                    if cfg!(target_os = "macos") && apple_target(self.target).is_ok() {
+                    if self.target.contains("android")
+                        || self.target.contains("linux")
+                        || self.target.contains("windows")
+                        || self.target.starts_with("wasm32")
+                        || (cfg!(target_os = "macos") && apple_target(self.target).is_ok())
+                    {
                         self.check_swift(&source, release)?;
                     }
                 }
                 Language::Kotlin => {
                     self.check_kotlin(&source, release)?;
-                }
-                Language::Alien => {
-                    self.check_alien(&source)?;
                 }
             }
         }

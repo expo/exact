@@ -48,8 +48,7 @@ impl Surfaces {
     }
 }
 
-/// Checks compiled app code for a desktop host, refusing `app.swift` and `app.kt`. Shared by
-/// Linux and Windows.
+/// Checks the compiled sources and services used by the desktop plan.
 pub(super) fn check_app_code(
     root: &Path,
     host: exact_library_build::Host,
@@ -64,8 +63,7 @@ pub(super) fn check_app_code(
     exact_library_build::check_desktop(root, host, &manifest, &exact_core_plan::app_sources(plan))
 }
 
-/// Builds `app.rs` or `app.c` into the desktop shared library at `out_lib`, returning watched
-/// source files (including C headers). Shared by Linux and Windows.
+/// Links the desktop library and returns the files to watch, including C headers.
 pub(super) fn build_app_code(
     root: &Path,
     work: &Path,
@@ -257,9 +255,24 @@ struct Shown<P> {
 pub(super) fn develop<P: Product>(
     root: &Path,
     host: &str,
+    inputs: InputWatch,
+    current: P,
+    build: impl Fn() -> Result<P, String>,
+) -> Result<u64, String> {
+    let idle = watch::idle(root);
+    develop_with(root, host, inputs, current, build, || {
+        idle(Duration::from_millis(180));
+        Instant::now()
+    })
+}
+
+fn develop_with<P: Product>(
+    root: &Path,
+    host: &str,
     mut inputs: InputWatch,
     current: P,
     build: impl Fn() -> Result<P, String>,
+    mut tick: impl FnMut() -> Instant,
 ) -> Result<u64, String> {
     inputs.built(current.read());
     let mut shown = Shown {
@@ -268,12 +281,20 @@ pub(super) fn develop<P: Product>(
         builds: 1,
         refused: None,
     };
-    let idle = watch::idle(root);
+    let mut missing = None;
     loop {
-        idle(Duration::from_millis(180));
-        let build = |_: &mut Child| build();
-        let open = |next: &P, _: &mut Child| next.launch(root);
-        let status = shown.follow(host, &mut inputs, build, open, |line| eprintln!("{line}"))?;
+        let now = tick();
+        let status = if exact_session::folder_gone(root, &mut missing, now) {
+            Some(close(&mut shown.child, LIMIT)?.ok_or_else(|| {
+                format!("{host} window did not close after the app folder disappeared")
+            })?)
+        } else if missing.is_some() {
+            shown.child.try_wait().map_err(|e| e.to_string())?
+        } else {
+            let build = |_: &mut Child| build();
+            let open = |next: &P, _: &mut Child| next.launch(root);
+            shown.follow(host, &mut inputs, build, open, |line| eprintln!("{line}"))?
+        };
         if let Some(status) = status {
             return if status.success() {
                 Ok(shown.builds)
@@ -378,7 +399,11 @@ impl<P: Product> Shown<P> {
     /// A terminal's output can itself be a watched file, so say each reason once.
     fn refuse(&mut self, why: String, mut say: impl FnMut(&str)) {
         if self.refused.as_ref() != Some(&why) {
-            say(&why);
+            if let Some(refusal) = contract::budget::host_refusal(&why) {
+                say(exact_diag::render(&refusal).trim_end());
+            } else {
+                say(&why);
+            }
         }
         self.refused = Some(why);
     }
@@ -427,6 +452,44 @@ mod tests {
     }
 
     #[test]
+    fn a_missing_app_pauses_builds_then_closes_the_window() {
+        let root = tempfile::tempdir().unwrap();
+        let app = root.path().join("app");
+        let entry = app.join("app.contract");
+        fs::create_dir(&app).unwrap();
+        fs::write(&entry, "one").unwrap();
+        let mut inputs = InputWatch::new(&app);
+        inputs.watch_data(|_| Ok(BTreeSet::new()));
+        let opened = Cell::new(0);
+        let first = Page("one".into(), &opened, entry.clone());
+        let build = || {
+            Ok(Page(
+                fs::read_to_string(&entry).unwrap(),
+                &opened,
+                entry.clone(),
+            ))
+        };
+        let start = Instant::now();
+        let mut times = [0, 59, 60, 119, 120].into_iter();
+        let tick = || {
+            let second = times.next().expect("the preview should have ended");
+            match second {
+                0 | 60 => fs::remove_dir_all(&app).unwrap(),
+                59 => {
+                    fs::create_dir(&app).unwrap();
+                    fs::write(&entry, "second").unwrap();
+                }
+                _ => {}
+            }
+            start + Duration::from_secs(second)
+        };
+        let builds = develop_with(&app, "desktop", inputs, first, build, tick).unwrap();
+        assert_eq!(times.next(), None);
+        assert_eq!((builds, opened.get()), (2, 2));
+        assert!(!app.exists());
+    }
+
+    #[test]
     fn seeded_a_window_closed_during_a_build_ends_the_preview() {
         if std::env::var_os(CHILD).is_some() {
             io::copy(&mut io::stdin(), &mut io::sink()).unwrap();
@@ -466,6 +529,10 @@ mod tests {
                     return Ok(Page("early".into(), &opened, hidden.clone()));
                 }
                 match fs::read_to_string(file).unwrap().trim() {
+                    "budget" => Err(concat!(
+                        "app.contract:4:7 [compile-budget] Compilation stopped at phase=expand ",
+                        "pass=0 with expansion sites observed=2 limit=1 unit=sites. Reduce repeated content."
+                    ).into()),
                     "broken" => Err("app.contract:1:1".into()),
                     text => Ok(Page(text.into(), &opened, hidden.clone())),
                 }
@@ -478,6 +545,7 @@ mod tests {
             let end = shown.follow("Windows", &mut inputs, build, open, say);
             (end.unwrap().is_some(), shown.builds, opened.get())
         };
+        assert_eq!(save("budget", ""), (false, 1, 1));
         assert_eq!(save("broken", ""), (false, 1, 1));
         assert_eq!(save("broken ", ""), (false, 1, 1));
         // An edit that leaves the app as it was leaves the window too.
@@ -486,9 +554,12 @@ mod tests {
         assert_eq!(save("hidden", ""), (false, 4, 3));
         // A save during the build replaces it, so only the window of that save opens.
         assert_eq!(save("early", ""), (false, 5, 4));
-        assert_eq!(save("late", ""), (false, 6, 4));
+        // Identical bytes need no build. A whitespace edit builds the same product.
+        assert_eq!(save("late", ""), (false, 5, 4));
+        assert_eq!(save("late ", ""), (false, 6, 4));
         assert_eq!(save("three", "build"), (true, 6, 4));
         assert_eq!(save("fourth", "open"), (true, 6, 6));
+        assert!(said.remove(0).contains("exact explain compile-budget"));
         assert_eq!(
             said,
             ["app.contract:1:1", "The Windows window is up to date."]

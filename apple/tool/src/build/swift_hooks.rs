@@ -582,6 +582,7 @@ pub(super) struct SwiftHooks {
     pub later_rows: bool,
     pub image_data: bool,
     pub source_pictures: bool,
+    pub picture_cache: Option<super::images::PictureCache>,
     pub image_cache_only: bool,
     pub image_fade: bool,
     pub image_edges: bool,
@@ -662,6 +663,7 @@ pub(super) struct SwiftHooks {
     /// A subtree stops the reader's text size from growing.
     pub text_size_limit: bool,
     pub text_line_ink: bool,
+    pub underline_offset: bool,
     pub symbol_variants: bool,
     pub app_fonts: Vec<String>,
     pub app_accent: Option<[u32; 2]>,
@@ -670,6 +672,7 @@ pub(super) struct SwiftHooks {
     pub hover: bool,
     pub hover_pointer: bool,
     pub pointer_events: bool,
+    pub down_capture: bool,
     pub pointer_samples: bool,
     pub touch_facts: bool,
     pub context_events: bool,
@@ -714,11 +717,13 @@ pub(super) struct SwiftHooks {
     pub clock: bool,
     pub alerts: bool,
     pub alert_default: bool,
+    pub popover_toggle: bool,
     pub captured_shown: bool,
     pub captured_clock: bool,
     pub frame_timers: bool,
     pub canvas: bool,
     pub worlds: bool,
+    pub world_models: bool,
     pub world_selector: String,
     pub contact_surfaces: Vec<(String, u8)>,
     pub surfaces: bool,
@@ -731,6 +736,7 @@ pub(super) struct SwiftHooks {
     pub sdui: bool,
     pub canvas_field_events: bool,
     pub resident: bool,
+    pub linked_live: bool,
     pub development: bool,
     pub observation: bool,
     pub simulator_nav_walk: bool,
@@ -898,6 +904,7 @@ impl SwiftHooks {
             document_head: resident,
             colour_scopes: resident,
             alerts: resident,
+            popover_toggle: resident,
             visual_effects: resident,
             snap: resident,
             scrolls_left: resident,
@@ -959,6 +966,10 @@ impl SwiftHooks {
 
     pub(super) fn emit_pointer_stubs(&self, out: &mut String) {
         out.when(
+            self.down_capture,
+            "@inline(__always) func capturesDown(_: UIView) -> Bool { true }\n",
+        );
+        out.when(
             self.pointer_events && !self.touch_facts,
             r#"
 @MainActor struct TouchFacts {
@@ -997,6 +1008,9 @@ impl SwiftHooks {
 
     pub(super) fn emit(&self, out: &mut String) {
         out.reserve(8192);
+        if self.world_models {
+            let _ = writeln!(out, "typealias ModelCanvasBase = {}", self.world_base());
+        }
         self.emit_scroll_links(out);
         if self.scroll
             && !self.canvas

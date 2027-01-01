@@ -274,8 +274,20 @@ impl CoreLeaf {
         typography: Option<&TypographyRows>,
         runs: Option<&[OwnedTextRun]>,
     ) -> Result<LeafMetrics, LeafFailure> {
+        let size = self.font;
+        #[cfg(all(
+            exact_native,
+            any(not(exact_core_product), all(exact_hint_size, exact_field_sizing))
+        ))]
+        let size = self
+            .extras
+            .as_ref()
+            .and_then(|e| e.hint)
+            .map_or(size, |(points, start)| {
+                size.resized(i32::from(points) * 64, start)
+            });
         let font = MeasureFont {
-            size: self.font,
+            size,
             typography,
             runs,
         };
@@ -759,6 +771,16 @@ impl super::CoreLayoutDriver {
             )
     }
 
+    /// The runs of a paragraph that a host measures.
+    fn measured_runs(&self, id: SlotId) -> Option<Rc<[OwnedTextRun]>> {
+        let runs = self.text_runs.get(&id)?;
+        if !runs.iter().any(|run| run.textless) {
+            return Some(runs.clone());
+        }
+        let kept: Rc<[_]> = runs.iter().filter(|run| !run.textless).cloned().collect();
+        (!kept.is_empty()).then_some(kept)
+    }
+
     /// What measures a box, if it has anything to measure. A text without words is an empty box:
     /// it has no line, and margins collapse through it (CSS 2.2 §8.3.1).
     pub(crate) fn leaf_of(
@@ -770,7 +792,7 @@ impl super::CoreLayoutDriver {
         markdown: bool,
     ) -> Option<Rc<dyn MeasureLeaf>> {
         let empty = matches!(kind, LayoutKind::Text | LayoutKind::AbsentText)
-            && match self.text_runs.get(&id) {
+            && match self.measured_runs(id) {
                 // Padding or a border beside a run keeps its line (CSS 2.2 §9.4.2).
                 Some(runs) => {
                     (runs.iter()).all(|r| r.room == [0.; 2] && collapses(&r.text, r.whitespace))
@@ -819,7 +841,13 @@ impl super::CoreLayoutDriver {
                 ));
             }
         }
-        let reservation = self.reservations.get(&id).cloned();
+        let reserved = self.reservations.get(&id);
+        let reservation = reserved.map(|r| r.text.clone());
+        #[cfg(all(
+            exact_native,
+            any(not(exact_core_product), all(exact_hint_size, exact_field_sizing))
+        ))]
+        let mut hint_size = None;
         #[cfg(exact_select_control)]
         let reservation = self.option_labels(id, kind).or(reservation);
         #[cfg(all(exact_button_metrics, exact_select_control))]
@@ -882,6 +910,19 @@ impl super::CoreLayoutDriver {
                 } else {
                     &text
                 };
+                #[cfg(all(
+                    exact_native,
+                    any(not(exact_core_product), all(exact_hint_size, exact_field_sizing))
+                ))]
+                if let Some(size) = reserved.and_then(|r| r.hint_size) {
+                    // A vertical input wraps both its hint and its value in a multiline editor.
+                    if kind == LayoutKind::Field {
+                        font = font_size(LayoutKind::TextArea, style);
+                    }
+                    if text.is_empty() && !value.is_empty() {
+                        hint_size = Some(size);
+                    }
+                }
                 // Keep a caret line in an empty editor and after a final hard break.
                 let measured = if value.is_empty() || value.ends_with('\n') {
                     DriverText::from_owned(format!("{value}\u{200b}"))
@@ -917,6 +958,14 @@ impl super::CoreLayoutDriver {
         if popup {
             leaf.fit_popup(style);
         }
+        #[cfg(all(
+            exact_native,
+            any(not(exact_core_product), all(exact_hint_size, exact_field_sizing))
+        ))]
+        if let Some(points) = hint_size {
+            leaf.extras.get_or_insert_with(Default::default).hint =
+                Some((points, style.text.start));
+        }
         leaf.set_authored_ratio(style);
         #[cfg(exact_host_appkit)]
         leaf.set_control_metrics(style);
@@ -926,7 +975,7 @@ impl super::CoreLayoutDriver {
                 extras.native_baseline = meta.and_then(|meta| meta.native_baseline);
             }
         }
-        if let Some(runs) = self.text_runs.get(&id).filter(|_| label) {
+        if let Some(runs) = self.measured_runs(id).filter(|_| label) {
             let typography = self.typography.and_then(|_| style.measurement_typography());
             #[cfg(exact_text_fit)]
             let leaf = match fit::shrinking(leaf, typography, Some(runs.clone()), style) {
@@ -1041,6 +1090,11 @@ impl super::CoreLayoutDriver {
             Some(runs) => self.text_runs.insert(id, runs),
             None => self.text_runs.remove(&id),
         };
+        // One that has left the text has no box on its lines any more.
+        #[cfg(exact_run_room)]
+        for run in old.iter().flat_map(|runs| runs.iter()) {
+            self.releafed.extend(run.image.map(|(image, _)| image));
+        }
         if self.txn_active {
             self.undo.push(super::DriverUndo::TextRuns(id, old));
         }

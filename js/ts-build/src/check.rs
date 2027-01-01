@@ -1,6 +1,5 @@
 use crate::{
-    cannot_start, tool_digest, BuildError, BuildRequest, Location, ToolDigest, ToolOutput,
-    CHECKER_ENV,
+    cannot_start, tools, BuildError, BuildRequest, Location, ToolDigest, ToolOutput, CHECKER_ENV,
 };
 use oxc_allocator::Allocator;
 use oxc_parser::Parser;
@@ -39,10 +38,11 @@ pub(crate) fn types(
     output: &ToolOutput<'_>,
     roots: Option<&crate::snapshot::PackageRoots>,
     work: &crate::snapshot::CheckerWork,
+    cache: Option<&exact_native_cache::Cache>,
 ) -> Result<ToolDigest, BuildError> {
     run(checker, stage, req, source, output, roots, work)?;
     let name = if is_bun(checker) { "bun" } else { "tsc" };
-    tool_digest(name, checker, output)
+    tools::digest(name, checker, cache, output)
 }
 
 /// Check the staged sources. This calls `output` once, after it has written its files.
@@ -297,7 +297,7 @@ fn diagnostic<'a>(
                     || message.contains("AsyncGenerator<")
             }) {
                 messages.push(format!(
-                    "Check `{name}`. An async iterator needs a source in dataActor or an app.ts that reads a module's stream, and every caller must be a resource without `pages`. Yield its declared shape or return one result."
+                    "Check `{name}`. An async iterator needs a source in dataActor or an app.ts that reads a module's stream, and every caller must be a resource. Yield its declared shape or return one result."
                 ));
             }
             let (line, col) = export_position(source, name.map(String::as_str));

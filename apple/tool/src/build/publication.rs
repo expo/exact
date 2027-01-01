@@ -19,15 +19,17 @@ pub(super) fn development_sites(
     bytes: &[u8],
     origin: Option<&origin::Origin>,
 ) -> Result<Vec<u8>> {
-    // Opening a collection adds the slot that holds the visible rows.
-    let running;
-    let plan = if let Some(origin) = origin {
-        running = exact_engine_origin::Collecting::running_plan(&origin.envelope)?.encode();
-        &running[..]
-    } else {
-        bytes
-    };
-    Ok(map.development_table(plan, map.compiled_app_root())?)
+    match origin {
+        Some(origin) => origin_development_sites(map, &origin.envelope),
+        None => Ok(map.development_table(bytes, map.compiled_app_root())?),
+    }
+}
+
+/// Opening a collection adds the slot that holds the visible rows. Both
+/// Apple hosts check the source table against that running plan.
+pub fn origin_development_sites(map: &contract::SourceMap, envelope: &[u8]) -> Result<Vec<u8>> {
+    let running = exact_engine_origin::Collecting::running_plan(envelope)?;
+    Ok(map.development_table(&running.encode(), map.compiled_app_root())?)
 }
 
 /// Writes the tables with which a development session finds the source of an element.
@@ -118,8 +120,8 @@ pub(super) fn add_launch_sources(
         sources.push(root().join("apple/development/LaunchObservation.swift"));
     }
     if let Some(audit) = audit_launch {
-        reject_if!(!options.simulator || !launch_marks =>
-            "a launch audit requires a simulator development app with transport");
+        reject_if!(!launch_marks =>
+            "a launch audit requires a development app with transport");
         sources.push(audit.to_path_buf());
     }
     Ok(())
@@ -832,18 +834,10 @@ pub(super) fn check_executable_markers(
     Ok(())
 }
 
-/// Recreate the bundle to drop removed providers and all standalone icons
-/// from the previous catalog, including sizes the new build no longer uses.
+/// Removed resources can leave arbitrary paths in the previous bundle.
 pub(super) fn prepare_bundle(bundle: &Path) -> Result<()> {
     reject_if!(bundle.is_symlink() => "product bundle cannot be a symlink");
-    if bundle.join("ExactModules.json").is_file()
-        || bundle.join("Metadata.appintents").is_dir()
-        || bundle.join("PlugIns").is_dir()
-        || bundle.join("Frameworks").is_dir()
-        || bundle.join("Watch").is_dir()
-        || bundle.join("Assets.car").is_file()
-        || bundle.join("default.metallib").is_file()
-    {
+    if bundle.is_dir() {
         fs::remove_dir_all(bundle)?;
     }
     fs::create_dir_all(bundle)?;

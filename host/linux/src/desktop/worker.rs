@@ -95,8 +95,9 @@ pub(super) struct Control {
     pub role: Role,
     /// The role that the author wrote. A link keeps it for the keys of the grid around it.
     pub written: Role,
-    /// The keys that Exact supplies in a toolbar or a grid.
+    /// The keys that Exact supplies in a toolbar or a grid. A listbox or a tree has `items` too.
     pub keys: Option<exact_core_engine::recovery::GroupKeys>,
+    pub items: Option<std::sync::Arc<crate::focus_group::Choices>>,
     pub state: u32,
     pub value: u32,
     pub symbol: Option<&'static str>,
@@ -111,6 +112,8 @@ pub(super) struct Control {
     pub parent: Option<Target>,
     pub group: bool,
     pub passive: bool,
+    /// A text in a button that the app leaves to the pointer. A press on it is the button's.
+    pub in_button: bool,
     pub modal: bool,
     #[cfg(feature = "custom-sidebar")]
     pub sidebar: bool,
@@ -262,8 +265,8 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
         let mut displayed = paint::Palette::default();
         let mut design = None;
         let mut last_positions = None;
-        let nests =
-            MOTION && exact_core_plan::visibility::outlasts_hidden(host.surface().engine.plan());
+        // An account that is still opening has no plan to read, so the first screen reads it.
+        let mut nests = None;
         let mut watch = intersect::Watch::default();
         let mut sizes = sizes::Sizes::default();
         let mut around_exits = std::collections::HashSet::new();
@@ -286,7 +289,6 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
         let mut fence = video::Fence::default();
         #[cfg(feature = "surfaces")]
         let mut drawn = surface::Told::default();
-        let mut hold = None;
         let mut edit = 0;
         let mut previous = None;
         let mut activated = false;
@@ -334,7 +336,6 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
                     pending = None;
                     shown = None;
                     previous = None;
-                    hold = None;
                     edit = 0;
                     changed = true;
                     resume_input = false;
@@ -420,7 +421,6 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
                     }
                     resume_input = false;
                     previous = None;
-                    hold = None;
                     live = LiveRegions::default();
                     #[cfg(feature = "videos")]
                     {
@@ -517,7 +517,6 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
                     }
                     previous = None;
                     live = LiveRegions::default();
-                    hold = None;
                     last_positions = None;
                     edit = 0;
                     #[cfg(feature = "videos")]
@@ -598,8 +597,6 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
             // Even a reply with identical pixels ends the contact.
             if MOTION && receipt.deliveries != host.deliveries() {
                 changed = true;
-                hold = None;
-                receipt.hold = None;
             }
             #[cfg(feature = "gtk-refresh")]
             pulls.look(&surface, &mut changed);
@@ -708,6 +705,10 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
                     lines::Rows::None => None,
                     _ => Some(checked.unwrap_or_else(read_lines)),
                 };
+                let nests = MOTION
+                    && *nests.get_or_insert_with(|| {
+                        exact_core_plan::visibility::outlasts_hidden(surface.engine.plan())
+                    });
                 let observed = watch.hears(surface.engine);
                 let (has_details, has_actions, has_active) = *detailed.get_or_insert_with(|| {
                     let plan = surface.engine.plan();
@@ -806,7 +807,6 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
                 receipt.id += 1;
                 receipt.revision = scene.header.revision;
                 *serial = receipt.id;
-                receipt.hold = hold.take();
                 #[cfg(feature = "surfaces")]
                 if let Some(frame) = drawn.stage(&surface, &controls) {
                     if frames.unbounded_send(Ok(frame)).is_err() {
@@ -1033,6 +1033,9 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
                     host.input(action)?;
                     continue;
                 }
+                // A motion of an account that is leaving answers nobody.
+                #[cfg(feature = "account")]
+                Action::Moved(_) if screen.expired() => continue,
                 // It names the revision that it saw, so it need not wait for the next frame.
                 Action::Moved(_) => {
                     host.input(action)?;
@@ -1293,27 +1296,10 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
                 Action::Context(t, ..) if live(*t) => {}
                 Action::Hint(opener) if opener.is_none_or(live) => {}
                 Action::Height(t, _) if MOTION && live(*t) => {}
-                Action::Gesture(t, frame, kind)
-                    if MOTION && live(*t) && receipt.accepts(*t, *frame) =>
+                // The frame of a pan can come before the release of its photo, but no reply can.
+                Action::Gesture(t, deliveries, _)
+                    if MOTION && live(*t) && *deliveries == host.deliveries() =>
                 {
-                    use exact_motion::gesture::GestureCommitKind::{
-                        LongPress, PanRelease, TransformRelease,
-                    };
-                    // A pan can follow the hold, and a photo's transform its pan. The first
-                    // action stages a frame that the second must outlive.
-                    let still = !changed && !host.stale();
-                    let admitted = match kind {
-                        // Pictures that the pan's action shows can ask for a frame of their own.
-                        TransformRelease { .. } if *frame != receipt.id => true,
-                        PanRelease { .. } => still,
-                        _ => still && *frame == receipt.id,
-                    };
-                    if !admitted {
-                        continue;
-                    }
-                    if matches!(kind, LongPress | PanRelease { .. }) {
-                        hold = Some((*t, *frame));
-                    }
                     changed = true;
                 }
                 Action::Dismiss(v, serial, depth)

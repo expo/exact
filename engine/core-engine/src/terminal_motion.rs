@@ -32,6 +32,18 @@ pub struct MotionStyle {
     pub timeline: Option<Box<TimelineStyle>>,
 }
 
+impl MotionStyle {
+    /// Whether the box is styled to show away from its place in the layout, or an animation can
+    /// move it.
+    pub fn moves(&self) -> bool {
+        self.scale != [1.; 2]
+            || self.translate != [0.; 4]
+            || self.degrees != 0.
+            || self.list.as_deref().is_some_and(|list| list != "none")
+            || self.animation.is_some()
+    }
+}
+
 /// The drag timelines that a node names, each by the number that the plan gives its name.
 #[derive(Clone, Debug, PartialEq)]
 pub struct TimelineStyle {
@@ -42,7 +54,9 @@ pub struct TimelineStyle {
     pub scope: Box<[u32]>,
     /// The one that its animation follows, or 0.
     pub consumer: u32,
-    /// The distances in pixels at which that animation starts and ends.
+    /// Whether both ends are percentages of the swipe threshold.
+    pub knee: bool,
+    /// The distances in pixels or knee percentages at which the animation starts and ends.
     pub range: [f32; 2],
 }
 
@@ -158,6 +172,9 @@ pub(super) fn read<const DATA: bool, const SELECT: u32>(
             horizontal: t.horizontal,
             scope: t.scope.into(),
             consumer: t.consumer,
+            knee: t
+                .range
+                .is_some_and(|(_, mask)| mask == exact_scene::motion::KNEE_MASK),
             range: t.range.unwrap_or_default().0,
         })
     });

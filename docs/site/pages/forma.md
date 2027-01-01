@@ -106,10 +106,11 @@ component Board:
     column gap=12:
       text "Grid colour" color="board.edge" text-decoration-line="underline" text-decoration-color="board.dot"
       box height=48 background-image="linear-gradient(to right, board.dot, board.edge)"
+      box height=48 background-image="linear-gradient(to right, board.dot 25%, color(display-p3 1 0 0) 75%)"
       box height=80 background-image="radial-gradient(circle, board.dot, transparent)"
 ```
 
-UIKit and AppKit draw the underline in system teal and the letters in system orange. Each stop takes its colour before the gradient is mixed, so the radial gradient fades from teal to transparent. Android and the uniform renderer use the light or dark fallback for the line and the gradient.
+On iOS and macOS, both the native and uniform renderers draw the underline in system teal and the letters in system orange. Change the appearance or increase contrast and the lines and gradients follow the system colours. Each stop takes its colour before mixing, whether its neighbour is another token, a Display P3 red or `transparent`. Android uses the light or dark fallback for the line and the gradient.
 
 You can use the same token for a native button's title and for the background of a word, including a word in selectable text.
 
@@ -123,6 +124,18 @@ text user-select="text":
 ```
 
 Set `color` on the button or its title. A subtitle can have its own colour. UIKit and AppKit resolve each name again when the appearance or contrast changes. If a named asset is missing, the light or dark fallback applies.
+
+On iOS and macOS, put a background on a group of words by wrapping them in `text`. A word can supply its own background. Here “Grid” takes the wrapper’s magenta and “dots” takes cyan, even when Exact balances the lines.
+
+```contract
+component Grid:
+  view:
+    column:
+      text text-wrap-style="balance" width=240 font-size=30:
+        text background-color="#ff00ff":
+          text "Grid"
+          text " dots" background-color="#00ffff"
+```
 
 In an SVG, the web, iOS and macOS draw a system colour written as a literal `fill`, `stroke` or `color`, except that iOS refuses `SelectedItem` and `SelectedItemText`. Android, Linux and Windows refuse a system colour written that way, also through a token. For those hosts, write a hex colour or a pair such as `light-dark(#ffffff, #1c1c1e)`.
 

@@ -29,9 +29,9 @@ pub use activities::{Activity, LiveUpdate};
 pub use car::CarAppService;
 pub use icons::{AlternateIcon, LauncherIcons, RELEASED_ICONS};
 pub use streams::{EventStream, ResolvedStream};
-#[cfg(feature = "exact-delivery")]
-pub use variants::delivery_bootstrap;
 pub use variants::{apply_variant, delivery_file, for_variant, macos_name, variant, VARIANT};
+#[cfg(feature = "exact-delivery")]
+pub use variants::{delivery_bootstrap, shipped_bootstrap};
 mod watch;
 pub use watch::{WatchEntry, WATCH_KIND};
 
@@ -608,6 +608,33 @@ impl Manifest {
         if declared && issues.diagnostics.is_empty() {
             schema::check(&json, &mut issues);
             variants::check(&json, &mut issues);
+            let known = |d: &crate::PreflightDiagnostic| d.pointer == "/compiler/maxSites";
+            let refused = issues.diagnostics.iter().any(known);
+            if let Some(sites) = json["compiler"]["maxSites"]
+                .as_number()
+                .filter(|_| !refused)
+            {
+                if sites
+                    .as_u64()
+                    .and_then(|n| usize::try_from(n).ok())
+                    .is_none()
+                {
+                    issues.add(
+                        "manifest-value",
+                        "/compiler/maxSites",
+                        "Use a positive whole number of sites without a decimal point.",
+                    );
+                }
+            }
+            if let Some(size) = json["compiler"]["maxMemory"].as_str() {
+                if let Err(expected) = crate::budget::size(size) {
+                    issues.add(
+                        "manifest-value",
+                        "/compiler/maxMemory",
+                        format!("Use {expected}."),
+                    );
+                }
+            }
         }
         if issues.diagnostics.is_empty() {
             if let Err(message) = apply_variant(&mut json) {

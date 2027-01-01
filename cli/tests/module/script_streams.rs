@@ -3,14 +3,20 @@ use std::fs;
 use std::path::Path;
 
 /// The failures of each test, or none without the TypeScript tools.
-fn failures(app: &Path, suite: &str) -> Option<Vec<Vec<String>>> {
+fn failures(app: &Path, suite: &str, target: Option<&str>) -> Option<Vec<Vec<String>>> {
     fs::write(app.join("app.test.contract"), suite).unwrap();
-    let out = exact_cli::run(&["test".into()], app);
+    let mut args = vec!["test".into()];
+    if let Some(host) = target {
+        args.extend(["--target".into(), host.into()]);
+    }
+    let out = exact_cli::run(&args, app);
     if exact_js_ts_build::Tools::resolve().is_err() {
         assert!(out.findings[0].message.contains("EXACT_TS_TOOLS_DIR"));
         return None;
     }
-    let tests = out.result["tests"].as_array().unwrap();
+    let tests = out.result["tests"]
+        .as_array()
+        .unwrap_or_else(|| panic!("{target:?}: {:?}", out.findings));
     let words = |test: &serde_json::Value| {
         assert!(test["unknown"].is_null(), "{:?}", out.findings);
         serde_json::from_value(test["failures"].clone())
@@ -26,12 +32,18 @@ fn failures(app: &Path, suite: &str) -> Option<Vec<Vec<String>>> {
 }
 
 fn passes(app: &Path, suite: &str) {
-    if let Some(failed) = failures(app, suite) {
-        assert!(failed.iter().all(Vec::is_empty), "{failed:#?}");
+    passes_on(app, suite, None);
+}
+
+fn passes_on(app: &Path, suite: &str, target: Option<&str>) {
+    if let Some(failed) = failures(app, suite, target) {
+        assert!(failed.iter().all(Vec::is_empty), "{target:?}: {failed:#?}");
     }
 }
 
-const PAGE: &str = r#"type Total = { bytes: number, last: string }
+const PAGE: &str = r#"routes nav:
+  home "/"
+type Total = { bytes: number, last: string }
 component App:
   state room = "birds"
   state shown = true
@@ -42,6 +54,8 @@ component App:
     room = "trees"
   action hide:
     shown = false
+  action signOut:
+    nav = reset(nav, path("home"))
   action retry:
     refresh size
   action count:
@@ -55,6 +69,7 @@ component App:
       button "Trees" press=move testId="move"
       button "Hide" press=hide testId="hide"
       button "Retry" press=retry testId="retry"
+      button "Sign out" press=signOut testId="reset"
       button "Count" press=count testId="count"
 "#;
 
@@ -106,9 +121,7 @@ fn app(page: &str, script: &str, module: &str) -> tempfile::TempDir {
 #[test]
 fn a_page_shows_each_value_of_a_loop_at_its_time() {
     let dir = app(PAGE, SCRIPT, MODULE);
-    passes(
-        dir.path(),
-        r#"test "Three packets":
+    let suite = r#"test "Three packets":
   answer events "packets" with [at 0 {"room":"birds","body":"AAEC"}, at 100 {"room":"birds","body":"Aw=="}, at 200 {"room":"birds","body":""}]
   expect text "size" == "3 birds 0,1,2"
   expect text "status" == "current"
@@ -161,29 +174,403 @@ test "A function that answers once":
   clock +1
   expect text "counted" == "4"
   expect sent packets times == 2
+"#;
+    passes(dir.path(), suite);
+    fs::write(
+        dir.path().join("app.json"),
+        r#"{"app":{"id":"dev.exact.link","name":"Link"},"packages":["local/link"],
+            "dataActor":{"scope":"session-reset","sources":["received","whole"]}}"#,
+    )
+    .unwrap();
+    let reset = r#"test "A reset discards the old subscription":
+  answer events "packets" with [at 0 {"room":"birds","body":"AA=="}, at 10 {"room":"birds","body":"AQ=="}] close at 11
+  clock +5
+  tap "reset"
+  expect sent packets times == 2
+  clock +5
+  expect text "size" == "1 birds 0"
+  clock +5
+  expect text "size" == "2 birds 1"
+  expect no failures
+"#;
+    passes(dir.path(), &format!("{suite}{reset}"));
+    fs::write(dir.path().join("app.contract"), with_notes(PAGE)).unwrap();
+    passes(dir.path(), reset);
+}
+
+fn account_settings() -> serde_json::Value {
+    serde_json::from_str(include_str!(
+        "../../../contract/tests/fixtures/account/app.json"
+    ))
+    .unwrap()
+}
+
+fn with_account_notes(page: &str) -> String {
+    let page = page.replace(
+        "component App:",
+        "component App:\n  resource account = exactAccount() as shape Account",
+    );
+    with_notes(&format!(
+        "  partition account keep-sealed
+type Account = {{ state: string, subject: string, error: string }}
+{page}"
+    ))
+}
+
+#[test]
+fn signing_in_again_starts_a_fresh_reader_beside_an_account_collection() {
+    let page = with_account_notes(
+        r#"type AuthOutcome = { ok: bool, code: string, message: string, retryable: bool }
+component App:
+  resource size = received("birds") when account.state == "signed-in" as shape number else empty()
+  mutation saved as shape number
+  mutation started as shape AuthOutcome
+  mutation ended as shape AuthOutcome
+  action save:
+    send saved = snapshot()
+  action signIn:
+    send started = exactSignIn()
+  action signOut:
+    send ended = exactSignOut()
+  view:
+    column:
+      text `${account.state} ${size}` testId="size"
+      text (failed(saved) ? "failed" : pending(saved) ? "pending" : `${saved ?? 0}`) testId="saved"
+      button "Save" press=save testId="save"
+      button "Sign in" press=signIn testId="login"
+      button "Sign out" press=signOut testId="logout"
 "#,
     );
+    let received = r#"import { packets } from "local/link";
+
+let bytes = 0;
+export function snapshot() { return bytes; }
+
+export async function* received(room: string) {
+  for await (const packet of packets({ room })) {
+    bytes += packet.body.length;
+    yield bytes;
+  }
+}
+"#;
+    let dir = app(&page, received, MODULE);
+    let mut settings = account_settings();
+    settings["packages"] = serde_json::json!(["local/link"]);
+    settings["dataActor"] =
+        serde_json::json!({"scope":"session-reset","sources":["received","snapshot"]});
+    fs::write(dir.path().join("app.json"), settings.to_string()).unwrap();
+    passes(
+        dir.path(),
+        r#"test "A new login gets a new subscription":
+  answer events "packets" with [at 0 {"room":"birds","body":"AA=="}, at 10 {"room":"birds","body":"AQ=="}]
+  answer call "exactSignIn" with {"ok":true,"code":"signed_in","message":"","retryable":false}
+  tap "login"
+  expect text "size" == "signed-in 1"
+  clock +5
+  tap "logout"
+  expect text "size" == "signed-out 0"
+  tap "login"
+  expect sent packets times == 2
+  clock +5
+  expect text "size" == "signed-in 1"
+  clock +5
+  expect text "size" == "signed-in 2"
+  expect no failures
+test "A held byte count cannot reach the next login":
+  answer events "packets" with [at 0 {"room":"birds","body":"AAEC"}]
+  answer call "exactSignIn" with {"ok":true,"code":"signed_in","message":"","retryable":false}
+  tap "login"
+  expect text "size" == "signed-in 3"
+  defer send saved
+  tap "save"
+  expect text "saved" == "pending"
+  tap "logout"
+  answer events "packets" with [at 0 {"room":"birds","body":"AA=="}]
+  tap "login"
+  release send saved
+  expect text "saved" == "failed"
+  expect state saved == none
+  tap "save"
+  expect text "saved" == "1"
+test "Reading the account again keeps the byte count until the subject changes":
+  answer events "packets" with [at 0 {"room":"birds","body":"AA=="}, at 10 {"room":"birds","body":"AQ=="}]
+  answer call "exactSignIn" with {"ok":false,"code":"cancelled","message":"","retryable":false}
+  answer call "exactAccount" with {"state":"signed-in","subject":"a","error":""}
+  expect text "size" == "signed-in 1"
+  clock +5
+  tap "login"
+  expect sent packets times == 1
+  clock +5
+  expect text "size" == "signed-in 2"
+  answer call "exactAccount" with {"state":"signed-in","subject":"b","error":""}
+  tap "login"
+  expect sent packets times == 2
+  expect text "size" == "signed-in 1"
+  expect no failures
+"#,
+    );
+
+    let keyed = page.replace(r#"received("birds")"#, "received(account.subject)");
+    fs::write(dir.path().join("app.contract"), keyed).unwrap();
+    passes(
+        dir.path(),
+        r#"test "Wait for the new subject before subscribing again":
+  answer events "packets" with [at 0 {"room":"any","body":"AA=="}]
+  answer call "exactAccount" with {"state":"signed-in","subject":"a","error":""}
+  answer call "exactSignIn" with {"ok":true,"code":"signed_in","message":"","retryable":false}
+  expect sent packets.0.room == "a"
+  answer call "exactAccount" with {"state":"signed-in","subject":"b","error":""}
+  defer call "exactAccount"
+  tap "login"
+  expect sent packets times == 1
+  release call "exactAccount"
+  expect sent packets times == 2
+  expect sent packets.0.room == "b"
+  expect text "size" == "signed-in 1"
+  expect no failures
+"#,
+    );
+}
+
+/// A reader of the shared session goes on in a turn that another call or a timer began.
+#[test]
+fn readers_of_a_shared_session_keep_their_streams_across_turns() {
+    let page = r#"component App:
+  state shown = true
+  resource notes = received("notes") when shown as shape number else empty()
+  resource tasks = received("tasks") as shape number else empty()
+  mutation poked as shape number
+  action poke:
+    send poked = touch()
+  action hide:
+    shown = false
+  view:
+    column:
+      text `${notes} ${tasks} ${failed(notes) || failed(tasks)}` testId="read"
+      text `${poked ?? 0}` testId="poked"
+      button "Poke" press=poke testId="poke"
+      button "Hide" press=hide testId="hide"
+"#;
+    let script = r#"import { packets } from "local/link";
+
+const sleep = () => new Promise<void>((resolve) => setTimeout(resolve, 10));
+let ready: Promise<void> | undefined;
+
+export async function* received(room: string) {
+  await (ready ??= sleep());
+  for (;;) {
+    try {
+      for await (const { body } of packets({ room })) {
+        yield body[0];
+        await sleep();
+      }
+      return;
+    } catch {
+      await sleep();
+    }
+  }
+}
+
+export function touch(): number {
+  return 1;
+}
+"#;
+    let dir = app(page, script, MODULE);
+    fs::write(
+        dir.path().join("app.json"),
+        r#"{"app":{"id":"dev.exact.link","name":"Link"},"packages":["local/link"],
+            "dataActor":{"scope":"session-reset","sources":["received","touch"]}}"#,
+    )
+    .unwrap();
+    let suite = r#"test "each reader goes on after a timer":
+  answer events "packets" with [at 0 {"room":"any","body":"AQ=="}, at 20 {"room":"any","body":"Ag=="}, at 40 {"room":"any","body":"Aw=="}]
+  tap "poke"
+  expect text "poked" == "1"
+  clock +10
+  expect text "read" == "1 1 false"
+  expect sent packets times == 2
+  clock +20
+  expect text "read" == "2 2 false"
+  tap "hide"
+  clock +20
+  expect text "read" == "0 3 false"
+  expect sent packets times == 2
+  expect no failures
+test "each reader subscribes again after an error":
+  answer events "packets" with [at 0 {"room":"any","body":"AQ=="}] error at 15
+  tap "poke"
+  clock +10
+  expect text "read" == "1 1 false"
+  answer events "packets" with [at 0 {"room":"any","body":"Bw=="}]
+  clock +30
+  expect text "read" == "7 7 false"
+  expect sent packets times == 4
+  expect no failures
+"#;
+    passes(dir.path(), suite);
+    // Now each reader opens its stream in its own turn, and the other one began last.
+    let script = script.replace("  await (ready ??= sleep());\n", "");
+    fs::write(dir.path().join("app.ts"), script).unwrap();
+    let suite = r#"test "a timer lets both readers go on":
+  answer events "packets" with [at 0 {"room":"any","body":"AQ=="}, at 20 {"room":"any","body":"Ag=="}]
+  expect text "read" == "1 1 false"
+  clock +20
+  expect text "read" == "2 2 false"
+  expect no failures
+"#;
+    passes(dir.path(), suite);
+}
+
+/// One call reads two streams at once, and a function outside `dataActor` shows each value too.
+#[test]
+fn a_shared_session_reads_two_streams_beside_an_ordinary_reader() {
+    let page = r#"component App:
+  resource both = pair() as shape number else empty()
+  resource alone = single() as shape number else empty()
+  view:
+    column:
+      text `${both} ${alone} ${failed(both) || failed(alone)}` testId="read"
+"#;
+    let script = r#"import { packets } from "local/link";
+
+async function total(room: string): Promise<number> {
+  let bytes = 0;
+  for await (const { body } of packets({ room })) bytes += body.length;
+  return bytes;
+}
+
+export async function* pair() {
+  const notes = total("notes");
+  const tasks = new Promise<number>((resolve, reject) => {
+    setTimeout(() => total("tasks").then(resolve, reject), 10);
+  });
+  yield (await notes) + (await tasks);
+}
+
+export async function* single() {
+  for await (const { body } of packets({ room: "alone" })) yield body.length;
+}
+"#;
+    let dir = app(page, script, MODULE);
+    fs::write(
+        dir.path().join("app.json"),
+        r#"{"app":{"id":"dev.exact.link","name":"Link"},"packages":["local/link"],
+            "dataActor":{"scope":"session-reset","sources":["pair"]}}"#,
+    )
+    .unwrap();
+    let suite = r#"test "a timer opens the second stream":
+  answer events "packets" with [at 0 {"room":"any","body":"AAEC"}] close at 20
+  expect text "read" == "0 3 false"
+  clock +30
+  expect text "read" == "6 3 false"
+  expect sent packets times == 3
+  expect no failures
+"#;
+    for target in [None, Some("ios"), Some("macos")] {
+        passes_on(dir.path(), suite, target);
+    }
+    fs::write(dir.path().join("app.contract"), with_notes(page)).unwrap();
+    passes(dir.path(), suite);
+}
+
+fn with_notes(page: &str) -> String {
+    format!(
+        r#"type Note = {{ id: string, title: string }}
+collection notes: Note key id origin:
+  order (id)
+{page}      list virtualized=true height=96 estimated-item-height=48:
+        for n in notes:
+          row height=48:
+            text n.title
+"#
+    )
+}
+
+fn block(text: &str, language: &str) -> String {
+    let (_, rest) = text
+        .split_once(&format!("```{language}\n"))
+        .unwrap_or_else(|| panic!("Missing {language} block in the example"));
+    rest.split_once("```").unwrap().0.to_owned()
+}
+
+#[test]
+fn the_workspace_example_runs_with_test_events_and_no_native_provider() {
+    let guide = include_str!("../../../docs/site/pages/typescript.md");
+    let section = guide.split_once("## Wait for a promise\n").unwrap().1;
+    let example = section.split("\n## ").next().unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let app = dir.path();
+    fs::create_dir_all(app.join("modules/workspace")).unwrap();
+    let page = block(example, "contract");
+    let suite = block(example, "contract-test");
+    let manifest = block(example, "json");
+    fs::write(app.join("app.json"), &manifest).unwrap();
+    fs::write(
+        app.join("modules/workspace/module.contract"),
+        block(example, "text"),
+    )
+    .unwrap();
+    fs::write(app.join("app.ts"), block(example, "ts")).unwrap();
+    fs::write(app.join("app.contract"), &page).unwrap();
+    for target in ["ios", "macos"] {
+        passes_on(app, &suite, Some(target));
+    }
+    fs::write(app.join("app.contract"), with_notes(&page)).unwrap();
+    passes(app, &suite);
+
+    let mut settings: serde_json::Value = serde_json::from_str(&manifest).unwrap();
+    settings["auth"] = account_settings()["auth"].take();
+    fs::write(app.join("app.json"), settings.to_string()).unwrap();
+    // Inspect the latest subscription for each reader without assuming which starts first.
+    let page = page.replace(
+        "  view:",
+        "  action reread:
+    refresh latest
+  action previewAgain:
+    refresh first
+  view:",
+    );
+    let page = with_account_notes(&format!(
+        r#"{page}      button "Reread" press=reread testId="notes"
+      button "Preview" press=previewAgain testId="preview"
+"#
+    ));
+    fs::write(app.join("app.contract"), page).unwrap();
+    let suite = format!(
+        r#"answer call "exactAccount" with {{"state":"signed-in","subject":"notes","error":""}}
+{suite}  tap "notes"
+  expect sent frames.0.workspace == "notes"
+  tap "preview"
+  expect sent frames.0.workspace == "preview"
+"#
+    );
+    passes(app, &suite);
 }
 
 #[test]
 fn the_guides_examples_pass() {
     let guide = include_str!("../../../modules/AUTHORING.md");
     let section = |heading: &str| guide.split_once(&format!("### {heading}\n")).unwrap().1;
-    let block = |text: &str, language: &str| {
-        let (_, rest) = text.split_once(&format!("```{language}\n")).unwrap();
-        rest.split_once("```").unwrap().0.to_owned()
-    };
     let example = section("Show each value while the loop runs");
-    let dir = app(
-        &block(example, "contract"),
-        &block(example, "ts"),
-        &block(section("Read a stream in `app.ts`"), "text"),
-    );
-    passes(dir.path(), &block(example, "contract-test"));
+    let page = block(example, "contract");
+    let script = block(example, "ts");
+    let module = block(section("Read a stream in `app.ts`"), "text");
+    let dir = app(&page, &script, &module);
+    let suite = block(example, "contract-test");
+    passes(dir.path(), &suite);
+    fs::write(dir.path().join("app.json"), block(example, "json")).unwrap();
+    passes(dir.path(), &suite);
+    let collection = with_notes(&page);
+    let collected = app(&collection, &script, &module);
+    passes(collected.path(), &suite);
 
     let rows = section("Follow a stream in each row");
-    fs::write(dir.path().join("app.contract"), block(rows, "contract")).unwrap();
-    passes(dir.path(), &block(rows, "contract-test"));
+    let keyed = app(&block(rows, "contract"), &script, &module);
+    passes(keyed.path(), &block(rows, "contract-test"));
+
+    let pages = rows.split_once("**Keep each page live.**").unwrap().1;
+    let paged = app(&block(pages, "contract"), &block(pages, "ts"), &module);
+    passes(paged.path(), &block(pages, "contract-test"));
 }
 
 #[test]
@@ -203,7 +590,7 @@ test "a generator without a wait":
   tap "move"
   expect text "plain" == "plain"
 "#;
-    let Some(failed) = failures(dir.path(), suite) else {
+    let Some(failed) = failures(dir.path(), suite, None) else {
         return;
     };
     for (failed, expected) in failed.iter().zip([
@@ -406,9 +793,9 @@ test "a screen that is left before its first value":
     );
 }
 
-/// TypeScript refuses an iterator where the page could show no more than one answer.
+/// A mutation needs one answer even when the same script can stream to a resource.
 #[test]
-fn only_a_resource_without_pages_takes_the_values_of_a_function() {
+fn only_a_resource_takes_the_values_of_a_function() {
     let paged = "type Page = { rows: number[], next: string? }
 component App:
   resource size = received(cursor)
@@ -466,7 +853,7 @@ export async function* received(room: string) {
         (
             paged,
             &format!("import {{ packets }} from \"local/link\";\n{pages}"),
-            false,
+            true,
         ),
     ] {
         let dir = app(page, script, MODULE);
@@ -486,7 +873,7 @@ export async function* received(room: string) {
   tap \"count\"
   expect no failures
 ";
-    let failed = failures(app(sent, &cast, MODULE).path(), suite).unwrap();
+    let failed = failures(app(sent, &cast, MODULE).path(), suite, None).unwrap();
     assert!(
         failed[0][0].contains("Only a resource can show each value"),
         "{failed:?}"

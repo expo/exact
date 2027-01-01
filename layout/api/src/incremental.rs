@@ -17,11 +17,11 @@ mod observe;
 #[doc(hidden)]
 pub use observe::RENEWED_CHILDREN;
 pub(crate) use observe::{
-    parent_summary_eq, within, Caller, Held, IntrinsicAnswer, Missed, ObservedEntry, ObservedNode,
-    Reads,
+    within, Caller, Held, IntrinsicAnswer, Missed, ObservedEntry, ObservedNode, Reads,
 };
 mod pending;
 mod revalidate;
+pub(crate) use revalidate::parent_summary_eq;
 mod rollback;
 mod standing;
 mod state;
@@ -609,7 +609,8 @@ impl LayoutJob {
     /// every box above it. The entry is made before the walk and a box joins its chain
     /// as it is counted, so a walk abandoned at a checkpoint leaves an entry whose chain
     /// is the boxes counted: the rollback that follows takes back those and no others.
-    async fn record_patched_live(
+    /// `WALK`: each caller has its own copy, which the compiler then inlines.
+    async fn record_patched_live<const WALK: bool>(
         &mut self,
         node: NodeKey,
         frag: FragmentId,
@@ -749,8 +750,7 @@ impl LayoutJob {
     pub fn begin_txn(&mut self) {
         finished!(self, "begin_txn", "layout");
         self.cancel();
-        // The caches hold answers of the undone turn or of the other environment.
-        if self.state.deferred.disturbed() {
+        if self.state.deferred.settles_before_turn() {
             self.settle();
         }
         self.open_txn();
@@ -999,7 +999,9 @@ impl LayoutJob {
             self.leaves_containing_blocks(key);
         }
         let shown = self.tree.style(key).display == Display::None && style.display != Display::None;
-        let holds = |s: &BoxStyle| (s.display.child_solver(), s.display == Display::Contents);
+        let in_lines = |s: &BoxStyle| observe::has_no_record(Solver::Block, s);
+        let no_box = |s: &BoxStyle| s.display == Display::Contents;
+        let holds = |s: &BoxStyle| (s.display.child_solver(), in_lines(s), no_box(s));
         if holds(self.tree.style(key)) != holds(&style) {
             self.forget_spans(self.tree.children(key).to_vec());
         }
@@ -1230,6 +1232,12 @@ impl LayoutJob {
                     new_parent: parent,
                     new_parent_epoch,
                 })));
+        }
+        // A box with a parent reads the page of its root. If it becomes a root again, its page is new.
+        if let Some(height) = self.tree.set_page(key, None) {
+            if self.state.txn.active {
+                (self.state.txn.undo).push(TxnUndo::Page(key, Some(height)));
+            }
         }
         if old_parent.is_none() && self.state.accepted_roots.contains_key(&key) {
             // A root given a parent: its layout as a root is retired, so that being a

@@ -5,7 +5,7 @@ use super::{
 };
 use exact_session::cli::{
     web_test::{Problem, Unpublished},
-    Shot, WindowsInput, WindowsStart, WindowsTestHost,
+    Shot, WindowsEnded, WindowsInput, WindowsStart, WindowsTestHost,
 };
 use std::{
     os::windows::ffi::OsStrExt,
@@ -14,8 +14,9 @@ use std::{
 use windows_sys::Win32::{
     Foundation::*,
     Graphics::Gdi::*,
+    Security::*,
     Storage::Xps::{PrintWindow, PW_CLIENTONLY},
-    System::{StationsAndDesktops::*, Threading::*},
+    System::{StationsAndDesktops::*, SystemServices::SECURITY_MANDATORY_MEDIUM_RID, Threading::*},
     UI::{HiDpi::*, WindowsAndMessaging::*},
 };
 
@@ -35,6 +36,37 @@ pub(in crate::ops) fn publish(root: &Path, dir: &Path) -> Result<WindowsStart, U
             Window::open(&exe, display).map_err(|e| e.to_string())?,
         ))
     }))
+}
+
+/// Whether the Vulkan loader ignores a variable that names a driver. It does so in a process
+/// whose integrity level is above medium, which this program and the app that it starts share.
+fn ignores_driver_variables() -> bool {
+    let named = ["VK_DRIVER_FILES", "VK_ICD_FILENAMES"];
+    named.iter().any(|name| std::env::var_os(name).is_some()) && integrity() > MEDIUM
+}
+
+const MEDIUM: u32 = SECURITY_MANDATORY_MEDIUM_RID as u32;
+
+fn integrity() -> u32 {
+    let mut token = null_mut();
+    // The label and its SID, which is at most SECURITY_MAX_SID_SIZE bytes.
+    let mut label = [0u64; 16];
+    let mut size = size_of_val(&label) as u32;
+    // SAFETY: The buffer is aligned for the label, and the SID that it points to lies in it.
+    unsafe {
+        if OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut token) == 0 {
+            return MEDIUM;
+        }
+        let at = label.as_mut_ptr().cast();
+        let read = GetTokenInformation(token, TokenIntegrityLevel, at, size, &mut size) != 0;
+        CloseHandle(token);
+        if !read {
+            return MEDIUM;
+        }
+        let sid = (*label.as_ptr().cast::<TOKEN_MANDATORY_LABEL>()).Label.Sid;
+        let last = u32::from(*GetSidSubAuthorityCount(sid)).saturating_sub(1);
+        *GetSidSubAuthority(sid, last)
+    }
 }
 
 struct Window {
@@ -72,9 +104,8 @@ const LIMIT: Duration = Duration::from_secs(15);
 impl Window {
     fn open(exe: &Path, display: Option<&Path>) -> io::Result<Self> {
         let data = tempfile::tempdir()?;
-        if let Some(path) = display {
-            receipt::prepare_display(path, data.path())?;
-        }
+        let mut vars: Vec<_> = std::env::vars_os().collect();
+        receipt::stage_displays(display, data.path(), &mut vars)?;
         let mut name: Vec<_> = format!(
             "ExactTest-{}",
             data.path().file_name().unwrap().to_string_lossy()
@@ -83,7 +114,6 @@ impl Window {
         .chain([0])
         .collect();
         let program: Vec<_> = exe.as_os_str().encode_wide().chain([0]).collect();
-        let mut vars: Vec<_> = std::env::vars_os().collect();
         for key in ["LOCALAPPDATA", "APPDATA", "EXACT_TEST_DIRECTORY"] {
             vars.retain(|(name, _)| !name.eq_ignore_ascii_case(key));
             vars.push((key.into(), data.path().as_os_str().to_owned()));
@@ -309,26 +339,30 @@ fn picture(hwnd: HWND, crop: Crop, drawn: Option<PathBuf>) -> Result<Shot, Probl
             Err(failed("CreateDIBSection"))
         } else {
             let old = SelectObject(dc, bitmap);
-            let printed =
-                PrintWindow(hwnd, dc, PW_CLIENTONLY | PW_RENDERFULLCONTENT) != 0 && GdiFlush() != 0;
-            let shot = if printed {
-                let (width, height) = (width as usize, height as usize);
+            let (width, height) = (width as usize, height as usize);
+            let shot = receipt::printed(|fill| {
                 let rows = std::slice::from_raw_parts_mut(bits.cast::<u32>(), width * height);
-                let whole = drawn.map_or(Ok(()), |file| {
-                    let drawn = fs::read(file).map_err(|e| e.to_string())?;
-                    let children = Children::of(hwnd)?;
+                for range in receipt::crop_rows(rows.len(), width, crop)? {
+                    rows[range].fill(fill);
+                }
+                if PrintWindow(hwnd, dc, PW_CLIENTONLY | PW_RENDERFULLCONTENT) == 0
+                    || GdiFlush() == 0
+                {
+                    return Err(failed("PrintWindow"));
+                }
+                let rows = std::slice::from_raw_parts_mut(bits.cast::<u32>(), width * height);
+                if let Some(file) = &drawn {
+                    let drawn = fs::read(file).map_err(|e| unread(&e.to_string()))?;
+                    let children = Children::of(hwnd).map_err(|why| unread(&why))?;
                     receipt::under(rows, width, &drawn, |x, y| children.cover(x, y))
-                });
-                whole
-                    .map_err(|why| unread(&why))
-                    .and_then(|()| receipt::cut(rows, width, crop))
-                    .map(|rgb| Shot {
-                        width: crop.size.0,
-                        rgb,
-                    })
-            } else {
-                Err(failed("PrintWindow"))
-            };
+                        .map_err(|why| unread(&why))?;
+                }
+                receipt::cut(rows, width, crop)
+            })
+            .map(|rgb| Shot {
+                width: crop.size.0,
+                rgb,
+            });
             SelectObject(dc, old);
             shot
         };
@@ -388,6 +422,15 @@ impl Drop for Children {
 }
 
 impl WindowsTestHost for Window {
+    fn end(&mut self, errors: Option<&Path>) -> WindowsEnded {
+        let canvases =
+            receipt::canvases(&self.data.path().join("shown"), ignores_driver_variables());
+        // The app can still be writing, and a line that comes later is no part of this case.
+        let from = self.data.path().join("stderr");
+        let stderr = errors.is_some_and(|to| receipt::keep_errors(&from, to).unwrap_or(false));
+        WindowsEnded { canvases, stderr }
+    }
+
     fn input(&mut self, id: &str, input: WindowsInput<'_>) -> Result<(), Problem> {
         use receipt::Event;
         if let WindowsInput::Key {

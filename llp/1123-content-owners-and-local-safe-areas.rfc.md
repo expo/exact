@@ -120,11 +120,13 @@ none in every turn. What a page showed before can therefore decide an
 inset in two cases:
 
 - After a resize, evaluation starts from the insets that the page has. If
-  it has not settled after eight layouts, it starts once more from none,
-  as in a page that opens. If it settles sooner, the page keeps those
+  it has not settled after eight layouts, or sooner goes to and fro
+  between two places, it starts once more from none, as in a page that
+  opens. If it settles, the page keeps those
   insets. Where more than one inset fits the box, a page opened in the
   same window can settle on another, so turning a device and back can
-  leave such a box in another place.
+  leave such a box in another place. An edit beside such a box can show
+  the same difference.
 - Where a change elsewhere ends the loop without moving or resizing the
   box, it keeps its larger inset. A page opened in that state gives it a
   smaller one.

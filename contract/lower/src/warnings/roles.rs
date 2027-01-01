@@ -5,11 +5,15 @@
 //! refused (`names.rs`).
 
 use super::{calls::Calls, computed, has, literal};
+use crate::repeats::{Known, Once, Repeats};
 use crate::LowerError;
 use contract_syntax::{Attr, Component, Expr, Node, Span, VisitSpans};
 use std::collections::{BTreeMap, BTreeSet};
 
-fn elements<'a>(nodes: &'a [Node], visit: &mut impl FnMut(&'a [Attr], &'a [Node], Span)) {
+fn elements<'a>(nodes: &'a [Node], once: &mut Once, visit: &mut impl FnMut(&'a [Attr], Span)) {
+    if !once.first(nodes, || ()) {
+        return;
+    }
     for node in nodes {
         match node {
             Node::Element {
@@ -18,13 +22,13 @@ fn elements<'a>(nodes: &'a [Node], visit: &mut impl FnMut(&'a [Attr], &'a [Node]
                 span,
                 ..
             } => {
-                visit(attrs, children, *span);
-                elements(children, visit);
+                visit(attrs, *span);
+                elements(children, once, visit);
             }
             Node::Use { .. } | Node::Children { .. } => {}
             other => {
                 for list in other.child_lists() {
-                    elements(list, visit);
+                    elements(list, once, visit);
                 }
             }
         }
@@ -41,12 +45,12 @@ pub(super) struct Controlled<'a> {
     exprs: Vec<(Span, Expr)>,
 }
 
-pub(super) fn controlled(view: &[Node]) -> Controlled<'_> {
+pub(super) fn controlled<'a>(view: &'a [Node], repeats: &Repeats) -> Controlled<'a> {
     let mut out = Controlled {
         ids: BTreeSet::new(),
         exprs: Vec::new(),
     };
-    elements(view, &mut |attrs, _, span| {
+    elements(view, &mut Once::new(repeats), &mut |attrs, span| {
         let Some(value) = attrs.iter().rev().find(|a| a.name == "aria-controls") else {
             return;
         };
@@ -132,9 +136,19 @@ fn unkeyed(attrs: &[Attr], children: &[Node], span: Span, controlled: &Controlle
     !(named || has(attrs, "keydown") || has(attrs, "keycapture") || keyed(children))
 }
 
+/// Which elements the keys of a group can focus.
+#[derive(Clone, Copy, PartialEq)]
+enum Takes {
+    Any,
+    /// A button, or an element with `press`.
+    Press,
+    /// As `Press`, without a text: a text with `press` is no control on Linux.
+    PressBox,
+}
+
 /// Whether an element under `nodes` has, or may have, the role `member`. A table row counts as a
 /// row, and so does a fallback list that starts with it. The other roles match as written.
-fn may_hold(nodes: &[Node], member: &str, control: bool) -> bool {
+fn may_hold(nodes: &[Node], member: &str, takes: Takes) -> bool {
     nodes.iter().any(|node| match node {
         Node::Element {
             tag,
@@ -147,13 +161,15 @@ fn may_hold(nodes: &[Node], member: &str, control: bool) -> bool {
                 || literal(attrs, "role").is_some_and(|role| {
                     role == member || member == "row" && crate::roles::applied(role) == Some("row")
                 });
-            matches && (!control || tag == "button" || has(attrs, "press"))
-                || may_hold(children, member, control)
+            let focuses = takes == Takes::Any
+                || tag == "button"
+                || has(attrs, "press") && !(takes == Takes::PressBox && tag == "text");
+            matches && focuses || may_hold(children, member, takes)
         }
         Node::Use { .. } | Node::Children { .. } => true,
         other => other
             .child_lists()
-            .any(|nodes| may_hold(nodes, member, control)),
+            .any(|nodes| may_hold(nodes, member, takes)),
     })
 }
 
@@ -198,16 +214,21 @@ pub(super) fn keys(
     } else {
         "option"
     };
-    let on_apple = choice
-        && matches!(host, Some("macos" | "ios"))
+    let on_native = choice
+        && matches!(host, Some("macos" | "ios" | "linux" | "windows"))
         && !virtualized
         && !has(attrs, "aria-activedescendant");
-    if (on_web || on_apple) && may_hold(children, member, on_apple) {
+    let takes = match host {
+        Some("linux") => Takes::PressBox,
+        _ if on_native => Takes::Press,
+        _ => Takes::Any,
+    };
+    if (on_web || on_native) && may_hold(children, member, takes) {
         return None;
     }
     let supplied = has_keys(written);
     if !COMPOSITES.contains(&role)
-        || supplied && (role != "grid" || may_hold(children, "row", false))
+        || supplied && (role != "grid" || may_hold(children, "row", Takes::Any))
         || role == "toolbar" && has(attrs, "toolbarPlacement")
         || !unkeyed(attrs, children, span, controlled)
     {
@@ -215,9 +236,9 @@ pub(super) fn keys(
     }
     let message = if supplied {
         r#"this `role="grid"` holds no `role="row"`, so the arrows do nothing. Put each line of cells in a `row role="row"`, and give a cell the role `gridcell`, `columnheader` or `rowheader`"#.into()
-    } else if on_apple {
+    } else if on_native {
         format!(
-            "This `role=\"{written}\"` has no focusable `{member}` on {}. Give each item `role=\"{member}\"` and a `press` action, or use a button with that role.",
+            "This `role=\"{written}\"` has no focusable `{member}` on {}. Make each item a button with that role, or give a box the role and a `press` action.",
             host.unwrap()
         )
     } else if on_web {
@@ -251,6 +272,8 @@ pub(super) fn keys(
 /// "Note Listen".
 pub(super) struct NestedButtons<'a> {
     calls: &'a Calls<'a>,
+    /// What a list that several places hold has in it.
+    lists: Known<'a, (), Inner>,
     /// What the body of a component holds.
     bodies: BTreeMap<&'a str, Inner>,
     /// Whether a component draws its children in a button, before any other button there.
@@ -266,9 +289,11 @@ struct Inner {
 }
 
 impl<'a> NestedButtons<'a> {
-    pub(super) fn new(calls: &'a Calls<'a>) -> Self {
+    /// `repeats` are those of the view whose nodes are checked.
+    pub(super) fn new(calls: &'a Calls<'a>, repeats: &'a Repeats) -> Self {
         NestedButtons {
             calls,
+            lists: Known::new(repeats),
             bodies: BTreeMap::new(),
             around: BTreeMap::new(),
             seen: BTreeSet::new(),
@@ -295,6 +320,10 @@ impl<'a> NestedButtons<'a> {
 
     /// Reads through `if`, `for`, `match` and calls.
     fn inner(&mut self, nodes: &'a [Node]) -> Inner {
+        let key = self.lists.key(nodes, || ());
+        if let Some(known) = self.lists.get(&key) {
+            return known;
+        }
         let mut found = Inner::default();
         for node in nodes {
             let next = match node {
@@ -323,6 +352,7 @@ impl<'a> NestedButtons<'a> {
                 break;
             }
         }
+        self.lists.set(key, found);
         found
     }
 
