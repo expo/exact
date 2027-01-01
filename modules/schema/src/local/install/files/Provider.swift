@@ -67,8 +67,10 @@ final class FilesModule: ExactModule {
     let path = args.path
     return try await work {
       try parent(path) { dir, name in
-        guard mkdirat(dir, name, 0o700) == 0 else { throw failure() }
-        return true
+        if mkdirat(dir, name, 0o700) == 0 { return true }
+        let error = failure()
+        if error.code == .EEXIST, try kind(dir, name) == S_IFDIR { return false }
+        throw error
       }
     }
   }
@@ -144,6 +146,10 @@ private func kind(_ dir: Int32, _ name: String) throws -> mode_t? {
 
 private func replace(_ path: String, _ write: (FileHandle) throws -> Void) throws -> Bool {
   try parent(path) { dir, name in
+    func checkDestination() throws {
+      if try kind(dir, name) == S_IFDIR { throw POSIXError(.EISDIR) }
+    }
+    try checkDestination()
     let temp = "." + UUID().uuidString
     let fd = openat(dir, temp, O_CREAT | O_EXCL | O_WRONLY | O_CLOEXEC, 0o600)
     guard fd >= 0 else { throw failure() }
@@ -152,7 +158,7 @@ private func replace(_ path: String, _ write: (FileHandle) throws -> Void) throw
       try write(file)
       try file.close()
       try Task.checkCancellation()
-      _ = try kind(dir, name)
+      try checkDestination()
       guard renameat(dir, temp, dir, name) == 0 else { throw failure() }
       return true
     } catch {

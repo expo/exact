@@ -2665,7 +2665,9 @@ export async function saveClip(path: string): Promise<number> {
   `Uint8Array`. Both writes and copies publish the new file in one rename.
   A copy streams the contents and can exceed 1 MiB.
 - Write under `app:/data/` or `app:/cache/`. Use `await mkdir({ path })`
-  for each new subfolder, parent first. Links are refused.
+  for each subfolder, parent first. It returns `true` when it creates the
+  folder and `false` when the folder already exists. A file or link at
+  that path raises an error. All operations refuse links.
 - `await rm({ path })` removes a file or empty folder and returns false
   for a missing entry in an existing folder. For a pick it releases the
   session copy. The original stays where the person chose it.

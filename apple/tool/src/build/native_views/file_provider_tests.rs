@@ -275,7 +275,27 @@ fn kv_storage_isolates_sessions_and_keeps_distinct_keys_on_disk() {
     let provider =
         provider_source("kv-storage").replace("import struct ExactModules.CallContext", "");
     let fixture = include_str!("../../../tests/KvStorageTest.swift");
-    let (dir, program) = build_provider(fixture, &format!("{store}\n{provider}"));
+    let dir = run_storage_app(fixture, &format!("{store}\n{provider}"));
+    assert!(dir
+        .path()
+        .join("Library/Application Support/example.storage.kv")
+        .is_dir());
+}
+
+#[test]
+fn files_bound_ranges_and_replace_only_private_regular_files() {
+    let fixture = include_str!("../../../tests/FilesTest.swift");
+    let paths = local::install::files("files")
+        .unwrap()
+        .into_iter()
+        .find(|(name, _)| name == "macos/ExactAppFiles.swift")
+        .unwrap()
+        .1;
+    run_storage_app(&format!("{fixture}\n{paths}"), &provider_source("files"));
+}
+
+fn run_storage_app(fixture: &str, provider: &str) -> tempfile::TempDir {
+    let (dir, program) = build_provider(fixture, provider);
     let contents = dir.path().join("Storage.app/Contents");
     let executable = contents.join("MacOS/Storage");
     fs::create_dir_all(executable.parent().unwrap()).unwrap();
@@ -290,8 +310,5 @@ fn kv_storage_isolates_sessions_and_keeps_distinct_keys_on_disk() {
         .output()
         .unwrap();
     assert!(result.status.success(), "{result:?}");
-    assert!(dir
-        .path()
-        .join("Library/Application Support/example.storage.kv")
-        .is_dir());
+    dir
 }
