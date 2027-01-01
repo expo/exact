@@ -602,7 +602,7 @@ fn only_a_reader_inside_a_dialog_or_popover_waits_for_it() {
             false,
         ),
         (
-            "Panel:\n        text draft markup=\"markdown\"\n      Panel:\n        text \"Help\"",
+            "Panel(name=\"one\"):\n        text draft markup=\"markdown\"\n      Panel(name=\"two\"):\n        text \"Help\"",
             r#"text "About""#,
             true,
         ),
@@ -624,9 +624,10 @@ component Preview:
     draft: string
   view:
     text draft markup="markdown"
-component Panel:
+component Panel(name: string):
+  slot
   view:
-    dialog id="other" aria-label="Other":
+    dialog id=name aria-label="Other":
       children
 "#
             ));
