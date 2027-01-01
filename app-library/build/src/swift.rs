@@ -118,6 +118,7 @@ pub(crate) fn render_swift_generated_for(
         &decl.sources,
     );
     let (direct_surface, labels) = direct_swift::inspect_swift_direct(&combined, &decl, &shapes)?;
+    let decl = decl.for_entry(&swift_path);
     let app_ir = ir::build(plans, &decl, &direct_surface)?;
     let types_src = codegen_swift::render_swift_types(&app_ir);
     let entry_src = codegen_swift::render_swift_entry(&app_ir, &labels);

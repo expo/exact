@@ -118,7 +118,7 @@ pub use kotlin_native::{
     REQUIRED_KOTLIN_NATIVE_VERSION,
 };
 pub use laser::{find_laser, laser_types_source, REQUIRED_LASER_COMMIT, REQUIRED_LASER_SHORT};
-pub use services::{check_service_grants, services_need, ServicesNeed};
+pub use services::{check_service_grants, services_need, uses_blocking, ServicesNeed};
 pub use swift::swift_types_source;
 pub use swift_sdk::{
     check_swift_android_tools, check_swift_wasm_tools, find_swift_android_sdk,
@@ -279,17 +279,17 @@ impl Language {
 
     /// Refuses any app that combines two large-runtime languages by name (LLP 1279 D6).
     pub fn check_large_runtimes(langs: &[(Self, PathBuf)]) -> Result<(), String> {
-        let mut first: Option<Self> = None;
-        for &(lang, _) in langs {
+        let mut first: Option<&Path> = None;
+        for (lang, path) in langs {
             if lang.has_large_runtime() {
                 if let Some(prev) = first {
                     return Err(format!(
                         "{} and {} both carry a large runtime (collector); an app can use at most one large-runtime language beside small-runtime ones (LLP 1279 D6). Remove one of them.",
-                        prev.file_name(),
-                        lang.file_name()
+                        prev.display(),
+                        path.display()
                     ));
                 }
-                first = Some(lang);
+                first = Some(path);
             }
         }
         Ok(())
@@ -478,13 +478,49 @@ pub fn file(app: &Path) -> Option<PathBuf> {
         })
 }
 
+/// The package is part of the wire name. Each library still implements its local method.
+pub fn qualified_source(package: &str, name: &str) -> String {
+    format!("{package}.{name}")
+}
+
+fn provider_package(file: &Path) -> Option<String> {
+    let folder = file.parent()?;
+    if !folder.join("module.contract").is_file() {
+        return None;
+    }
+    let slug = folder.file_name()?.to_str()?;
+    let scope = if folder.parent()?.ends_with("packages") {
+        "@exact"
+    } else {
+        "local"
+    };
+    Some(format!("{scope}/{slug}"))
+}
+
+fn source_names(
+    app: &Path,
+    file: &Path,
+    lang: Language,
+    text: &str,
+) -> Result<Vec<String>, String> {
+    let mut names = lang.sources_in(text)?;
+    if file.parent() != Some(app) {
+        if let Some(package) = provider_package(file) {
+            for name in &mut names {
+                *name = qualified_source(&package, name);
+            }
+        }
+    }
+    Ok(names)
+}
+
 /// Exported source names grouped by compiled language in `app`.
 pub fn sources_by_language(app: &Path) -> Result<Vec<(Language, Vec<String>)>, String> {
     let langs = detect_all(app)?;
     let mut out = Vec::with_capacity(langs.len());
     for (lang, file) in langs {
         let text = fs::read_to_string(&file).map_err(|e| format!("{}: {e}", file.display()))?;
-        out.push((lang, lang.sources_in(&text)?));
+        out.push((lang, source_names(app, &file, lang, &text)?));
     }
     Ok(out)
 }
@@ -695,7 +731,7 @@ pub fn check_all_sources(
     let mut by_lang = Vec::with_capacity(langs.len());
     for (lang, path) in langs {
         let text = fs::read_to_string(&path).map_err(|e| format!("{}: {e}", path.display()))?;
-        let exported = lang.sources_in(&text)?;
+        let exported = source_names(app, &path, lang, &text)?;
         for name in &exported {
             if let Some(prev) = owned.insert(name.clone(), lang) {
                 return Err(format!(
@@ -1244,7 +1280,7 @@ impl Package<'_> {
         let source = entry_path(&app, Language::Rust);
         let rs_text =
             fs::read_to_string(&source).map_err(|e| format!("{}: {e}", source.display()))?;
-        let decl = direct::parse_export_header(&rs_text)?;
+        let decl = direct::parse_export_header(&rs_text)?.for_entry(&source);
         let direct_surface = direct::inspect_for_build(&app, &rs_text)?;
 
         // Generate `package/types` (`exact_types` crate).
@@ -1321,6 +1357,15 @@ impl Package<'_> {
         let prep = self.prepare_rust(release, symbol)?;
         let cargo = self.cargo_command(&prep, "build", release);
         run(cargo, "compile app.rs")?;
+        self.finish_rust(prep, release, self.crate_type.artifact(self.target))
+    }
+
+    fn finish_rust(
+        &self,
+        prep: PreparedRust,
+        release: bool,
+        artifact: &str,
+    ) -> Result<Built, String> {
         prep.author
             .sync_lock_after(&prep.app, &prep.package, release)?;
         let mut extra = prep.extra_files;
@@ -1333,7 +1378,7 @@ impl Package<'_> {
             .map(|p| format!("{}\n", p.to_string_lossy()))
             .collect();
         write_changed(&prep.package.join("extra-files.txt"), &extra_list)?;
-        let mut built = self.built_in("cargo", release)?;
+        let mut built = self.built_artifact("cargo", release, artifact)?;
         for file in extra {
             if !built.files.contains(&file) {
                 built.files.push(file);
@@ -1358,12 +1403,16 @@ impl Package<'_> {
     }
 
     pub(crate) fn built_in(&self, dir: &str, release: bool) -> Result<Built, String> {
+        self.built_artifact(dir, release, self.crate_type.artifact(self.target))
+    }
+
+    fn built_artifact(&self, dir: &str, release: bool, artifact: &str) -> Result<Built, String> {
         let library = self
             .work
             .join(dir)
             .join(self.target)
             .join(if release { "release" } else { "debug" })
-            .join(self.crate_type.artifact(self.target));
+            .join(artifact);
         let record = library.with_extension("d");
         let text = fs::read_to_string(&record).map_err(|e| format!("{}: {e}", record.display()))?;
         let mut files = depends(&text);
@@ -1405,10 +1454,14 @@ pub fn write_changed(file: &Path, text: &str) -> Result<(), String> {
     fs::write(file, text).map_err(|e| format!("{}: {e}", file.display()))
 }
 
-pub fn run(mut command: Command, what: &str) -> Result<(), String> {
+pub fn run(command: Command, what: &str) -> Result<(), String> {
+    run_output(command, what).map(drop)
+}
+
+fn run_output(mut command: Command, what: &str) -> Result<Vec<u8>, String> {
     let out = command.output().map_err(|e| format!("{what}: {e}"))?;
     if out.status.success() {
-        return Ok(());
+        return Ok(out.stdout);
     }
     let stderr = String::from_utf8_lossy(&out.stderr);
     let stdout = String::from_utf8_lossy(&out.stdout);

@@ -216,7 +216,6 @@ pub(crate) fn inspect_c_direct(
 
     let mut functions = Vec::with_capacity(decl.direct.len());
     let mut fallible = Vec::with_capacity(decl.direct.len());
-    let mut owners = Vec::with_capacity(decl.direct.len());
     let mut owned_table_params = Vec::with_capacity(decl.direct.len());
 
     for name in &decl.direct {
@@ -269,7 +268,6 @@ pub(crate) fn inspect_c_direct(
             ret,
         });
         fallible.push(is_fallible);
-        owners.push(crate::Language::C);
         owned_table_params.push(owned_flags);
     }
 
@@ -277,7 +275,7 @@ pub(crate) fn inspect_c_direct(
         tables: shapes.tables.clone(),
         functions,
         fallible,
-        owners,
+        owners: Vec::new(),
         owned_table_params,
     })
 }

@@ -61,7 +61,10 @@ fn a_compiled_module_uses_the_library_source_and_keeps_its_declared_types() {
     assert!(!generated.contains("pub id: f64"));
     assert!(generated.contains("struct LookupOptions"));
     assert!(generated.contains("struct Card"));
-    assert_eq!(exact_library_build::sources(&app.0).unwrap(), ["lookup"]);
+    assert_eq!(
+        exact_library_build::sources(&app.0).unwrap(),
+        ["local/cards.lookup"]
+    );
 }
 
 #[test]
@@ -84,7 +87,7 @@ fn two_rust_providers_link_beside_the_apps_own_library() {
     }
     assert_eq!(
         exact_library_build::sources(&app.0).unwrap(),
-        ["player", "deal", "points"]
+        ["player", "local/deck.deal", "local/score.points"]
     );
 }
 
@@ -139,4 +142,92 @@ fn a_module_must_answer_its_own_operations() {
         .err()
         .expect("providers exchanged");
     assert!(why.contains("local/deck") && why.contains("deal"), "{why}");
+}
+
+#[test]
+fn compiled_operations_require_the_grants_in_their_declaration() {
+    let app = crate::diagnostics::App::new();
+    app.write(
+        "app.json",
+        r#"{"app":{"id":"test.cards","name":"Cards"},"packages":["local/deck"]}"#,
+    );
+    app.write(
+        "modules/deck/module.contract",
+        "module:\n  requires clipboard.write\n  read deal() -> number\n",
+    );
+    app.write("modules/deck/app.rs", "exact_app::export!(Deck: deal);\n");
+    let entry = app.write("app.contract", "use deal from \"local/deck\"\ncomponent App:\n  resource card = deal() as shape number\n  view:\n    text card\n");
+    for host in ["ios", "android", "macos", "windows", "linux", "web"] {
+        let errors = contract::compile_path_for_build(&entry, Default::default(), Some(host))
+            .err()
+            .unwrap_or_default();
+        assert!(
+            errors.iter().any(|e| e.code == "manifest-grant-missing"
+                && e.name.as_deref() == Some("clipboard.write")),
+            "{host}: {errors:?}"
+        );
+    }
+    app.write("app.json", r#"{"app":{"id":"test.cards","name":"Cards"},"packages":["local/deck"],"grants":["clipboard.write"]}"#);
+    contract::compile_path_for_build(&entry, Default::default(), Some("web")).unwrap();
+}
+
+#[test]
+fn a_module_cannot_answer_an_undeclared_app_source() {
+    let app = crate::diagnostics::App::new();
+    app.write(
+        "app.json",
+        r#"{"app":{"id":"test.cards","name":"Cards"},"packages":["local/deck"]}"#,
+    );
+    app.write(
+        "modules/deck/module.contract",
+        "module:\n  read deal() -> number\n",
+    );
+    app.write(
+        "modules/deck/app.rs",
+        "exact_app::export!(Deck: deal, player);\n",
+    );
+    app.write("app.contract", "use deal from \"local/deck\"\ncomponent App:\n  resource card = deal() as shape number\n  resource name = player() as shape string\n  view:\n    text name\n");
+    let why = contract::app_code_plans(&app.0, None, None)
+        .err()
+        .expect("undeclared export");
+    assert!(
+        why.contains("local/deck") && why.contains("player"),
+        "{why}"
+    );
+}
+
+#[test]
+fn the_same_operation_in_two_packages_keeps_two_owners() {
+    let app = crate::diagnostics::App::new();
+    app.write(
+        "app.json",
+        r#"{"app":{"id":"test.cards","name":"Cards"},"packages":["local/deck","local/hand"]}"#,
+    );
+    for name in ["deck", "hand"] {
+        app.write(
+            &format!("modules/{name}/module.contract"),
+            "module:\n  read deal() -> number\n",
+        );
+        app.write(
+            &format!("modules/{name}/app.rs"),
+            "exact_app::export!(Deck: deal);\n",
+        );
+    }
+    let entry = app.write("app.contract", "use deal as left from \"local/deck\"\nuse deal as right from \"local/hand\"\ncomponent App:\n  resource first = left() as shape number\n  resource second = right() as shape number\n  view:\n    text first + second\n");
+    let plan = contract::compile_path(&entry).unwrap();
+    let names = exact_library_build::sources(&app.0).unwrap();
+    assert_eq!(names, ["local/deck.deal", "local/hand.deal"]);
+    let plans = contract::app_code_plans(&app.0, Some(&plan), None).unwrap();
+    for name in names {
+        assert!(plan
+            .app_sources()
+            .any(|source| plan.str(source.name) == name));
+        let (package, _) = name.split_once('.').unwrap();
+        let root = app
+            .0
+            .join("modules")
+            .join(package.strip_prefix("local/").unwrap());
+        let generated = exact_library_build::codegen::types_source(&root, &plans).unwrap();
+        assert!(generated.contains(&name));
+    }
 }

@@ -751,9 +751,14 @@ static inline void exact_http_req_free(exact_http_req *req) {
 }
 
 /* --- Export encoder (sources + direct functions with SHA-256 type digests) --- */
+typedef struct {
+    const char *name;
+    const char *policy;
+} exact_source_export_;
+
 static inline void exact_app_encode_exports_all_(
     exact_library *lib,
-    const char *const *sources, uint32_t source_count,
+    const exact_source_export_ *sources, uint32_t source_count,
     const char *const *fn_names, const char *const *fn_digests,
     const exact_direct_fn *fn_ptrs, uint32_t fn_count
 ) {
@@ -763,8 +768,8 @@ static inline void exact_app_encode_exports_all_(
     for (uint32_t i = 0; i < source_count; i++) {
         exact_val_w_list(&b, 3u);
         exact_val_w_f64(&b, (double)EXACT_EXPORT_SOURCE);
-        exact_val_w_cstr(&b, sources[i]);
-        exact_val_w_cstr(&b, "");
+        exact_val_w_cstr(&b, sources[i].name);
+        exact_val_w_cstr(&b, sources[i].policy);
     }
     for (uint32_t i = 0; i < fn_count; i++) {
         exact_val_w_list(&b, 3u);

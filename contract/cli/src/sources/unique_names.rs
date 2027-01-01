@@ -56,6 +56,7 @@ impl Loader<'_, '_> {
             by
         };
         let (bound_by, in_blocks_by) = (by_name(&bound), by_name(&in_blocks));
+        let providers = exact_library_build::provider_roots(self.app_root);
         let called: Vec<&HashSet<String>> = owned_summaries.iter().map(|s| &s.called).collect();
         self.units
             .iter()
@@ -73,6 +74,17 @@ impl Loader<'_, '_> {
                     let key = (kind, name.to_owned());
                     if own.contains_key(&key) {
                         continue;
+                    }
+                    if kind == Kind::Call {
+                        if let Some(m) = unit.file.modules.iter().find(|m| {
+                            m.name == name && providers.iter().any(|(pkg, _)| pkg == &m.package)
+                        }) {
+                            own.insert(
+                                key,
+                                exact_library_build::qualified_source(&m.package, &m.declared),
+                            );
+                            continue;
+                        }
                     }
                     let mut unique = name.to_owned();
                     let mut n = 1;

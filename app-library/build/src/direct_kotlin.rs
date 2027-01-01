@@ -180,7 +180,6 @@ pub(crate) fn inspect_kotlin_direct(
     let clean = strip_kotlin_comments_and_strings(sources_text);
     let mut functions = Vec::with_capacity(export.direct.len());
     let mut fallible = Vec::with_capacity(export.direct.len());
-    let mut owners = Vec::with_capacity(export.direct.len());
     let mut owned_table_params = Vec::with_capacity(export.direct.len());
 
     for fn_name in &export.direct {
@@ -224,7 +223,6 @@ pub(crate) fn inspect_kotlin_direct(
         });
         // Kotlin exceptions are unchecked; generated trampolines always catch Throwable.
         fallible.push(true);
-        owners.push(crate::Language::Kotlin);
         owned_table_params.push(owned_flags);
     }
 
@@ -232,7 +230,7 @@ pub(crate) fn inspect_kotlin_direct(
         tables: shapes.tables.clone(),
         functions,
         fallible,
-        owners,
+        owners: Vec::new(),
         owned_table_params,
     })
 }

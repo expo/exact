@@ -121,7 +121,7 @@ fn cxx_compiler(
 pub fn cpp_types_source(app: &Path, plans: &ContractPlans) -> Result<String, String> {
     let cpp_path = crate::entry_path(app, Language::Cpp);
     let text = fs::read_to_string(&cpp_path).map_err(|e| format!("{}: {e}", cpp_path.display()))?;
-    let decl = direct_cpp::parse_cpp_export_header(&text)?;
+    let decl = direct_cpp::parse_cpp_export_header(&text)?.for_entry(&cpp_path);
     let direct_surface = direct::inspect_lang(app, Language::Cpp)?;
     codegen_cpp::generate_cpp_types(plans, &decl, &direct_surface)
 }

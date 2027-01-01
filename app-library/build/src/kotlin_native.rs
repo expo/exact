@@ -731,6 +731,7 @@ pub(crate) fn render_kotlin_native_generated(
     }
     crate::direct_kotlin::detect_kotlin_stream_sources(&combined, &mut decl);
     let direct_surface = crate::direct_kotlin::inspect_kotlin_direct(&combined, &decl, &shapes)?;
+    let decl = decl.for_entry(&kt_path);
     let app_ir = crate::ir::build(plans, &decl, &direct_surface)?;
     let types_src = codegen_kotlin::render_kotlin_types(&app_ir, false);
     let entry_kt = codegen_kotlin_native::render_kotlin_native_entry_kt(&app_ir);

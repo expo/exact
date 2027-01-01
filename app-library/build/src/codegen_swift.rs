@@ -1035,7 +1035,7 @@ fn emit_generated_app(out: &mut String, app_ty: &str, ir: &AppIr) {
     if !pruned.is_empty() {
         out.push_str("    default:\n      if false {\n");
         for s in pruned {
-            let method = swift_ident(&s.name);
+            let method = swift_ident(s.method());
             let mut param_tys: Vec<String> = s
                 .params
                 .iter()
@@ -1092,7 +1092,7 @@ fn emit_generated_app(out: &mut String, app_ty: &str, ir: &AppIr) {
 }
 
 fn emit_source_sync_arm(out: &mut String, s: &SourceIr) {
-    let method = swift_ident(&s.name);
+    let method = swift_ident(s.method());
     let _ = writeln!(out, "    case {}:", swift_str(&s.name));
     let _ = writeln!(
         out,
@@ -1160,7 +1160,7 @@ fn swift_stream_elem_type(s: &SourceIr, info: crate::ir::StreamSourceIr) -> Stri
 }
 
 fn emit_source_arm(out: &mut String, s: &SourceIr) {
-    let method = swift_ident(&s.name);
+    let method = swift_ident(s.method());
     let _ = writeln!(out, "    case {}:", swift_str(&s.name));
     let _ = writeln!(
         out,

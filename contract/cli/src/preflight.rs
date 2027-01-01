@@ -947,7 +947,10 @@ impl ModuleRequirements {
                             });
                         }
                     }
-                    if !targets.is_empty() && targets.iter().all(|target| refused(target)) {
+                    if !compiled
+                        && !targets.is_empty()
+                        && targets.iter().all(|target| refused(target))
+                    {
                         refused_slices.insert(slice_name);
                     }
                 }

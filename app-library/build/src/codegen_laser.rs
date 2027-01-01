@@ -882,7 +882,7 @@ fn emit_tagged_json(out: &mut String, t: &TaggedEnumIr, type_ids: &BTreeMap<Stri
 }
 
 fn emit_source_answer(out: &mut String, s: &SourceIr) {
-    let sname = lsr_ident(&s.name);
+    let sname = lsr_ident(s.method());
     if let Some(tbl) = &s.ret_table {
         let rty = lsr_ident(&tbl.name);
         let _ = writeln!(
@@ -945,7 +945,7 @@ fn render_entry_lsr(ir: &AppIr, export: &ExportDecl, hooks: LaserHooks) -> Strin
             .filter(|s| s.exported && s.active)
             .collect();
         for s in &active_sources {
-            let fn_name = lsr_ident(&s.name);
+            let fn_name = lsr_ident(s.method());
             let _ = writeln!(out, "\tif source == {}:", lsr_str_lit(&s.name));
             let _ = writeln!(
                 out,

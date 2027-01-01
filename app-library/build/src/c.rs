@@ -91,7 +91,7 @@ pub(crate) fn c_compiler(
 pub fn c_types_source(app: &Path, plans: &ContractPlans) -> Result<String, String> {
     let c_path = crate::entry_path(app, Language::C);
     let text = fs::read_to_string(&c_path).map_err(|e| format!("{}: {e}", c_path.display()))?;
-    let decl = direct_c::parse_c_export_header(&text)?;
+    let decl = direct_c::parse_c_export_header(&text)?.for_entry(&c_path);
     let direct_surface = direct::inspect_lang(app, Language::C)?;
     let app_ir = ir::build(plans, &decl, &direct_surface)?;
     codegen_c::render_c(&app_ir)

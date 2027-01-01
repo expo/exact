@@ -256,6 +256,7 @@ pub(crate) fn render_kotlin_generated(
     }
     direct_kotlin::detect_kotlin_stream_sources(&combined, &mut decl);
     let direct_surface = direct_kotlin::inspect_kotlin_direct(&combined, &decl, &shapes)?;
+    let decl = decl.for_entry(&kt_path);
     let app_ir = ir::build(plans, &decl, &direct_surface)?;
     let types_src = codegen_kotlin::render_kotlin_types(&app_ir, is_jvm);
     let entry_src = if is_jvm {

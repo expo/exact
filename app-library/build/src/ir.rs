@@ -258,6 +258,31 @@ pub struct PackageIr {
     pub ret: TypeRef,
 }
 
+fn local_name(name: &str) -> &str {
+    if name.starts_with("local/") || name.starts_with("@exact/") {
+        return name.rsplit_once('.').map_or(name, |(_, method)| method);
+    }
+    name
+}
+
+impl SourceIr {
+    /// Low-level bindings open their own streams. The carrier takes the policy
+    /// from the declaration, even when the library calls a different opener.
+    pub(crate) fn stream_policy(&self) -> String {
+        use crate::codegen::ProviderSource;
+        match self.provider {
+            Some(ProviderSource::Latest) => "latest".into(),
+            Some(ProviderSource::Lossless(n)) => format!("every/{n}"),
+            Some(ProviderSource::Recent(n)) => format!("recent/{n}"),
+            _ => String::new(),
+        }
+    }
+
+    pub fn method(&self) -> &str {
+        local_name(&self.name)
+    }
+}
+
 fn is_binding_name(name: &str) -> bool {
     !name.is_empty() && !name.starts_with('@')
 }
@@ -299,6 +324,7 @@ pub fn build(
         if !provider
             && row.kind == TypeKind::Record
             && is_binding_name(name)
+            && name == local_name(name)
             && !plans.call_records.contains(name)
         {
             reach_contract(whole, TypesId(i as u32), &mut reachable)?;
@@ -306,7 +332,10 @@ pub fn build(
     }
     for row in &whole.sources {
         let name = whole.str(row.name);
-        if !is_app_source(whole, name) || provider && !exported_set.contains(name) {
+        if !is_app_source(whole, name)
+            || (provider || plans.provider_sources.contains_key(name))
+                && !exported_set.contains(name)
+        {
             continue;
         }
         reach_contract(whole, row.ty, &mut reachable)?;
@@ -434,6 +463,7 @@ pub fn build(
     if !provider {
         source_names.extend(active_map.keys().copied());
         source_names.extend(whole_map.keys().copied());
+        source_names.retain(|name| !plans.provider_sources.contains_key(*name));
     }
     source_names.extend(exported_set.iter().copied());
 
@@ -627,7 +657,7 @@ impl<'a> TypeCtx<'a> {
             TypeKind::Option => TypeRef::Option(Box::new(self.type_ref(plan, elem()?)?)),
             TypeKind::List => TypeRef::List(Box::new(self.type_ref(plan, elem()?)?)),
             TypeKind::Record => {
-                let name = plan.str(row.name);
+                let name = local_name(plan.str(row.name));
                 if name.is_empty() {
                     return Err(format!("type {} is a record with no shape name", ty.0));
                 }
@@ -691,7 +721,7 @@ fn reach_contract(
             reach_contract(plan, row.elem.ok_or("a type with no element")?, out)
         }
         TypeKind::Record => {
-            let name = plan.str(row.name);
+            let name = local_name(plan.str(row.name));
             if name.is_empty() {
                 return Err(format!("type {} is a record with no shape name", ty.0));
             }

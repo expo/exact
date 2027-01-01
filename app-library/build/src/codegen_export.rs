@@ -7,6 +7,17 @@ use crate::rust_naming::{field_name, type_name};
 use std::fmt::Write as _;
 
 pub(super) fn emit_export_macros(out: &mut String, ir: &AppIr, symbol: &str) -> Result<(), String> {
+    let prefix = ir
+        .sources
+        .iter()
+        .find(|s| s.exported)
+        .and_then(|s| s.name.strip_suffix(s.method()))
+        .unwrap_or("");
+    let source_literal = if prefix.is_empty() {
+        "::core::stringify!($source)".to_string()
+    } else {
+        format!("::core::concat!({prefix:?}, ::core::stringify!($source))")
+    };
     out.push_str("#[doc(hidden)]\n#[macro_export]\nmacro_rules! __exact_try_source {\n");
     for src in &ir.sources {
         if src.exported {
@@ -33,7 +44,7 @@ pub(super) fn emit_export_macros(out: &mut String, ir: &AppIr, symbol: &str) -> 
         if src.active {
             emit_active_source_arm(out, src);
         } else {
-            let method = field_name(&src.name);
+            let method = field_name(src.method());
             writeln!(
                 out,
                 "    ({} => $app:ty, $tok:ident, $_source:expr, $_this:expr, $_args:expr, $_tables:expr) => {{{{\n        \
@@ -42,7 +53,7 @@ pub(super) fn emit_export_macros(out: &mut String, ir: &AppIr, symbol: &str) -> 
                      let _ = $tok;\n        \
                      ::core::option::Option::None::<::exact_app::__private::Answering>\n    \
                  }}}};",
-                src.name
+                src.method()
             )
             .unwrap();
         }
@@ -162,13 +173,14 @@ pub(super) fn emit_export_macros(out: &mut String, ir: &AppIr, symbol: &str) -> 
                      ::exact_app::export_wasm!(__ExactApp, exact_app_library);\n        \
                  };\n    \
              };\n\
-         }\n".replace("exact_library_rust", symbol),
+         }\n".replace("exact_library_rust", symbol).replace("::core::stringify!($source)", &source_literal),
     );
     Ok(())
 }
 
 fn emit_active_source_arm(out: &mut String, src: &SourceIr) {
-    let source_name = src.name.as_str();
+    let source_name = src.method();
+    let wire_name = src.name.as_str();
     let method = field_name(source_name);
     let returns_table = src.ret_table.is_some();
     let ret_ty = match &src.ret_table {
@@ -179,7 +191,7 @@ fn emit_active_source_arm(out: &mut String, src: &SourceIr) {
     writeln!(
         out,
         "    ({source_name} => $app:ty, $tok:ident, $source:expr, $this:expr, $args:expr, $tables:expr) => {{{{\n        \
-             if $source == {source_name:?} {{\n            \
+             if $source == {wire_name:?} {{\n            \
                  let __args = ::core::mem::take($args);\n            \
                  let __tables = ::core::mem::take($tables);\n            \
                  if __args.len() != {}usize || __tables.len() != {}usize {{\n                \

@@ -1,13 +1,13 @@
 use exact_app::Error;
-use exact_types::NormalizeItemCodeOptions;
+use exact_types::NormalizeOptions;
 
 #[derive(Default)]
 struct ItemCode;
 
-exact_app::export!(ItemCode: normalizeItemCode);
+exact_app::export!(ItemCode: normalize);
 
 impl ItemCode {
-    async fn normalize_item_code(&self, args: NormalizeItemCodeOptions) -> Result<String, Error> {
+    async fn normalize(&self, args: NormalizeOptions) -> Result<String, Error> {
         Ok(args.value.trim().to_ascii_uppercase())
     }
 }

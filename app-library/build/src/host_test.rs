@@ -64,7 +64,7 @@ pub fn build_host_libraries(
                 })?;
                 let rs_text = fs::read_to_string(&source_canon)
                     .map_err(|e| format!("{}: {e}", source_canon.display()))?;
-                let decl = direct::parse_export_header(&rs_text)?;
+                let decl = direct::parse_export_header(&rs_text)?.for_entry(&source_canon);
                 let direct_surface = direct::inspect_for_build(&app_canon, &rs_text)?;
                 Some(codegen::render_types_crate(plans, &decl, &direct_surface)?)
             }

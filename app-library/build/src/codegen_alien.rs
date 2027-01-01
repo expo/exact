@@ -57,7 +57,7 @@ pub(crate) fn generate_alien_files(
     }
     for s in &app_ir.sources {
         if s.active && s.exported {
-            push_exp(resolve_alien_fn_name(&s.name, hooks));
+            push_exp(resolve_alien_fn_name(s.method(), hooks));
         }
     }
     for f in &app_ir.direct_functions {

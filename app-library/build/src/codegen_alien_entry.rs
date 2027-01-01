@@ -31,7 +31,7 @@ pub(crate) fn render_entry_aln(ir: &AppIr, hooks: &AlienHooks, is_wasm: bool) ->
     let mut entry_body = String::new();
     let mut seq = 0usize;
     for (si, s) in active_sources.iter().enumerate() {
-        let user_fn = resolve_alien_fn_name(&s.name, hooks);
+        let user_fn = resolve_alien_fn_name(s.method(), hooks);
         let _ = writeln!(
             entry_body,
             "(def- call-src-{si} ((__buf str) (__args-pos i64) (__views (list any))) -> any (!ffi !dyn)\n\
@@ -228,8 +228,9 @@ pub(crate) fn render_entry_aln(ir: &AppIr, hooks: &AlienHooks, is_wasm: bool) ->
             step += 1;
             let _ = writeln!(
                 out,
-                "         ({next} (pv-w-str (pv-w-str (pv-w-num (pv-w-list {cur} 3) 1.0) {}) \"\"))",
-                alien_str(&s.name)
+                "         ({next} (pv-w-str (pv-w-str (pv-w-num (pv-w-list {cur} 3) 1.0) {}) {}))",
+                alien_str(&s.name),
+                alien_str(&s.stream_policy())
             );
             cur = next;
         }
@@ -511,7 +512,7 @@ fn encode_exports_bytes(ir: &AppIr) -> Vec<u8> {
         w_list(&mut b, 3);
         w_num(&mut b, 1.0);
         w_str(&mut b, &s.name);
-        w_str(&mut b, "");
+        w_str(&mut b, &s.stream_policy());
     }
     for f in &ir.direct_functions {
         w_list(&mut b, 3);

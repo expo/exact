@@ -800,15 +800,20 @@ pub const DirectExport = struct {
     ptr: ?*const anyopaque,
 };
 
-pub fn encodeExports(sources: []const []const u8, direct: []const DirectExport) Bytes {
+pub const SourceExport = struct {
+    name: []const u8,
+    policy: []const u8 = "",
+};
+
+pub fn encodeExports(sources: []const SourceExport, direct: []const DirectExport) Bytes {
     var buf: std.ArrayList(u8) = .empty;
     var w = slab.ValWriter{ .buf = &buf, .alloc = allocator };
     w.listHeader(@intCast(sources.len + direct.len)) catch @trap();
     for (sources) |s| {
         w.listHeader(3) catch @trap();
         w.f64Val(EXPORT_SOURCE) catch @trap();
-        w.textVal(s) catch @trap();
-        w.textVal("") catch @trap();
+        w.textVal(s.name) catch @trap();
+        w.textVal(s.policy) catch @trap();
     }
     for (direct) |d| {
         w.listHeader(3) catch @trap();

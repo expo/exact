@@ -186,7 +186,6 @@ pub(crate) fn inspect_zig_direct(
     let clean = strip_zig_comments_and_strings(app_zig);
     let mut functions = Vec::with_capacity(export.direct.len());
     let mut fallible = Vec::with_capacity(export.direct.len());
-    let mut owners = Vec::with_capacity(export.direct.len());
     let mut owned_table_params = Vec::with_capacity(export.direct.len());
 
     for fn_name in &export.direct {
@@ -223,7 +222,6 @@ pub(crate) fn inspect_zig_direct(
             ret,
         });
         fallible.push(is_fallible);
-        owners.push(crate::Language::Zig);
         owned_table_params.push(owned_flags);
     }
 
@@ -231,7 +229,7 @@ pub(crate) fn inspect_zig_direct(
         tables: shapes.tables.clone(),
         functions,
         fallible,
-        owners,
+        owners: Vec::new(),
         owned_table_params,
     })
 }

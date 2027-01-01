@@ -1,2 +1,2 @@
 module:
-  async normalizeItemCode(value: string) -> string
+  async normalize(value: string) -> string

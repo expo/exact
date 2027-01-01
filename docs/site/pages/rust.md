@@ -153,29 +153,29 @@ to `packages` in `app.json` and declare the operation in
 
 ```text
 module:
-  async normalizeItemCode(value: string) -> string
+  async normalize(value: string) -> string
 ```
 
 Write `modules/item-code/app.rs` beside the declaration.
 
 ```rust
 use exact_app::Error;
-use exact_types::NormalizeItemCodeOptions;
+use exact_types::NormalizeOptions;
 
 #[derive(Default)]
 struct ItemCode;
 
-exact_app::export!(ItemCode: normalizeItemCode);
+exact_app::export!(ItemCode: normalize);
 
 impl ItemCode {
-    async fn normalize_item_code(&self, args: NormalizeItemCodeOptions) -> Result<String, Error> {
+    async fn normalize(&self, args: NormalizeOptions) -> Result<String, Error> {
         Ok(args.value.trim().to_ascii_uppercase())
     }
 }
 ```
 
-In the screen, write `use normalizeItemCode from "local/item-code"` and
-call `normalizeItemCode(value=" ab ")` to get `"AB"`. Exact generates
+In the screen, write `use normalize from "local/item-code"` and
+call `normalize(value=" ab ")` to get `"AB"`. Exact generates
 the options record from the named arguments. Each module builds as a
 separate library with its own state per session. Give each source its
 own name across the app and its modules. A web build includes the

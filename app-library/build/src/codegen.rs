@@ -100,7 +100,7 @@ pub fn types_source(app: &std::path::Path, plans: &ContractPlans) -> Result<Stri
     let entry = crate::entry_path(app, crate::Language::Rust);
     let rs_text =
         std::fs::read_to_string(&entry).map_err(|e| format!("{}: {e}", entry.display()))?;
-    let decl = crate::direct::parse_export_header(&rs_text)?;
+    let decl = crate::direct::parse_export_header(&rs_text)?.for_entry(&entry);
     let direct_surface = crate::direct::inspect_for_build(app, &rs_text)?;
     render_types_crate(plans, &decl, &direct_surface)
 }
@@ -122,12 +122,7 @@ pub fn render_rust(ir: &AppIr) -> Result<String, String> {
 }
 
 pub(crate) fn render_rust_entry(ir: &AppIr, symbol: &str) -> Result<String, String> {
-    check_source_methods(
-        ir.sources
-            .iter()
-            .filter(|s| s.exported)
-            .map(|s| s.name.as_str()),
-    )?;
+    check_source_methods(ir.sources.iter().filter(|s| s.exported).map(|s| s.method()))?;
 
     // Verify no distinct Contract shapes/enums collide on their Rust type identifier.
     let mut seen_names: BTreeMap<String, &str> = BTreeMap::new();

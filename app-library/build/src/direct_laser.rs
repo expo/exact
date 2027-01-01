@@ -225,7 +225,6 @@ pub(crate) fn inspect_laser_direct(
     }
     let mut functions = Vec::with_capacity(export.direct.len());
     let mut fallible = Vec::with_capacity(export.direct.len());
-    let mut owners = Vec::with_capacity(export.direct.len());
     let mut owned_table_params = Vec::with_capacity(export.direct.len());
 
     for fn_name in &export.direct {
@@ -251,7 +250,6 @@ pub(crate) fn inspect_laser_direct(
             ret,
         });
         fallible.push(is_fallible);
-        owners.push(crate::Language::Laser);
         owned_table_params.push(owned_flags);
     }
 
@@ -259,7 +257,7 @@ pub(crate) fn inspect_laser_direct(
         tables: shapes.tables.clone(),
         functions,
         fallible,
-        owners,
+        owners: Vec::new(),
         owned_table_params,
     })
 }

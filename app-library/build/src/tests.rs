@@ -1401,3 +1401,81 @@ fn services_need_detects_each_service_precisely_across_languages() {
         }
     );
 }
+
+#[test]
+fn incompatible_kotlin_entries_name_both_module_paths() {
+    let dirs = ["deck", "hand"].map(|name| PathBuf::from(format!("modules/{name}/app.kt")));
+    let found = dirs.clone().map(|path| (Language::Kotlin, path));
+    if let Err(reason) = Language::check_large_runtimes(&found) {
+        for path in dirs {
+            assert!(reason.contains(path.to_str().unwrap()), "{reason}");
+        }
+    }
+}
+
+#[test]
+fn each_provider_exports_only_its_own_deal() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    fs::write(
+        root.join("app.json"),
+        r#"{"packages":["local/deck","local/hand"]}"#,
+    )
+    .unwrap();
+    for name in ["deck", "hand"] {
+        let folder = root.join("modules").join(name);
+        fs::create_dir_all(&folder).unwrap();
+        fs::write(
+            folder.join("module.contract"),
+            "module:\n  read deal() -> number\n",
+        )
+        .unwrap();
+        fs::write(folder.join("app.rs"), "exact_app::export!(Deck: deal);\n").unwrap();
+    }
+    assert_eq!(
+        sources(root).unwrap(),
+        ["local/deck.deal", "local/hand.deal"]
+    );
+}
+
+#[test]
+fn stream_descriptors_are_exported_by_each_low_level_binding() {
+    let mut plans = app_plans();
+    plans
+        .provider_sources
+        .insert("notes".into(), codegen::ProviderSource::Recent(2));
+    let export = direct::ExportDecl {
+        app_type: Some("Notes".into()),
+        sources: vec!["notes".into()],
+        ..Default::default()
+    };
+    let surface = Default::default();
+    let ir = ir::build(&plans, &export, &surface).unwrap();
+    let alien = codegen_alien::generate_alien_files(&plans, &export, &surface, &Default::default())
+        .unwrap();
+    for (lang, code) in [
+        ("C", codegen_c::render_c(&ir).unwrap()),
+        ("C++", codegen_cpp::render_cpp(&ir, &export)),
+        (
+            "Zig",
+            codegen_zig::generate_zig_files(&plans, &export, &surface)
+                .unwrap()
+                .1,
+        ),
+        (
+            "Laser S",
+            codegen_laser::generate_laser_files(&plans, &export, &surface, Default::default(), "")
+                .unwrap()
+                .bridge_c,
+        ),
+        (
+            "Blood",
+            codegen_blood::generate_blood_files(&plans, &export, &surface, &Default::default(), "")
+                .unwrap()
+                .bridge_c,
+        ),
+        ("Alien", alien.entry_wasm_aln),
+    ] {
+        assert!(code.contains("recent/2"), "{lang}");
+    }
+}

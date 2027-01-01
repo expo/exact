@@ -3698,12 +3698,12 @@ for a reusable input and the operation that normalizes its text. The
 [screen](../apps/shop/app.contract) imports them as follows.
 
 ```text
-use normalizeItemCode from "local/item-code"
+use normalize from "local/item-code"
 use item-entry from "local/item-entry"
 ```
 
 When the input emits `entered`, the screen sends
-`normalizeItemCode(value=value)` to its `itemCode` mutation. Only a
+`normalize(value=value)` to its `itemCode` mutation. Only a
 successful reply updates the query. The text field and service can be
 replaced separately.
 
@@ -3811,7 +3811,7 @@ List `"local/item-code"` in the app's `packages`. In
 
 ```text
 module:
-  async normalizeItemCode(value: string) -> string
+  async normalize(value: string) -> string
 ```
 
 In [`modules/item-code/app.rs`](../apps/shop/modules/item-code/app.rs),
@@ -3819,15 +3819,15 @@ export the declared operation under the same name.
 
 ```rust
 use exact_app::Error;
-use exact_types::NormalizeItemCodeOptions;
+use exact_types::NormalizeOptions;
 
 #[derive(Default)]
 struct ItemCode;
 
-exact_app::export!(ItemCode: normalizeItemCode);
+exact_app::export!(ItemCode: normalize);
 
 impl ItemCode {
-    async fn normalize_item_code(&self, args: NormalizeItemCodeOptions) -> Result<String, Error> {
+    async fn normalize(&self, args: NormalizeOptions) -> Result<String, Error> {
         Ok(args.value.trim().to_ascii_uppercase())
     }
 }
@@ -3843,6 +3843,10 @@ Each module can use a compiled language available to the app. Put
 `app.c`, `app.cpp`, `app.zig`, `app.lsr`, `app.blood`, `app.swift`,
 `app.kt` or `app.aln` in the same position as `app.rs`. The language's
 build inputs, runtime requirements and target restrictions apply there too.
+Put the module's compiler settings in `module.json` beside `module.contract`.
+For example, `{"code":{"c":{"libraries":["z"]}}}` links the system library
+`z` to this C provider. Resolve paths from the module directory. Declare
+grants in the app's `app.json`.
 
 In Rust, get the module's data path with
 `exact_app::files::dirs().await?.module_dir("item-code")?` and create

@@ -24,10 +24,27 @@ pub struct AppDirectSurface {
     pub tables: Vec<TableSchema>,
     pub functions: Vec<DirectFunction>,
     pub(crate) fallible: Vec<bool>,
-    pub owners: Vec<crate::Language>,
+    /// Index in manifest build order for each direct function.
+    pub owners: Vec<usize>,
     /// Parallel to `functions[i].params`: `true` when the language takes owned `Table<R>`,
     /// `false` for borrowed `Rows<'_, R>` or scalar parameters.
     pub(crate) owned_table_params: Vec<Vec<bool>>,
+}
+
+impl ExportDecl {
+    pub(crate) fn for_entry(mut self, file: &Path) -> Self {
+        if let Some(package) = crate::provider_package(file) {
+            for name in &mut self.sources {
+                *name = crate::qualified_source(&package, name);
+            }
+            self.stream_sources = self
+                .stream_sources
+                .into_iter()
+                .map(|(name, mode)| (crate::qualified_source(&package, &name), mode))
+                .collect();
+        }
+        self
+    }
 }
 
 pub(crate) fn parse_export_header(text: &str) -> Result<ExportDecl, String> {
@@ -522,7 +539,7 @@ pub fn inspect(app: &Path) -> Result<AppDirectSurface, String> {
         ..Default::default()
     };
     let mut seen: BTreeMap<String, crate::Language> = BTreeMap::new();
-    for (lang, file) in &langs {
+    for (index, (lang, file)) in langs.iter().enumerate() {
         if !lang.supports_direct() {
             continue;
         }
@@ -531,24 +548,23 @@ pub fn inspect(app: &Path) -> Result<AppDirectSurface, String> {
             .owned_table_params
             .into_iter()
             .chain(std::iter::repeat_with(Vec::new));
-        for (((func, fall), owner), owned_params) in surface
+        for ((func, fall), owned_params) in surface
             .functions
             .into_iter()
             .zip(surface.fallible)
-            .zip(surface.owners)
             .zip(owned_iter)
         {
-            if let Some(prev) = seen.insert(func.name.clone(), owner) {
+            if let Some(prev) = seen.insert(func.name.clone(), *lang) {
                 return Err(format!(
                     "{} and {} both export direct function `{}`. Remove it from one of them.",
                     prev.file_name(),
-                    owner.file_name(),
+                    lang.file_name(),
                     func.name
                 ));
             }
             merged.functions.push(func);
             merged.fallible.push(fall);
-            merged.owners.push(owner);
+            merged.owners.push(index);
             merged.owned_table_params.push(owned_params);
         }
     }
@@ -654,8 +670,8 @@ fn inspect_sources_with_shapes(
         })
         .collect();
     let table_map: BTreeMap<_, _> = shapes.tables.iter().map(|t| (t.name.as_str(), t)).collect();
-    let (mut functions, mut fallible, mut owners, mut owned_table_params) =
-        (Vec::new(), Vec::new(), Vec::new(), Vec::new());
+    let (mut functions, mut fallible, mut owned_table_params) =
+        (Vec::new(), Vec::new(), Vec::new());
 
     for name in &decl.direct {
         if is_reserved_direct_fn_name(name) {
@@ -700,14 +716,13 @@ fn inspect_sources_with_shapes(
             ret,
         });
         fallible.push(is_fallible);
-        owners.push(crate::Language::Rust);
         owned_table_params.push(owned_flags);
     }
     Ok(AppDirectSurface {
         tables: shapes.tables.clone(),
         functions,
         fallible,
-        owners,
+        owners: Vec::new(),
         owned_table_params,
     })
 }

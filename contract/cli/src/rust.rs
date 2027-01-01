@@ -638,12 +638,21 @@ pub fn app_code_plans(
     let mut whole_sources = sources.clone();
     whole_sources.selected = None;
     whole_sources.allow_web_options = true;
-    let has_selection = sources.selected.is_some();
+    // The provider must compile even when an app calls only one of its methods.
+    let whole_file = || {
+        let mut all = file.clone();
+        for member in &mut all.modules {
+            member.imported |= member.compiled_provider;
+        }
+        all
+    };
+    let has_selection =
+        sources.selected.is_some() || file.modules.iter().any(|m| m.compiled_provider);
     let (mut whole, mut host) = if watch_target {
         let whole = crate::lowered::compile_loaded_plan(
             &path,
             &app_root,
-            file.clone(),
+            whole_file(),
             whole_sources.clone(),
             None,
             true,
@@ -675,7 +684,7 @@ pub fn app_code_plans(
         let whole = crate::lowered::compile_loaded_plan(
             &path,
             &app_root,
-            file.clone(),
+            whole_file(),
             whole_sources.clone(),
             None,
             true,
@@ -769,12 +778,20 @@ pub fn app_code_plans(
             if whole
                 .app_sources()
                 .any(|row| whole.str(row.name) == member.name)
-                && !exports.contains(&member.name)
+                && !exports.contains(&member.declared)
             {
                 return Err(format!(
                     "The provider for `{package}` must export `{}` beside its module.contract.",
-                    member.name
+                    member.declared
                 ));
+            }
+        }
+        let schema = exact_module_schema::local::interface(&app_root, &package)?;
+        for export in exports {
+            if !schema.operations.iter().any(|op| op.name == export)
+                && !schema.streams.iter().any(|stream| stream.name == export)
+            {
+                return Err(format!("The provider for `{package}` exports `{export}`. Declare it in module.contract or remove it from the export list."));
             }
         }
     }

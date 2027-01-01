@@ -530,7 +530,7 @@ fn render_alien_all(
 ) -> Result<codegen_alien::GeneratedAlien, String> {
     let aln_path = crate::entry_path(app, Language::Alien);
     let text = fs::read_to_string(&aln_path).map_err(|e| format!("{}: {e}", aln_path.display()))?;
-    let decl = direct_alien::parse_alien_export_header(&text)?;
+    let decl = direct_alien::parse_alien_export_header(&text)?.for_entry(&aln_path);
     let hooks = direct_alien::scan_alien_hooks(&text);
     let direct_surface = direct::inspect_lang(app, Language::Alien)?;
     codegen_alien::generate_alien_files(plans, &decl, &direct_surface, &hooks)

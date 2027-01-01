@@ -234,7 +234,7 @@ pub(super) fn emit_sources_and_exports(out: &mut String, ir: &AppIr) -> Result<(
         if !src.active {
             continue;
         }
-        let csrc = c_ident(&src.name);
+        let csrc = c_ident(src.method());
         let ret = src.ret.as_ref().expect("active source ret");
         if let Some(tbl) = &src.ret_table {
             let cn = c_type_name(&tbl.name);
@@ -277,11 +277,11 @@ pub(super) fn emit_sources_and_exports(out: &mut String, ir: &AppIr) -> Result<(
     if has_sources {
         writeln!(
             out,
-            "static const char *const exact_c_exported_sources_[] = {{"
+            "static const exact_source_export_ exact_c_exported_sources_[] = {{"
         )
         .unwrap();
         for src in &exported_sources {
-            writeln!(out, "    {},", c_str_lit(&src.name)).unwrap();
+            writeln!(out, "    {},", crate::codegen_c::source_export(src)).unwrap();
         }
         writeln!(out, "}};").unwrap();
     }
@@ -553,7 +553,7 @@ fn emit_source_export_macro(
 ) {
     let mut arms = String::new();
     for src in exported_sources {
-        let csrc = c_ident(&src.name);
+        let csrc = c_ident(src.method());
         if !src.active {
             writeln!(arms, "        (void){csrc}; \\").unwrap();
             continue;

@@ -1015,12 +1015,18 @@ fn emit_exports(out: &mut String, ir: &AppIr, export: &ExportDecl) {
     }
     out.push_str("        return false; \\\n    } \\\n");
 
-    let src_lits: Vec<String> = export.sources.iter().map(|s| c_str_lit(s)).collect();
+    let src_lits: Vec<String> = ir
+        .sources
+        .iter()
+        .filter(|s| s.exported)
+        .map(crate::codegen_c::source_export)
+        .collect();
     let src_array = if src_lits.is_empty() {
-        "static const char *const exact_cpp_sources_[1] = { nullptr };".to_owned()
+        "static const exact_source_export_ exact_cpp_sources_[1] = { { nullptr, nullptr } };"
+            .to_owned()
     } else {
         format!(
-            "static const char *const exact_cpp_sources_[{}] = {{ {} }};",
+            "static const exact_source_export_ exact_cpp_sources_[{}] = {{ {} }};",
             src_lits.len(),
             src_lits.join(", ")
         )
@@ -1107,7 +1113,7 @@ fn source_ret_type(s: &SourceIr) -> String {
 
 /// A call of the source's method that C++ can also try with a stream as its last argument.
 fn source_call(s: &SourceIr, arg: impl Fn(usize) -> String) -> String {
-    let method = cpp_ident(&s.name);
+    let method = cpp_ident(s.method());
     let args: String = (0..s.params.len()).map(|idx| arg(idx) + ", ").collect();
     let call = format!("app->{method}({args}std::forward<decltype(out)>(out)...)");
     format!("[&](auto &&...out) -> decltype({call}) {{ return {call}; }}")

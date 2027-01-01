@@ -376,15 +376,15 @@ pub(super) fn render_bridge_c(
 
     // Export tables + `exact_library_laser` / wasm exports.
     let n_src = export.sources.len();
-    out.push_str("static const char *const exact_lsr_sources_[] = { ");
-    for (i, s) in export.sources.iter().enumerate() {
+    out.push_str("static const exact_source_export_ exact_lsr_sources_[] = { ");
+    for (i, s) in ir.sources.iter().filter(|s| s.exported).enumerate() {
         if i > 0 {
             out.push_str(", ");
         }
-        out.push_str(&lsr_str_lit(s));
+        out.push_str(&crate::codegen_c::source_export(s));
     }
     if n_src == 0 {
-        out.push_str("NULL");
+        out.push_str("{ NULL, NULL }");
     }
     out.push_str(" };\n");
 

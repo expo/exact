@@ -617,3 +617,28 @@ fn names_in_any_script_do_not_stop_the_search_for_a_function() {
     crate::direct_kotlin::detect_kotlin_stream_sources(text, &mut export);
     assert!(export.stream_sources.contains_key("live"));
 }
+
+#[test]
+fn direct_owners_distinguish_two_libraries_in_the_same_language() {
+    let dir = tempfile::tempdir().unwrap();
+    let app = dir.path();
+    let deck = app.join("modules/deck");
+    fs::create_dir_all(&deck).unwrap();
+    fs::write(app.join("app.contract"), CONTRACT).unwrap();
+    fs::write(app.join("app.json"), r#"{"packages":["local/deck"]}"#).unwrap();
+    fs::write(
+        deck.join("module.contract"),
+        "module:\n  read deal() -> number\n",
+    )
+    .unwrap();
+    for (folder, name) in [(app, "scale"), (deck.as_path(), "score")] {
+        fs::write(
+            folder.join("app.rs"),
+            format!("exact_app::export!(direct: {name});\nfn {name}(x: f64) -> f64 {{ x }}\n"),
+        )
+        .unwrap();
+    }
+    let surface = inspect(app).unwrap();
+    assert_eq!(surface.functions.len(), 2);
+    assert_ne!(surface.owners[0], surface.owners[1]);
+}

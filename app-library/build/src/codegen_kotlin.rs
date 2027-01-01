@@ -468,7 +468,7 @@ pub(crate) fn emit_generated_app(
         if !pruned.is_empty() {
             out.push_str("                if (false) {\n");
             for s in pruned {
-                let method = kt_ident(&s.name);
+                let method = kt_ident(s.method());
                 let mut dummy_args: Vec<String> = s
                     .params
                     .iter()
@@ -531,7 +531,7 @@ pub(crate) fn emit_generated_app(
 }
 
 fn emit_source_arm(out: &mut String, s: &SourceIr) {
-    let method = kt_ident(&s.name);
+    let method = kt_ident(s.method());
     let _ = writeln!(out, "            {} -> {{", kt_str(&s.name));
     let _ = writeln!(
         out,

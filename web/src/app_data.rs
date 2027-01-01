@@ -453,7 +453,7 @@ fn specialize_app_code(
             "Check exported direct functions in compiled app code",
         )
     })?;
-    let direct_owners: std::collections::BTreeMap<String, code::Language> = inspected_direct
+    let direct_owners: std::collections::BTreeMap<String, usize> = inspected_direct
         .functions
         .iter()
         .zip(&inspected_direct.owners)
@@ -649,11 +649,11 @@ fn specialize_app_code(
         },
     )?;
 
-    // Compile each language that owns at least one web source or a direct function used by app.ts.
+    // Compile each library that owns at least one web source or a direct function used by app.ts.
     let mut compiled_by_lang: Vec<(usize, code::Language, code::CompiledCode)> = Vec::new();
     for (i, (lang, used, _)) in lang_sources.iter().enumerate() {
         let owns_direct =
-            has_direct && ts_uses_direct && direct_owners.values().any(|&owner| owner == *lang);
+            has_direct && ts_uses_direct && direct_owners.values().any(|&owner| owner == i);
         if used.is_empty() && !owns_direct {
             continue;
         }
@@ -739,9 +739,9 @@ fn specialize_app_code(
     let (ts_path, ts_bytes) = ts_entry.expect("app.ts present");
     let direct_surface_ref = &direct_surface;
     let direct_owners_ref = &direct_owners;
-    let direct_wasms: Vec<(code::Language, &code::CompiledCode)> = compiled_by_lang
+    let direct_wasms: Vec<_> = compiled_by_lang
         .iter()
-        .filter_map(|(_, lang, c)| lang.supports_direct().then_some((*lang, c)))
+        .filter_map(|(index, lang, c)| lang.supports_direct().then_some((*index, *lang, c)))
         .collect();
     let direct_link = has_direct.then(|| esm::DirectLink {
         surface: direct_surface_ref,
