@@ -155,7 +155,13 @@ fn rows(lang: &str) -> impl Iterator<Item = &'static str> {
         .chain((lang == "rs").then_some("supplement"))
         .chain((lang == "rs").then_some("shared"))
         .chain((lang == "rs").then_some("providers"))
-        .chain((lang == "swift").then_some("modules"))
+        .chain(matches!(lang, "swift" | "kt").then_some("modules"))
+        .chain(
+            (lang == "kt")
+                .then_some(["tables", "keep_table", "large_table"])
+                .into_iter()
+                .flatten(),
+        )
 }
 
 fn suite_app(dir: &Path, row: &str, ext: &str, port: u16) -> contract::Manifest {
@@ -177,6 +183,13 @@ fn suite_app(dir: &Path, row: &str, ext: &str, port: u16) -> contract::Manifest 
     fs::write(dir.join(&code), read(&code)).unwrap();
     if row == "tcp_udp" {
         fs::copy(suite.join("tcp_udp_worker.c"), dir.join("tcp_udp_worker.c")).unwrap();
+    }
+    if row == "tcp_udp" && ext == "kt" {
+        fs::copy(
+            root().join("app-library/kotlin/fixture/src/SocketsApple.kt"),
+            dir.join("SocketsApple.kt"),
+        )
+        .unwrap();
     }
     if row == "modules" {
         copy_dir_all(&suite.join("modules"), &dir.join("modules")).unwrap();
@@ -329,6 +342,7 @@ fn build_row(work: &Path, bundle: &Path, row: &str, lang: &str, port: u16) {
     fs::write(bundle.join(format!("{label}.plan")), product.plan.encode()).unwrap();
     let selected = product.services;
     let linked = match row {
+        "tables" | "keep_table" | "large_table" => product.app_code,
         "shared" => !selected.packages && product.plan.modules.is_empty(),
         "modules" => {
             product.app_code
@@ -366,7 +380,7 @@ fn build_row(work: &Path, bundle: &Path, row: &str, lang: &str, port: u16) {
     fs::copy(built.library, &library).unwrap();
 }
 
-const LANGS: &[&str] = &["rs", "c", "cpp", "swift", "zig", "lsr", "blood"];
+const LANGS: &[&str] = &["rs", "c", "cpp", "swift", "zig", "lsr", "blood", "kt"];
 
 #[test]
 #[ignore = "runs all compiled service programs in one watchOS Simulator"]
