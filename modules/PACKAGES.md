@@ -1507,7 +1507,8 @@ background when the picture finishes loading or the clipboard has changed.
 On Android, it fails if the app is in the background when the picture
 finishes loading. On Linux, it fails if the app's window is not active.
 
-A Windows Rust module can copy a capture from memory. List `local/snip`
+For shared Rust operations use a [compiled provider](AUTHORING.md#write-a-provider-in-rust).
+The Windows adapter also has a helper to copy a capture from memory. List `local/snip`
 under `packages` and `clipboard.write` under `grants` in `app.json`.
 In `modules/snip/module.contract`, ask for the grant.
 

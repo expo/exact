@@ -3698,7 +3698,7 @@ for a reusable input and the operation that normalizes its text. The
 [screen](../apps/shop/app.contract) imports them as follows.
 
 ```text
-use normalize as normalizeItemCode from "local/item-code"
+use normalizeItemCode from "local/item-code"
 use item-entry from "local/item-entry"
 ```
 
@@ -3711,6 +3711,10 @@ A Contract source in an installed package can import the same
 `local/<slug>` providers. Each app that uses the package resolves the
 import against its own `packages` list in `app.json` and its own
 `modules/<slug>/` directory.
+
+For an operation shared across hosts, put [compiled app code](#write-a-provider-in-rust)
+beside `module.contract`. For a native view, a presentation or a service
+that needs a particular host adapter, choose the entry for that host.
 
 | Host | Provider entry | Libraries and resources |
 |---|---|---|
@@ -3801,6 +3805,62 @@ can, add `"link": ["local/item-entry"]` to `app.json`. Every host then links the
 module, whatever the conditions say, and needs its provider.
 
 ### Write a provider in Rust
+
+List `"local/item-code"` in the app's `packages`. In
+`modules/item-code/module.contract`, declare what callers can use.
+
+```text
+module:
+  async normalizeItemCode(value: string) -> string
+```
+
+In [`modules/item-code/app.rs`](../apps/shop/modules/item-code/app.rs),
+export the declared operation under the same name.
+
+```rust
+use exact_app::Error;
+use exact_types::NormalizeItemCodeOptions;
+
+#[derive(Default)]
+struct ItemCode;
+
+exact_app::export!(ItemCode: normalizeItemCode);
+
+impl ItemCode {
+    async fn normalize_item_code(&self, args: NormalizeItemCodeOptions) -> Result<String, Error> {
+        Ok(args.value.trim().to_ascii_uppercase())
+    }
+}
+```
+
+The compiler turns the named arguments into one options record. Each
+library has its own instance per session. Give each exported source a
+distinct name across the app. The same file serves a native build,
+`exact test` and the web. The publisher builds the web library without a
+`web/index.ts` import. Only use services available on the target.
+
+Each module can use a compiled language available to the app. Put
+`app.c`, `app.cpp`, `app.zig`, `app.lsr`, `app.blood`, `app.swift`,
+`app.kt` or `app.aln` in the same position as `app.rs`. The language's
+build inputs, runtime requirements and target restrictions apply there too.
+
+In Rust, get the module's data path with
+`exact_app::files::dirs().await?.module_dir("item-code")?` and create
+the directory before writing. On the web use private files. A desktop
+provider can run a child with `std::process::Command` on an
+`exact_app::blocking` worker. For a Windows call that needs the window,
+borrow `windows_hwnd()` inside `exact_app::platform::main_thread`.
+
+A stream method takes the sender last. Use `Stream<T>` for the latest
+sample. On an `EveryStream<T>`, await `send` for lossless delivery or
+use `push_recent` to displace the oldest queued sample when a loss-tolerant
+stream fills. Use `on_close` to release a subscription when the screen
+stops listening.
+
+### Implement a host adapter in Rust
+
+Use the host adapter for hooks such as the image decoder. The following
+instructions, including the web import, apply to that adapter.
 
 Put the provider in `modules/<slug>/rust/lib.rs`, written as for Linux. Each
 host builds it when the module has no provider of its own for that host:
@@ -6336,7 +6396,7 @@ and exported view `item-entry`.
   factory in `ItemEntryModule.views`. Subclass `LocalItemEntry_ItemEntry`,
   return the native control from `view`, update it in `update(_ props: Props)`
   and call `try emitEntered(value)` from its action. An operation returning
-  `string` uses `async throws -> String`, as in [ItemCode](../apps/shop/modules/item-code/ios/ItemCode.swift).
+  `string` uses `async throws -> String`.
 - On Android, export `fun exactModule(context: ExactModuleContext): ExactModule`.
   Override `views` with a map from the tag to an `ExactNativeFactory`.
   The factory receives the module, props and events. Return an

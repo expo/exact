@@ -387,8 +387,11 @@ This list covers both documents. Each step lands by itself, and its new pieces f
    and Alien. Go and C# follow when someone asks for them. Each gets every row that Rust has, with typed sources, tables and direct functions, and its own way to run work side by side. Swift and Kotlin use the system's frameworks as any Swift or Kotlin app does.
 7. **Modules** move to the interface once it has everything that they use (LLP 1279.000 D8). A module in native code can do what the app's own native code can.
 
-Steps 1 to 5 changed what the older documents said about app code. Step 7 still changes LLP 1172.008.003 D3 (imports of a module on the web), LLP 1260.000 and LLP 1271.008 D8 (the older interfaces of a module). LLP 1229 D1 stays, and its
-check learns the one place that loads a library at the start of a process.
+A provider puts its compiled entry beside `module.contract`. The declaration
+supplies the source signatures. The app and its selected modules each have
+their own library and session state. The host and the build enumerate them
+in manifest order. The web publisher emits one artifact per library
+(LLP 1172.008.003 D3). LLP 1229 D1 governs loading at process start.
 
 ## Alternatives
 

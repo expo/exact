@@ -145,6 +145,47 @@ A test answers the requests of `app.rs` as it does those of `app.ts`. See [Answe
 - `exact_types` has a Rust type for each type in your Contract. Exact writes this crate when it builds, so there is nothing to generate or import by hand.
 - `exact check` compiles `app.rs` too. If a type differs from the Contract, the error points at your function.
 
+## Share an operation between apps
+
+Give the operation a module folder. For example, add `"local/item-code"`
+to `packages` in `app.json` and declare the operation in
+`modules/item-code/module.contract`.
+
+```text
+module:
+  async normalizeItemCode(value: string) -> string
+```
+
+Write `modules/item-code/app.rs` beside the declaration.
+
+```rust
+use exact_app::Error;
+use exact_types::NormalizeItemCodeOptions;
+
+#[derive(Default)]
+struct ItemCode;
+
+exact_app::export!(ItemCode: normalizeItemCode);
+
+impl ItemCode {
+    async fn normalize_item_code(&self, args: NormalizeItemCodeOptions) -> Result<String, Error> {
+        Ok(args.value.trim().to_ascii_uppercase())
+    }
+}
+```
+
+In the screen, write `use normalizeItemCode from "local/item-code"` and
+call `normalizeItemCode(value=" ab ")` to get `"AB"`. Exact generates
+the options record from the named arguments. Each module builds as a
+separate library with its own state per session. Give each source its
+own name across the app and its modules. A web build includes the
+WebAssembly library automatically.
+
+Use the same services as in the app's own `app.rs`. For example,
+`exact_app::files::dirs().await?.module_dir("item-code")?` gives the
+native path under the app's data folder. Create the folder before the
+first write. On the web use [private files](#read-and-write-files).
+
 ## Match the types
 
 | Contract | Rust |
@@ -574,7 +615,7 @@ schedule_local(ScheduleLocalOptions {
 }).await?;
 ```
 
-The [reminder app](../../../modules/packages/notifications/tests/compiled/app.rs)
+The example in `modules/packages/notifications/tests/compiled/app.rs`
 runs this call on iOS and Android. Android buttons open the activity with an
 immutable intent, so they cannot collect typed replies. The web provider
 refuses alarms that must survive the page and buttons without a response handler.
