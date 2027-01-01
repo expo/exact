@@ -231,3 +231,26 @@ fn the_same_operation_in_two_packages_keeps_two_owners() {
         assert!(generated.contains(&name));
     }
 }
+
+#[test]
+fn installed_process_keeps_the_exact_program_list_for_dynamic_calls() {
+    let app = crate::diagnostics::App::new();
+    app.write("app.json", r#"{"app":{"id":"test.build","name":"Builder"},"packages":["local/process"],"grants":["process.run git","process.run /usr/bin/node"]}"#);
+    for (file, text) in exact_module_schema::local::install::files("process").unwrap() {
+        app.write(&format!("modules/process/{file}"), &text);
+    }
+    let entry = app.write(
+        "app.contract",
+        include_str!("../../../../../modules/schema/src/local/install/process/build.contract")
+            .replace("command=\"node\"", "command=\"/usr/bin/node\"")
+            .as_str(),
+    );
+    let plan = contract::compile_path(&entry).unwrap();
+    assert!(plan.modules.is_empty());
+    let plans = contract::app_code_plans(&app.0, Some(&plan), Some("linux")).unwrap();
+    let types =
+        exact_library_build::codegen::types_source(&app.0.join("modules/process"), &plans).unwrap();
+    assert!(types.contains("struct CloseInputOptions"));
+    assert!(types.contains("struct WriteInputOptions"));
+    assert!(types.contains(r#"PROCESS_PROGRAMS: &[&str] = &["git", "/usr/bin/node"]"#));
+}

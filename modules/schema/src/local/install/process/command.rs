@@ -1,8 +1,8 @@
 //! Runs the command-line tools that `process.run` in app.json names. Each has a job or process group of
 //! its own, which ends with the call, the stream, the session or the app.
-use super::api::{
-    CloseInputArgs, Context, Operations, ProcessLine, ProcessResult, RunArgs, Sender, StartArgs,
-    WriteInputArgs,
+use super::{
+    CloseInputOptions, EveryStream, ProcessLine, ProcessResult, RunOptions, StartOptions,
+    WriteInputOptions,
 };
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -28,9 +28,18 @@ use std::{
     path::Path,
 };
 #[cfg(windows)]
+#[path = "windows.rs"]
 mod windows;
 #[cfg(windows)]
 use windows::*;
+
+fn allowed(command: &str) -> Result<(), String> {
+    if super::PROCESS_PROGRAMS.contains(&command) {
+        Ok(())
+    } else {
+        Err(format!("process.run does not grant {command}"))
+    }
+}
 
 fn deadline(ms: Option<f64>) -> Result<Option<Instant>, String> {
     ms.map(|ms| {
@@ -75,10 +84,16 @@ pub struct Provider {
     login: Option<Option<Variables>>,
 }
 
-impl Operations for Provider {
-    fn run(&mut self, context: &Context, args: RunArgs) -> Result<ProcessResult, String> {
-        let cancelled = || context.cancelled();
-        let (variables, env) = self.variables(args.env.as_deref(), &cancelled)?;
+type Work<T> = Box<dyn FnOnce(&dyn Fn() -> bool) -> Result<T, String> + Send>;
+
+impl Provider {
+    pub fn run(
+        &mut self,
+        cancelled: &dyn Fn() -> bool,
+        args: RunOptions,
+    ) -> Result<Work<ProcessResult>, String> {
+        allowed(&args.command)?;
+        let (variables, env) = self.variables(args.env.as_deref(), cancelled)?;
         let end = deadline(args.timeout_ms)?;
         let mut command = command(&args.command, &args.args, args.cwd.as_deref(), variables)?;
         let mut group = Group::spawn(
@@ -87,7 +102,7 @@ impl Operations for Provider {
             self.guard()?,
             Stdio::null(),
         )?;
-        context.later(move |cancelled| {
+        Ok(Box::new(move |cancelled| {
             let mut texts = [Vec::new(), Vec::new()];
             let over = || cancelled() || end.is_some_and(|at| Instant::now() >= at);
             let code = group.follow(&over, None, end, |output, bytes| {
@@ -110,31 +125,36 @@ impl Operations for Provider {
                 stderr,
                 env,
             })
-        })
+        }))
     }
 
-    fn write_input(&mut self, context: &Context, args: WriteInputArgs) -> Result<bool, String> {
+    pub fn write_input(&mut self, args: WriteInputOptions) -> Result<Work<bool>, String> {
+        allowed(&args.command)?;
         let turn = self.turn(&args.command, &args.input)?;
-        context.later(move |cancelled| turn.write(args.text.as_bytes(), cancelled))
+        Ok(Box::new(move |cancelled| {
+            turn.write(args.text.as_bytes(), cancelled)
+        }))
     }
 
-    fn close_input(&mut self, context: &Context, args: CloseInputArgs) -> Result<(), String> {
+    pub fn close_input(&mut self, args: CloseInputOptions) -> Result<Work<()>, String> {
+        allowed(&args.command)?;
         let turn = self.turn(&args.command, &args.input)?;
-        context.later(move |cancelled| {
+        Ok(Box::new(move |cancelled| {
             turn.pipe(cancelled)?;
             turn.input.end();
             Ok(())
-        })
+        }))
     }
 
-    fn start(
+    pub fn start(
         &mut self,
-        context: &Context,
-        args: StartArgs,
-        sender: Sender<ProcessLine>,
+        cancelled: &dyn Fn() -> bool,
+        args: StartOptions,
+        sender: EveryStream<ProcessLine>,
     ) -> Result<(), String> {
+        allowed(&args.command)?;
         let asked = args.env.as_deref();
-        let (variables, env) = self.variables(asked, &|| context.cancelled())?;
+        let (variables, env) = self.variables(asked, cancelled)?;
         let end = deadline(args.timeout_ms)?;
         let mut command = command(&args.command, &args.args, args.cwd.as_deref(), variables)?;
         self.inputs.retain(|_, reader| reader.input.open());
@@ -219,17 +239,17 @@ impl Operations for Provider {
 // A full lossless stream can block send indefinitely. For a timed command let
 // one delivery wait for the page while the reader remains free to end the job.
 fn delivery(
-    sender: Sender<ProcessLine>,
+    sender: EveryStream<ProcessLine>,
     end: Option<Instant>,
 ) -> Box<dyn FnMut(ProcessLine, bool) -> bool + Send> {
     let Some(end) = end else {
-        return Box::new(move |line, _| sender.send(line).is_ok());
+        return Box::new(move |line, _| sender.send_blocking(line).is_ok());
     };
     let (give, lines) = std::sync::mpsc::sync_channel(0);
     let (sent, answer) = std::sync::mpsc::channel();
     thread::spawn(move || {
         for line in lines {
-            if sender.send(line).is_err() || sent.send(()).is_err() {
+            if sender.send_blocking(line).is_err() || sent.send(()).is_err() {
                 break;
             }
         }

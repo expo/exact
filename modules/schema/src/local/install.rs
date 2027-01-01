@@ -225,10 +225,11 @@ pub fn files(name: &str) -> Result<Vec<(String, String)>, String> {
                 include_str!("install/process/module.contract").into(),
             ),
             (
-                "rust/lib.rs".into(),
-                include_str!("install/process/lib.rs").into(),
+                "app.rs".into(),
+                include_str!("install/process/app.rs").into(),
             ),
-            ("rust/windows.rs".into(), include_str!("install/process/windows.rs").into()),
+            ("command.rs".into(), include_str!("install/process/command.rs").into()),
+            ("windows.rs".into(), include_str!("install/process/windows.rs").into()),
         ],
         "reading-editor" => vec![
             (
