@@ -10,7 +10,7 @@ impl FilesApp {
         #[cfg(not(target_arch = "wasm32"))]
         if op == "write" {
             let dirs = files::dirs().await?;
-            let notes = dirs.module_dir("notes")?;
+            let notes = dirs.module_dir("local/notes")?;
             if notes != dirs.data.join("modules").join("notes") {
                 return Err(Error::code("folder", "Unexpected module folder"));
             }

@@ -20,20 +20,25 @@ pub struct Dirs {
 }
 
 impl Dirs {
-    /// The private data path for a module such as `item-code`. Create it before
+    /// The private data path for a module such as `local/item-code`. Create it before
     /// the first write. All providers in one app run with that app's authority.
-    pub fn module_dir(&self, slug: &str) -> Result<PathBuf, Error> {
+    pub fn module_dir(&self, package: &str) -> Result<PathBuf, Error> {
+        let invalid = || Error::code("E_MODULE", "Pass local/name or @exact/name");
+        let (scope, slug) = package.split_once('/').ok_or_else(invalid)?;
         if !slug.split('-').all(|word| {
             let mut bytes = word.bytes();
             bytes.next().is_some_and(|b| b.is_ascii_lowercase())
                 && bytes.all(|b| b.is_ascii_lowercase() || b.is_ascii_digit())
         }) {
-            return Err(Error::code(
-                "E_MODULE",
-                "Pass the module slug without local/",
-            ));
+            return Err(invalid());
         }
-        Ok(self.data.join("modules").join(slug))
+        // Local data also has a public app:/data/modules/<name>/ address.
+        let root = self.data.join("modules");
+        match scope {
+            "local" => Ok(root.join(slug)),
+            "@exact" => Ok(root.join(package)),
+            _ => Err(invalid()),
+        }
     }
 }
 
@@ -395,13 +400,21 @@ mod module_tests {
             shared: None,
             assets: None,
         };
-        for slug in ["stock", "item-code"] {
+        for (name, path) in [
+            ("local/stock", "stock"),
+            ("@exact/stock", "@exact/stock"),
+            ("local/item-code", "item-code"),
+        ] {
             assert_eq!(
-                dirs.module_dir(slug).unwrap(),
-                dirs.data.join("modules").join(slug)
+                dirs.module_dir(name).unwrap(),
+                dirs.data.join("modules").join(path)
             );
         }
         for bad in [
+            "local/../stock",
+            "@exact//stock",
+            "other/stock",
+            "local/-stock",
             "",
             ".",
             "..",

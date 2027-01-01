@@ -30,7 +30,7 @@ fn decode(photo: &str) -> Result<Vec<u8>, Error> {
 
 impl Notes {
     async fn open(&self) -> Result<PathBuf, Error> {
-        let folder = files::dirs().await?.module_dir("my-notes")?;
+        let folder = files::dirs().await?.module_dir("local/my-notes")?;
         fs::create_dir_all(&folder).map_err(io)?;
         self.opened
             .replace(Some((folder.clone(), thread::current().id())));

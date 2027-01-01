@@ -80,7 +80,7 @@ impl Provider {
                 "invalid stock change or product code",
             ));
         }
-        let dir = files::dirs().await?.module_dir("stock")?;
+        let dir = files::dirs().await?.module_dir("local/stock")?;
         let call = std::sync::Arc::new(());
         let live = std::sync::Arc::downgrade(&call);
         let count =

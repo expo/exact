@@ -186,8 +186,9 @@ Approve grants in the app's `app.json`. A web build includes the WebAssembly
 library automatically.
 
 Use the same services as in the app's own `app.rs`. For example,
-`exact_app::files::dirs().await?.module_dir("item-code")?` gives the
-native path under the app's data folder. Create the folder before the
+`exact_app::files::dirs().await?.module_dir("local/item-code")?` gives the
+native path under the app's data folder. Use the full package name so
+`@exact/item-code` and `local/item-code` have separate folders. Create the folder before the
 first write. On the web use [private files](#read-and-write-files).
 
 The web publisher runs a library that uses `blocking` in a worker of its

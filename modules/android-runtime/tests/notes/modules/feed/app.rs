@@ -45,7 +45,7 @@ impl Feed {
         if how == "infinite" {
             return out.send(value(f64::INFINITY)).await;
         }
-        let folder = files::dirs().await?.module_dir("feed")?;
+        let folder = files::dirs().await?.module_dir("local/feed")?;
         fs::create_dir_all(&folder).map_err(|e| Error::code("E_IO", e.to_string()))?;
         let (resume, paused) = channel();
         if matches!(how.as_str(), "hold" | "late") {

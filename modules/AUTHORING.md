@@ -3857,7 +3857,7 @@ For example, `{"code":{"c":{"libraries":["z"]}}}` links the system library
 grants in the app's `app.json`.
 
 In Rust, get the module's data path with
-`exact_app::files::dirs().await?.module_dir("item-code")?` and create
+`exact_app::files::dirs().await?.module_dir("local/item-code")?` and create
 the directory before writing. On the web use private files. A desktop
 provider can run a child with `std::process::Command` on an
 `exact_app::blocking` worker. For a Windows call that needs the window,

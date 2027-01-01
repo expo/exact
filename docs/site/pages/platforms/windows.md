@@ -1305,7 +1305,7 @@ In the page, write `use computerName from "local/<name>"` and call it from an ac
 
 Use `exact_app::blocking` for work that might hold up other calls.
 Get the module's data folder with
-`exact_app::files::dirs().await?.module_dir("meter")?`, substituting
+`exact_app::files::dirs().await?.module_dir("local/meter")?`, substituting
 your module's name for `meter`.
 
 A page can show a picture that the module saved. Let the function answer the file's address, `app:/data/modules/<name>/<file>`, and use it as the source of an `image`. The file can be a PNG, a JPEG, a still WebP or a [HEIC or AVIF photo](#show-heic-and-avif-photos) of up to 32 MiB, 16 megapixels and 8192 pixels on a side, which is enough for a display of 3840 by 2160. A baseline JPEG can have [64 megapixels](#show-large-photos). Finish writing the file before you answer, and give each new picture a new name, because the page does not notice a change under the same name. A file that is missing or too large runs the image's `error` action, and `exact dev windows` prints the reason.

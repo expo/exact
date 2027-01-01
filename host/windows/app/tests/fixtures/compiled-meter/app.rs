@@ -25,7 +25,7 @@ impl Meter {
     }
 
     async fn save(&self) -> Result<String, Error> {
-        let dir = exact_app::files::dirs().await?.module_dir("meter")?;
+        let dir = exact_app::files::dirs().await?.module_dir("local/meter")?;
         exact_app::blocking(move || {
             std::fs::create_dir_all(&dir)
                 .and_then(|()| std::fs::write(dir.join("still.png"), STILL))

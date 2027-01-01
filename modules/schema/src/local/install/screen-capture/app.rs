@@ -11,7 +11,7 @@ exact_app::export!(Screens: captureScreens, releaseScreens);
 
 impl Screens {
     async fn capture_screens(&self) -> Result<Snapshot, Error> {
-        let folder = files::dirs().await?.module_dir("screen-capture")?;
+        let folder = files::dirs().await?.module_dir("local/screen-capture")?;
         let screens = self.0.clone();
         blocking(move || screens.lock().unwrap().capture(&folder))
             .await?
