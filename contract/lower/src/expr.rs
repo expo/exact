@@ -322,7 +322,7 @@ fn emit(
         Expr::Member(obj, field, span) => {
             compile_member(l, asm, e, obj, field, *span, ValueScope(scope, locals, motion))?
         }
-        Expr::Call(name, args, span) => return compile_call(l, asm, name, args, *span, ValueScope(scope, locals, motion)),
+        Expr::Call(name, args, span) => return compile_call(l, asm, name, args, *span, ValueScope(scope, locals, motion), None),
         Expr::RecordUpdate { base, fields, span } => {
             return compile_record_update(l, asm, base, fields, *span, scope, locals)
         }
@@ -640,6 +640,24 @@ fn argument_local(
     Ok(Ref::Local(u32::from(i)))
 }
 
+/// Keep argument evaluation and the callee's scope when a style compiles its
+/// own representation of a helper's result.
+pub(super) fn style_call(
+    l: &mut Lowerer<'_>,
+    call: &Expr,
+    body: &Expr,
+    scope: &Scope,
+    mut locals: u16,
+) -> Result<exact_plan::Code, LowerError> {
+    let Expr::Call(name, args, span) = call else {
+        unreachable!()
+    };
+    let mut asm = Asm::new();
+    let at = ValueScope(scope, &mut locals, false);
+    compile_call(l, &mut asm, name, args, *span, at, Some(body))?;
+    Ok(l.b.code(asm))
+}
+
 // Calls keep their argument and diagnostic temporaries off other expression frames.
 #[inline(never)]
 fn compile_call(
@@ -649,6 +667,7 @@ fn compile_call(
     args: &[Expr],
     span: contract_syntax::Span,
     ValueScope(scope, locals, motion): ValueScope<'_>,
+    style_body: Option<&Expr>,
 ) -> Result<Ty, LowerError> {
     if let ("$shortcut", [Expr::Str(text, _)]) = (name, args) {
         if !l.directional_shortcut(asm, text, None, scope, locals)? {
@@ -898,14 +917,15 @@ fn compile_call(
     }
     if let Some((f, shared)) = l.fns.get(name).copied() {
         let result = &l.types.shapes.fns[name].1;
-        if !motion && matches!(result, Ty::Bool | Ty::Number | Ty::String) {
+        let ordinary = !motion && style_body.is_none();
+        if ordinary && matches!(result, Ty::Bool | Ty::Number | Ty::String) {
             if let Some(value) =
                 contract_syntax::constant_call(name, args, span, |n| Some(l.fns.get(n)?.0))
             {
                 return compile_value(l, asm, &value, scope, locals, motion);
             }
         }
-        let share = !motion && l.fn_budget.shares(name);
+        let share = ordinary && l.fn_budget.shares(name);
         let base = *locals;
         let param_tys = l.types.shapes.fns[name].0.clone();
         let mut params = Vec::new();
@@ -935,10 +955,13 @@ fn compile_call(
             };
             let mut inner = Scope::default();
             inner.push(params);
-            let body = compile_value(l, asm, shared, &inner, locals, motion);
+            let body = compile_value(l, asm, style_body.unwrap_or(shared), &inner, locals, motion);
             let end = asm.position();
-            asm.expansions
-                .push(exact_plan::asm::Expansion { end, ..note });
+            // A stack id cannot share the function that returns the original text.
+            if style_body.is_none() {
+                asm.expansions
+                    .push(exact_plan::asm::Expansion { end, ..note });
+            }
             body
         };
         l.fn_budget.chain.pop();

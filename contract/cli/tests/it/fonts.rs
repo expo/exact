@@ -33,6 +33,22 @@ fn a_state_string_can_name_an_installed_family_at_runtime() {
 }
 
 #[test]
+fn a_family_helper_compiles_its_literal_stacks() {
+    let source = r#"fn family(tag: string) -> string = tag == "ar" ? "system-ui, sans-serif" : "sans-serif"
+component App:
+  state lang = "en"
+  view:
+    text "Hello" font-family=family(lang)
+"#;
+    let plan = contract::compile(source).unwrap();
+    assert!(crate::exact_runner::bridge::plan_stack(&plan, "system-ui, sans-serif").is_some());
+    assert!(!plan.strings.iter().any(|s| s == "system-ui, sans-serif"));
+
+    let mixed = contract::compile(&source.replace(": \"sans-serif\"", ": tag")).unwrap();
+    assert!(mixed.strings.iter().any(|s| s == "system-ui, sans-serif"));
+}
+
+#[test]
 fn an_enum_names_a_family_as_a_string_does() {
     let bound = |ty: &str, init: &str| {
         let plan = contract::compile(&format!(
@@ -72,6 +88,7 @@ fn an_enum_family_that_names_a_bundled_font_is_refused() {
             "app.contract",
             &format!(
                 r#"font "Fixture Sans" = "assets/fixture.ttf"
+fn face(on: bool) -> string = on ? "Fixture Sans" : "serif"
 component App
   state family: enum<"Arial", "Fixture Sans"> = "Arial"
   state choice: option<enum<"Arial", "fixture sans, serif">> = none
@@ -84,6 +101,8 @@ component App
         contract::compile_path(&path)
     };
     compile(r#"(useFamily ? "Fixture Sans" : "serif")"#).unwrap();
+    let bold = compile("face(useFamily) font-weight=700").unwrap_err();
+    assert_eq!(bold.id, "lower-font-face");
     compile(r#"(match choice { case some(name) => "Arial", case none => "serif" })"#).unwrap();
     for value in [
         "family",

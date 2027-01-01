@@ -244,10 +244,37 @@ impl Lowerer<'_> {
         Ok(())
     }
 
+    /// Face checks and the binding must see the same stacks. Leave runtime
+    /// strings and design tokens to their own paths.
+    fn family_helper(&self, e: &Expr) -> Option<Expr> {
+        let Expr::Call(name, ..) = e else {
+            return None;
+        };
+        if !self.types.shapes.fns.get(name)?.1.is_string() {
+            return None;
+        }
+        let mut body = self.fns.get(name.as_str())?.1.clone();
+        fold_constant_families(&mut body);
+        if !Self::literal_arms(&body) || crate::components_frames::style_results(&body).any(
+            |e| matches!(e, Expr::Str(s, _) if crate::theme::measure_named(&self.cx, s).is_some()),
+        ) {
+            return None;
+        }
+        Some(body)
+    }
+
     /// The declared families a node's `font-family` can name, for the face
     /// checks ([`font_use`]).
     pub(super) fn font_use(&self, attrs: &[Attr]) -> Result<Vec<FontUse>, LowerError> {
-        let uses = font_use(&self.cx, &self.declared_fonts, attrs)?;
+        let mut attrs = std::borrow::Cow::Borrowed(attrs);
+        if !self.declared_fonts.is_empty() {
+            if let Some(i) = attrs.iter().position(|a| a.name == "font-family") {
+                if let Some(body) = self.family_helper(&attrs[i].value) {
+                    attrs.to_mut()[i].value = body;
+                }
+            }
+        }
+        let uses = font_use(&self.cx, &self.declared_fonts, &attrs)?;
         debug_assert!(uses
             .iter()
             .all(|u| self
@@ -266,6 +293,10 @@ impl Lowerer<'_> {
         scope: &Scope,
         locals: u16,
     ) -> Result<Code, LowerError> {
+        if let Some(mut body) = self.family_helper(&a.value) {
+            self.replace_arms(&mut body)?;
+            return expr::style_call(self, &a.value, &body, scope, locals);
+        }
         let mut value = a.value.clone();
         fold_constant_families(&mut value);
         // A choice can mix stack ids, string clears and missing class rows.
