@@ -1793,7 +1793,7 @@ linux = { status = "refused", sentence = "Direct functions are implemented in co
 windows = { status = "refused", sentence = "Direct functions are implemented in compiled app code (app.rs) and imported by app.ts from `exact:app`." }
 
 [capability.cells.rust]
-hostless = { status = "works", tests = ["app-library/build/src/direct.rs::builds_app_rs_with_generated_contract_types_and_direct_function", "cli/tests/app_code_suite.rs::hostless_compiled_app_code_features_direct_caching_and_refusals"] }
+hostless = { status = "works", tests = ["app-library/build/src/direct_tests.rs::builds_app_rs_with_generated_contract_types_and_direct_function", "cli/tests/app_code_suite.rs::hostless_compiled_app_code_features_direct_caching_and_refusals"] }
 macos = { status = "works", tests = ["host/macos/src/calls_tests.rs::direct_only_and_unused_source_app_rs_stay_used_and_non_rust_direct_is_refused"] }
 ios = { status = "works", tests = ["app-library/carrier/tests/shared/suite.rs::a_direct_function_reads_a_table_where_it_lies"] }
 watchos = { status = "refused", sentence = "The watch entry cannot run app.ts; direct functions require app.ts." }
