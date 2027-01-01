@@ -28,7 +28,7 @@ function numberedQuery(key){
   const m=/^(.+)-[1-9][0-9]*$/.exec(key);
   return !!m&&numberedQueries.includes(m[1]);
 }/*}else{*//*}numbered*/
-function routeURL(raw,external=false){
+function routeURL(raw,external=false/*root-match{*/,matchOnly/*}else{*//*}root-match*/){
   const [base,h]=raw.split(/#(.*)/s),[path,q]=base.split(/\?(.*)/s);
   /*opening{*//*}else{*/const fragment=h?new URL('http://x/#'+h).hash.slice(1):'';/*}opening*/
   const values=new Map();
@@ -70,7 +70,8 @@ function routeURL(raw,external=false){
     values.delete('_context');
     for(const [k]of outlets)values.delete(k);
   }
-  const params=/*path-params{*/routeParams(row,segments,values)/*}else{*/{}/*}path-params*/;
+  /*root-match{*/if(matchOnly)return {row};
+  /*}else{*//*}root-match*/const params=/*path-params{*/routeParams(row,segments,values)/*}else{*/{}/*}path-params*/;
   /*names-only{*/const keys=[...values.keys()]/*keep-order{*//*}else{*/.sort()/*}keep-order*/;
   for(const k of keys)/*path-params{*/if(!row.parts.includes(':'+k))/*}else{*//*}path-params*/urlRefuse('UnknownParameter',k,'use a parameter declared on this destination');
   /*path-params{*/for(const k of keys)if(/^[.]{0,2}$|[\/\\\0]/.test(values.get(k)))urlRefuse('Type',k,'exclude ., .., separators and NUL from path segments');/*}else{*//*}path-params*/

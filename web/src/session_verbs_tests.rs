@@ -308,10 +308,11 @@ const history={{pushState(){{}},replaceState(){{}}}},addEventListener=()=>{{}},t
 globalThis.MutationObserver=class{{observe(){{}}disconnect(){{}}}};
 {js}
 for(const url of {pushes})nav=routeMove('push',nav,url);
-const before=nav;
+const before=nav,reports=[];
+console.error=error=>reports.push(error);
 console.log(JSON.stringify({cases}.map(([visit,url])=>{{
-  let next=before,refused=false;
-  try{{next=routeMove('replaceCovered',before,[visit,url]);}}catch{{refused=true;}}
+  const next=routeMove('replaceCovered',before,[visit,url]);
+  const refused=reports.splice(0).length;
   const visits=e=>[e[0],e[1],e[2],e[5],e.length];
   const was=(next.was||[]).map(([id,url,to,hash])=>[id,url,hash,visits(to)]);
   return [refused,next===before,next.stack.map(visits),was];
@@ -365,7 +366,7 @@ console.log(JSON.stringify([changed.was.length,routeMove('reset',changed,'/').wa
                 })
                 .collect();
             json!([
-                refusal.is_some(),
+                usize::from(refusal.is_some()),
                 next == start,
                 visits(exact_route::stack(&next)),
                 was
@@ -384,6 +385,7 @@ fn only_a_fallible_address_pays_for_the_early_path_check() {
         (r#"select(nav, "settings")"#, false),
         (r#"replace(nav, "/settings")"#, false),
         ("replace(nav, url)", true),
+        (r#"replace(nav, url != "" ? url : "/settings")"#, true),
     ] {
         let page = crate::expr_tests::build(&format!(
             r#"routes nav:
@@ -404,7 +406,8 @@ component App:
         .unwrap();
         let (_, body) = page.split_once("function routeMove(").unwrap();
         let (before_capture, _) = body.split_once("routeCapture()").unwrap();
-        assert!(!before_capture.contains("routeURL(raw)"), "{call}");
+        assert_eq!(before_capture.contains("routeURL(raw)"), checked, "{call}");
+        assert_eq!(page.contains("matchOnly"), checked, "{call}");
         assert_eq!(page.contains("function $routeCall("), checked, "{call}");
     }
 }

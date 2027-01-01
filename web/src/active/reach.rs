@@ -11,6 +11,7 @@ pub(crate) struct Reached {
     pub(crate) stack: bool,
     pub(crate) depth: bool,
     pub(crate) moves: bool,
+    pub(crate) computed_replace: bool,
     pub(crate) can_stack: bool,
     pub(crate) tab: bool,
     pub(crate) tabs: bool,
@@ -72,6 +73,13 @@ impl Reached {
             // A derive, parameter or saved router reads its own stack.
             if op.op == O::Call {
                 match Stdlib::from_wire(id as u8) {
+                    Some(Stdlib::Replace) => {
+                        // A second arm can jump over the literal just before this call.
+                        self.computed_replace |= ops[..at].last().is_none_or(|v| v.op != O::Str)
+                            || ops[..at]
+                                .iter()
+                                .any(|v| v.op == O::Jump && v.args[0] == op.pc as u64);
+                    }
                     Some(Stdlib::Top) => {
                         self.top = true;
                         self.alias_top |= !ops[..at].last().is_some_and(|prev| {
