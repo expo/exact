@@ -316,10 +316,9 @@ fn seeded_an_action_waits_for_the_focus_that_the_desktop_gives() {
 }
 
 /// The desktop can open a window behind the one in use.
-#[test]
+#[gtk4::test]
 #[ignore = "requires a GTK display"]
 fn seeded_a_click_passes_over_a_window_that_nobody_used() {
-    gtk4::init().unwrap();
     let context = glib::MainContext::default();
     let (_open, requests) = unbounded();
     let clicks = Clicks::new(Receiver {
