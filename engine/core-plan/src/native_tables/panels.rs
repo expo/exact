@@ -331,7 +331,13 @@ fn collect_commands<'a, T>(
                     }
                     let opens = matches!(word(), "showPopover" | "togglePopover");
                     let last = args.pop()?;
-                    let first = if ins.args[1] == 1 { None } else { args.pop()? };
+                    // AppKit needs the editor even when the target is read from state.
+                    // UIKit also requires the first word for every sourced command.
+                    let first = if ins.args[1] == 1 {
+                        None
+                    } else {
+                        args.pop().flatten()
+                    };
                     each_pair(plan, [first, last], &mut |words| {
                         commands.push(command(opens, ins.args[1], words)?);
                         Some(())
