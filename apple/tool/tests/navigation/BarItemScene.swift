@@ -321,10 +321,8 @@ final class SessionView: UIView {
     if traits?.userInterfaceStyle == .dark { return .black }
     return light == 0x0000_ffff ? .blue : .red
   }
-  var symbolPoints: CGFloat = 0
   func symbolImage(_ key: String, points: CGFloat = 17) -> UIImage? {
-    if !key.isEmpty { symbolPoints = points }
-    return key.isEmpty ? nil : UIImage(systemName: key)
+    key.isEmpty ? nil : UIImage(systemName: key)
   }
   func entryGroups() -> [UInt32: [ExactSceneEntry]] { entriesByOutlet }
   func modalEntryGroups() -> [(
@@ -837,7 +835,6 @@ struct ChromeBarItemsMain {
     check(headerView.isHidden, "authored header view must be hidden when covered by native bar")
     check(detailVC.title == "Detail", "native title must match header heading")
 
-    // Leading item supplements Back button.
     check(
       detailVC.navigationItem.leftItemsSupplementBackButton,
       "leading items must supplement Back button")
@@ -846,7 +843,6 @@ struct ChromeBarItemsMain {
       leftItems.count == 1 && leftItems[0].title == "Edit",
       "expected 1 leading item 'Edit', got \(leftItems.count)")
 
-    check(session.symbolPoints == 24, "lost the bar symbol point size")
     func checkGear(_ points: CGFloat) {
       let expected = UIImage(
         systemName: "gearshape", withConfiguration: UIImage.SymbolConfiguration(pointSize: points))
