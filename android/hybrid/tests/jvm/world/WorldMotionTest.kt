@@ -109,7 +109,7 @@ object WorldMotionTest {
                 other.visibility = android.view.View.VISIBLE
                 change()
                 host.show(rows.array().copyOf(25))
-                check("closed preview" in drain() && activity.replies == 5)
+                check("the canvas left the page" in drain() && activity.replies == 5)
                 first.reply!!.finish(false, null)
                 change()
                 check("the game is not ready" in drain())

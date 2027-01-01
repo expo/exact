@@ -50,6 +50,10 @@ class ExactWorldSurface(activity: Activity, game: String, val canvas: String, va
 }
 
 class ModelDownloads(private val game: ExactWorldSurface) {
+    companion object {
+        const val CLOSED = "closed preview"
+        const val NOT_READY = "not ready"
+    }
     fun interface Reply { fun finish(shown: Boolean, error: String?) }
     fun send(place: String, url: java.net.URL?, reply: Reply) {
         check(game.reply == null)
@@ -59,5 +63,5 @@ class ModelDownloads(private val game: ExactWorldSurface) {
             reply.finish(shown, error)
         }
     }
-    fun close() { game.reply?.finish(false, "closed preview") }
+    fun close() { game.reply?.finish(false, CLOSED) }
 }

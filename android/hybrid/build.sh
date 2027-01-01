@@ -487,10 +487,7 @@ rustflags="--cfg exact_android_canvas --cfg exact_native"
 has_world=0
 if [ -n "$world_game" ]; then
     has_world=1
-    rustflags="$rustflags --cfg exact_android_world"
-    if [ "$has_world_models" = 1 ]; then
-        rustflags="$rustflags --cfg exact_world_models"
-    fi
+    rustflags="$rustflags --cfg exact_android_world$world_model_cfg"
 fi
 if [ "$has_quiet_push" = 1 ]; then
     rustflags="--cfg exact_quiet_push $rustflags"
@@ -1377,12 +1374,7 @@ if [ "$has_tier2" = "1" ]; then
     set -- "$@" "$host_dir"/tier2/*.kt
 fi
 if [ -n "$world_game" ]; then
-    set -- "$@" "$host_dir/world/ExactWorldHost.kt"
-    if [ "$has_world_models" = 1 ]; then
-        set -- "$@" "$host_dir/world/WorldModels.kt"
-    else
-        set -- "$@" "$host_dir/world/WorldModelsStub.kt"
-    fi
+    set -- "$@" "$host_dir/world/ExactWorldHost.kt" "$host_dir/world/$world_model_host"
 elif [ "$has_surfaces" = 1 ]; then
     set -- "$@" "$host_dir/world/$surface_keyboard" "$host_dir/world/ExactSurfaceHost.kt" "$host_dir/world/SurfaceNative.kt"
 fi

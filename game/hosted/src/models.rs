@@ -152,8 +152,12 @@ impl ModelPictures {
         if *outcome == Presentation::PresentSkipped {
             return;
         }
+        // Without a presentation timestamp the first receipt only queues the change.
+        // Keep drawing until the display queue has advanced past that frame.
+        let taken =
+            |at: HostTime| at.0 < began.0 || (at == began && *outcome != Presentation::NotReported);
         let mut waiting = self.0.borrow_mut();
-        while let Some((_, answer, shown)) = waiting.pop_front_if(|(at, ..)| at.0 <= began.0) {
+        while let Some((_, answer, shown)) = waiting.pop_front_if(|(at, ..)| taken(*at)) {
             let _ = answer.reply.send(Ok(shown));
         }
     }
@@ -250,6 +254,9 @@ impl ModelFrames for Driver {
     }
 
     fn step(&mut self, session: &mut Session) -> bool {
+        if self.waiting_for_picture() {
+            return true;
+        }
         // Admit at most one bundle per frame. An unload gets its own picture
         // before another request can fill the place.
         if let Ok(Request {
@@ -294,6 +301,14 @@ impl ModelFrames for Driver {
                 }
             }
         }
-        self.uploads.loading()
+        self.uploads.loading() || self.waiting_for_picture()
+    }
+}
+
+impl Driver {
+    fn waiting_for_picture(&self) -> bool {
+        self.pictures
+            .as_ref()
+            .is_some_and(|pictures| !pictures.0.borrow().is_empty())
     }
 }

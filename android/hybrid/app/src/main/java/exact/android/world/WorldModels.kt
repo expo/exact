@@ -34,7 +34,12 @@ internal fun drainModels(session: Long, root: FrameLayout?, find: (Int, Int) -> 
         val reply = ModelDownloads.Reply { shown, error ->
             activity.owner.execute {
                 if (activity.sessionHandle == session) {
-                    WorldModelNative.answer(session, id, shown, error)
+                    val failure = when (error) {
+                        ModelDownloads.CLOSED -> "the canvas left the page"
+                        ModelDownloads.NOT_READY -> "the game is not ready"
+                        else -> error
+                    }
+                    WorldModelNative.answer(session, id, shown, failure)
                     activity.drainOwner()
                 }
             }

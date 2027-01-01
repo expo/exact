@@ -977,7 +977,7 @@ component App:
 
 Each canvas has its own places. Use a separate mutation for the first canvas if both can load at once. A later request for the same place cancels the earlier download. Each file has 30 seconds and 96 MiB. The server must return HTTP 200 without redirecting.
 
-The mutation returns `true` for a load and `false` for a clear after the display takes a frame with the change. A skipped frame leaves the reply pending. On devices without presentation times the receipt confirms that the frame was queued. Home keeps the model. Removing the canvas ends its requests, even if another canvas takes the same name.
+The mutation returns `true` for a load and `false` for a clear after the display takes a frame with the change. A skipped frame leaves the reply pending. On devices without presentation times the host waits for a later frame to enter the display queue. Home keeps the model. Removing the canvas ends its requests, even if another canvas takes the same name.
 
 For your own game, export `places` and set `models = true` in `[package.metadata.exact.world]`. For an animated model like Fox, reserve its joints with `animated_models`. Android takes converted bundles only.
 
