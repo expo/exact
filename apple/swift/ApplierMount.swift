@@ -471,6 +471,15 @@ extension SessionView {
             || (object is SceneBox && target is SceneContent && target.tag == object.tag)
           {
             resolved = titleBacking(id, target, resolved)
+            // UIKit may still host the title inside a list moving below the bar.
+            if object.frame.minY != resolved.minY, target is SceneContent,
+              let page = target.next as? UIViewController,
+              let bar = page.navigationController?.navigationBar, bar.prefersLargeTitles,
+              let list = page.contentScrollView(for: .top),
+              list === object || (object is SceneBox && list.isDescendant(of: object))
+            {
+              bar.setNeedsLayout()
+            }
           }
         #endif
         withHatchFrame(self, id, object, resolved) {

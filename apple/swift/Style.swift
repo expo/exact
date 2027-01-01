@@ -458,10 +458,12 @@ extension SessionView {
       // At 3x, adding the snapped origin and height can round differently
       // from subtracting the safe inset, even at the same physical pixel.
       let safeBottom = bottom - parent.safeAreaInsets.bottom
-      // Both the safe top and the viewport can advance before the scene.
-      // Compare unsnapped heights from the same scene to avoid clamping a bounce.
-      let fillsPage = !sheet && snapshot?.node(route)?.height == clip.height
-      let edge = fillsPage || abs(rect.maxY - safeBottom) <= bottom.ulp ? bottom : rect.maxY
+      // The safe top can advance before the shorter scene arrives. Hold an
+      // extended list at the controller bottom, but preserve an authored gap.
+      let expanding =
+        rect.maxY > safeBottom && snapshot?.node(route)?.height == clip.height
+        && views[id]?.bounds.height == bottom
+      let edge = expanding || abs(rect.maxY - safeBottom) <= bottom.ulp ? bottom : rect.maxY
       return CGRect(x: original.minX, y: 0, width: original.width, height: edge)
     }
 
