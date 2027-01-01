@@ -294,25 +294,30 @@ fn only_the_linked_release_leaves_an_expression_record_beside_the_app() {
 fn delivery_links_only_the_lookups_the_app_uses() {
     for (script, vectors) in [(false, false), (true, false), (false, true), (true, true)] {
         let mut swift = String::new();
-        swift_hooks::SwiftHooks {
+        let mut hooks = swift_hooks::SwiftHooks {
             delivery: swift_hooks::DeliveryHooks::Account { script },
             vectors,
             ..Default::default()
-        }
-        .emit(&mut swift);
+        };
+        hooks.emit(&mut swift);
         assert_eq!(
             swift.contains("exact_delivery_check_stage("),
             script || vectors
         );
-        let stage = Stage {
-            script,
-            vectors,
-            refusals: false,
+        let archive = |hooks: &swift_hooks::SwiftHooks| {
+            let stage = Stage::of(hooks, false);
+            let target = catalogue::target(false);
+            archive_variant(target, "delivery", None, false, stage)
+                .unwrap()
+                .1
         };
-        let (_, args) =
-            archive_variant(catalogue::target(false), "delivery", None, false, stage).unwrap();
+        let args = archive(&hooks);
         assert!(args.iter().any(|a| a == "--no-default-features"));
         assert_eq!(args.iter().any(|a| a == "script"), script);
         assert_eq!(args.iter().any(|a| a == "vectors"), vectors);
+        // Only an app with a collection looks for its plan under that name.
+        assert!(args.iter().any(|a| a == "origin"));
+        hooks.delivery = swift_hooks::DeliveryHooks::View;
+        assert!(!archive(&hooks).iter().any(|a| a == "origin"));
     }
 }

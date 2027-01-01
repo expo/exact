@@ -404,8 +404,8 @@ func exact_session_error(_ plan: Data, _ count: Int) -> String {
 func stringBytes(_ read: (Int) -> String) -> String { read(0) }
 func exact_session_free(_ session: Data) {}
 nonisolated(unsafe) var planFiles: [String] = []
-var deliveryStageFiles: (origin: Bool, script: Bool, vectors: Bool) {
-  (false, planFiles.contains("app.ibc"), planFiles.contains("vectors.bin"))
+var deliveryStageFiles: (script: Bool, vectors: Bool) {
+  (planFiles.contains("app.ibc"), planFiles.contains("vectors.bin"))
 }
 func deliveryScriptRefusal(_ plan: Data, _ script: () -> Data?) -> String? {
   script() == Data("throws".utf8) ? "failed at load" : nil

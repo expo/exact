@@ -413,6 +413,63 @@ fn a_prepared_http_update_needs_the_installed_transport() {
     }
 }
 
+#[test]
+fn a_style_refusal_keeps_the_http_note() {
+    let (f, bootstrap) = ios_fixture();
+    let plan = titled("label");
+    let source = "component App:\n  resource title = label() as shape string else empty()\n  view:\n    text title padding-top=\"env(safe-area-inset-top)\"";
+    let inset = contract::compile(source).unwrap().encode();
+    let (plain, http) = (module(&["label"]), http_module());
+    let assets = |plan, code| {
+        [
+            ("evolution.json", STATE),
+            ("hello.plan", plan),
+            ("app.ibc", code),
+        ]
+    };
+    let pair = signed(
+        &f,
+        &bootstrap,
+        &assets(&plan, &plain),
+        &assets(&inset, &http),
+    );
+    let mut record = release_record(&plan, &bootstrap, false);
+    record.app_http = None;
+    let out = check(&pair, Some(&serde_json::to_vec(&record).unwrap()));
+    assert_eq!(out.verdict, Verdict::Findings, "{out:?}");
+    assert!(out.findings[0].message.contains("padding-top"), "{out:?}");
+    assert_eq!(out.result["ios_http"]["status"], "not checked", "{out:?}");
+    assert!(out.text.contains("exact:http"), "{}", out.text);
+}
+
+/// A variant with live Rust queries and its own delivery file could ship before its build
+/// refused the pair. Its releases have no `app.ibc`.
+#[test]
+fn the_release_in_the_app_shows_whether_linked_code_answers_the_plan() {
+    let (f, bootstrap) = ios_fixture();
+    let (plan, other) = (titled("label"), titled("heading"));
+    let code = module(&["label"]);
+    for (scripted, next, refusal) in [
+        (false, &plan, None),
+        (false, &other, Some("heading")),
+        (true, &plan, Some("label")),
+    ] {
+        let mut prior = vec![("evolution.json", STATE), ("hello.plan", &plan[..])];
+        if scripted {
+            prior.push(("app.ibc", &code));
+        }
+        let update = [("evolution.json", STATE), ("hello.plan", &next[..])];
+        let out = check(&signed(&f, &bootstrap, &prior, &update), None);
+        let Some(name) = refusal else {
+            assert_eq!(out.verdict, Verdict::Pass, "{out:?}");
+            continue;
+        };
+        assert_eq!(out.verdict, Verdict::Findings, "{out:?}");
+        let why = &out.findings[0].message;
+        assert!(why.contains(name) && why.contains("omits app.ibc"), "{why}");
+    }
+}
+
 #[cfg(unix)]
 #[test]
 fn a_second_ios_route_keeps_the_first_routes_notes() {

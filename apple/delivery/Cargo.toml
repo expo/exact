@@ -11,6 +11,8 @@ description = "Opt-in signed OTA delivery link unit for Apple hosts, linked besi
 default = ["script", "vectors"]
 script = []
 vectors = []
+# An app with a collection opens origin.plan.
+origin = []
 refusals = ["exact-delivery/refusals"]
 
 [dependencies]

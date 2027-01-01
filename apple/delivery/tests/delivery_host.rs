@@ -500,7 +500,6 @@ fn apple_c_abi_handles_null_and_empty_inputs_without_ub() {
                     64,
                     false,
                     false,
-                    false,
                     accept
                 ));
             }
@@ -511,7 +510,6 @@ fn apple_c_abi_handles_null_and_empty_inputs_without_ub() {
                 1,
                 digest.as_ptr(),
                 63,
-                false,
                 false,
                 false,
                 accept

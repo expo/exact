@@ -60,11 +60,11 @@ pub trait PlanCheck {
 /// the embedded plan; persisted-state admission also compares every rollback candidate.
 #[derive(Clone, Copy)]
 pub struct PlanNeeds {
-    /// The candidate, the installed plan, one of its own plans by name, its bytecode, and the
-    /// newest release's plan.
+    /// The candidate, the installed plan and whether its release brought `app.ibc`, one of the
+    /// candidate's plans by name, its bytecode, and the newest release's plan.
     pub installed: fn(
         &BundleManifest,
-        &[u8],
+        (&[u8], bool),
         (&str, &[u8]),
         Option<&[u8]>,
         Option<&[u8]>,
@@ -138,7 +138,7 @@ fn check_plan_needs(
         }
         (needs.installed)(
             next.1,
-            &old,
+            (&old, prior.1.assets.contains_key("app.ibc")),
             (name, &plan),
             ibc.as_deref(),
             latest.as_deref(),
@@ -146,7 +146,8 @@ fn check_plan_needs(
         .map_err(invalid)?;
     }
     if plans.is_empty() && ibc.is_some() {
-        (needs.installed)(next.1, &[], ("", &[]), ibc.as_deref(), None).map_err(invalid)?;
+        (needs.installed)(next.1, (&[], false), ("", &[]), ibc.as_deref(), None)
+            .map_err(invalid)?;
     }
     check_saved_states(prior, next, newest, needs)
 }

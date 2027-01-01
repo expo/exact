@@ -587,10 +587,13 @@ fn source_needs(
 
 /// The signed manifest must name the store so that the installed app can check its links
 /// before loading the code. A publisher can omit this name even from a valid manifest.
+/// `linked` is the plan of a release that brought no `app.ibc`. The code in that app, such as the
+/// Rust crate of `rust.module.package`, answers the sources that this plan calls.
 pub fn check_ios_bytecode(
     manifest: &exact_delivery::BundleManifest,
     plan: Option<&exact_plan::Plan>,
     bytes: Option<&[u8]>,
+    linked: Option<&exact_plan::Plan>,
 ) -> std::result::Result<(), String> {
     // Only the installed app knows which sources its compiled code answers.
     let script_plan = plan.filter(|_| {
@@ -600,7 +603,15 @@ pub fn check_ios_bytecode(
             .any(|key| key.starts_with(exact_delivery::IOS_APP_CODE))
     });
     let Some(bytes) = bytes else {
-        if let Some(name) = script_plan.and_then(|p| exact_core_plan::app_source_names(p).next()) {
+        let answered: Vec<_> = linked
+            .into_iter()
+            .flat_map(exact_core_plan::app_source_names)
+            .collect();
+        if let Some(name) = script_plan
+            .into_iter()
+            .flat_map(exact_core_plan::app_source_names)
+            .find(|name| !answered.contains(name))
+        {
             return Err(format!(
                 "The update plan calls `{name}` but the manifest omits app.ibc. Compile app.ts with the plan and include app.ibc in the update."
             ));
@@ -996,11 +1007,7 @@ pub(super) fn link(
             "delivery",
             None,
             false,
-            Stage {
-                refusals,
-                script: hooks.checks_script(),
-                vectors: hooks.vectors,
-            },
+            Stage::of(hooks, refusals),
         )?;
         let archive = core_product::run_archive(cargo, &flags, "exact_apple_delivery")?;
         args.push(archive.display().to_string());
@@ -1017,6 +1024,7 @@ pub fn target_archive(plan: &CoreArchivePlan, script: bool, vectors: bool) -> Re
         plan.development,
         Stage {
             refusals: plan.update_refusals,
+            origin: false,
             script,
             vectors,
         },
@@ -1101,8 +1109,21 @@ pub(super) fn archive_command(
 #[derive(Default)]
 struct Stage {
     refusals: bool,
+    /// The app opens `origin.plan`.
+    origin: bool,
     script: bool,
     vectors: bool,
+}
+
+impl Stage {
+    fn of(hooks: &swift_hooks::SwiftHooks, refusals: bool) -> Self {
+        Self {
+            refusals,
+            origin: hooks.delivery != swift_hooks::DeliveryHooks::View,
+            script: hooks.checks_script(),
+            vectors: hooks.vectors,
+        }
+    }
 }
 
 fn archive_variant(
@@ -1306,6 +1327,7 @@ fn archive_variant(
         args.push("--no-default-features".into());
         for feature in selected([
             (stage.refusals, "refusals"),
+            (stage.origin, "origin"),
             (stage.script, "script"),
             (stage.vectors, "vectors"),
         ]) {

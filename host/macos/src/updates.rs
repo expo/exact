@@ -328,7 +328,7 @@ pub(super) fn emit(swift: &mut String, delivery: bool, ibex: bool, framed: bool,
         use std::fmt::Write;
         writeln!(
             swift,
-            "private let deliveryStageFiles = (origin: false, script: {ibex}, vectors: {vectors})"
+            "private let deliveryStageFiles = (script: {ibex}, vectors: {vectors})"
         )
         .unwrap();
     }

@@ -227,16 +227,20 @@ impl PlanCheck for Build {
         plan: (&str, &[u8]),
         script: Option<&[u8]>,
     ) -> Result<(), String> {
-        self.verify_plan(route, bootstrap_sha256, prior, plan)?;
+        let compared = self.verify_plan(route, bootstrap_sha256, prior, plan);
+        let sends = exact_apple_tool::build::app_http(script);
+        // A refusal of this build's plan leaves the transport just as uncertain.
+        let same_build = !matches!(self.coverage.get(), Coverage::Unchecked);
+        if sends && same_build && self.record.app_http.is_none() {
+            let mut notes = self.notes.borrow_mut();
+            notes.unknown_http.push(route.map(String::from));
+        }
+        compared?;
         if self.record.reads_script && script.is_none() {
             return Err("The selected build opens app.ibc of every update, also when no call is left, but the manifest omits it. Include the app.ibc of the earlier release.".into());
         }
-        if exact_apple_tool::build::app_http(script) {
-            match self.record.app_http {
-                Some(false) => return Err("app.ibc needs exact:http (net.fetch). Ship an iOS build with the HTTP transport or remove the request from app.ts.".into()),
-                None => self.notes.borrow_mut().unknown_http.push(route.map(String::from)),
-                Some(true) => {}
-            }
+        if sends && self.record.app_http == Some(false) {
+            return Err("app.ibc needs exact:http (net.fetch). Ship an iOS build with the HTTP transport or remove the request from app.ts.".into());
         }
         Ok(())
     }

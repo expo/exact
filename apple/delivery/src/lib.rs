@@ -640,7 +640,6 @@ pub unsafe extern "C" fn exact_delivery_check_stage(
     sequence: u64,
     manifest_hex: *const u8,
     manifest_len: usize,
-    origin: bool,
     script: bool,
     vectors: bool,
     accepts: extern "C" fn(*const u8, usize, *const u8, usize) -> bool,
@@ -657,7 +656,7 @@ pub unsafe extern "C" fn exact_delivery_check_stage(
         .perform(|session, _refusals| {
             let store = session.store();
             let inspect = || {
-                let name = if origin {
+                let name = if cfg!(feature = "origin") {
                     "origin.plan"
                 } else if cfg!(target_os = "macos") {
                     "plan.bin"

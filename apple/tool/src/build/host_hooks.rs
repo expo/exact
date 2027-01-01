@@ -605,10 +605,13 @@ func withTabHints(_ host: SessionView, _ scene: Snapshot, _ update: ((UInt32) ->
         let shared_delivery = self.window_host && self.in_app_abi && delivery_view;
         let delivery_vectors = self.delivery != DeliveryHooks::None && self.vectors;
         if self.checks_plan() || self.checks_script() || delivery_vectors {
-            let origin = !delivery_view;
             let script = self.checks_script();
             let vectors = self.vectors;
-            writeln!(out, "private let deliveryStageFiles = (origin: {origin}, script: {script}, vectors: {vectors})").unwrap();
+            writeln!(
+                out,
+                "private let deliveryStageFiles = (script: {script}, vectors: {vectors})"
+            )
+            .unwrap();
             out.push_str(include_str!("../../../delivery/swift/StageCheck.swift"));
             if !self.checks_plan() {
                 out.push_str("func deliveryStageRefusal(_: Data) -> String? { nil }\n");

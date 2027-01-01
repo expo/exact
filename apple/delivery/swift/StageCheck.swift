@@ -4,7 +4,7 @@ func deliveryAdmitsStage(
 ) -> Bool {
   let files = deliveryStageFiles
   return exact_delivery_check_stage(
-    host, sequence, digest.baseAddress, digest.count, files.origin, files.script, files.vectors
+    host, sequence, digest.baseAddress, digest.count, files.script, files.vectors
   ) { bytes, count, script, length in
     guard let bytes else { return false }
     let plan = Data(

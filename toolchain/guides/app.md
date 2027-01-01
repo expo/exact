@@ -719,7 +719,9 @@ step also checks bytecode grants that the source check cannot see. When
 TypeScript supplies all the app sources, the check requires `app.ibc` and
 verifies that it exports each function the plan calls. If the check names
 a missing function, compile `app.ts` with the updated plan and include the
-resulting `app.ibc` in the manifest. In a mixed app, only the installed
+resulting `app.ibc` in the manifest. If the recovery release has no
+`app.ibc`, the check takes the functions that its plan calls as part of
+the installed binary. In a mixed app, only the installed
 binary knows which functions the compiled code supplies. It checks the
 remaining exports before selection. Use the bundled bootstrap, which can
 differ from the source file.
