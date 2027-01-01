@@ -26,9 +26,6 @@ pub struct FieldPreferences {
     pub read_only: bool,
     pub invalid: Option<String>,
     pub placeholder_colour: Option<[u32; 2]>,
-    /// The font size of the placeholder in logical pixels, if it is not that of the field.
-    #[cfg(feature = "hint-size")]
-    pub placeholder_size: Option<u8>,
     /// The painted ranges of the text. Later ones win.
     #[cfg(feature = "field-decorations")]
     pub decorations: Option<Box<[FieldDecoration]>>,
@@ -94,10 +91,6 @@ pub(super) fn preferences(
         read_only: flag(PropId::Editable) == Some(false),
         invalid: text(columns, PropId::AccessibilityInvalid),
         placeholder_colour: colour,
-        #[cfg(feature = "hint-size")]
-        placeholder_size: columns
-            .and_then(|set| carried::column_text(set, PropId::Dataset))
-            .and_then(|data| data.with_str(exact_core_plan::native_tables::placeholder_size)),
         #[cfg(feature = "field-decorations")]
         decorations: None,
     };

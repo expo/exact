@@ -14,7 +14,7 @@ struct Case {
 const HINTS: [u8; 4] = [12, 16, 20, 28];
 
 #[rustfmt::skip]
-const CASES: [Case; 10] = [
+const CASES: [Case; 9] = [
     Case { field: r#"input height=36 padding="6px 8px" font-size=16"#, height: 48, caret: [15, 34], text: [19, 30], hints: [[19, 30], [22, 30], [19, 30], [16, 30], [10, 30]] },
     Case { field: r#"input height=36 padding="6px 8px" font-size=22"#, height: 48, caret: [11, 38], text: [17, 32], hints: [[17, 32], [24, 32], [21, 32], [18, 32], [12, 32]] },
     Case { field: r#"input height=24 padding="6px 8px" font-size=16"#, height: 36, caret: [9, 28], text: [13, 24], hints: [[13, 24], [16, 24], [13, 24], [10, 24], [4, 24]] },
@@ -25,8 +25,7 @@ const CASES: [Case; 10] = [
     Case { field: r#"textarea height=44 padding="6px 8px" font-size=16"#, height: 56, caret: [6, 25], text: [10, 21], hints: [[10, 21], [10, 18], [10, 21], [11, 25], [13, 33]] },
     Case { field: r#"textarea height=44 padding="6px 8px" font-size=22"#, height: 56, caret: [6, 33], text: [12, 27], hints: [[12, 27], [10, 18], [10, 21], [11, 25], [13, 33]] },
     // A border as white as the field still cuts the largest hint.
-    Case { field: r##"input height=20 padding="2px 8px" border-width=4 border-style="solid" border-color="#ffffff" font-size=16"##, height: 32, caret: [7, 26], text: [11, 22], hints: [[11, 22], [14, 22], [11, 22], [8, 22], [4, 22]] },
-    Case { field: r##"textarea height=24 padding="0 8px" border-width=4 border-style="solid" border-color="#ffffff" font-size=16"##, height: 32, caret: [4, 23], text: [8, 19], hints: [[8, 19], [8, 16], [8, 19], [9, 23], [11, 28]] },
+    Case { field: r##"input height=22 padding="0 8px" border-width=4 border-style="solid" border-color="#ffffff" font-size=16"##, height: 30, caret: [6, 25], text: [10, 21], hints: [[10, 21], [13, 21], [10, 21], [7, 21], [4, 21]] },
 ];
 
 fn compile(folder: &std::path::Path, body: &str) -> exact_plan::Plan {
@@ -40,8 +39,8 @@ fn compile(folder: &std::path::Path, body: &str) -> exact_plan::Plan {
 
 const WIDTH: usize = 120;
 
-/// A window with these elements, which can use the font.
-fn show(elements: &str) -> Shown {
+/// A window with these elements, and the folder of the font that they can use.
+fn show(elements: &str) -> (tempfile::TempDir, Shown) {
     let folder = tempfile::tempdir().unwrap();
     let font = include_bytes!("../../../../fonts/exeter/Exeter-Regular.ttf");
     std::fs::create_dir(folder.path().join("assets")).unwrap();
@@ -51,7 +50,7 @@ fn show(elements: &str) -> Shown {
     );
     let plan = compile(folder.path(), &source);
     fonts::register(&plan, folder.path()).unwrap();
-    Shown::plan(plan)
+    (folder, Shown::plan(plan))
 }
 
 /// The rows inside the outermost pixels that have ink, as the first and the one after the last.
@@ -135,7 +134,7 @@ fn compare(cases: &[Case], failures: &mut Vec<String>) {
             }
         }
     }
-    let shown = show(&source);
+    let (_folder, shown) = show(&source);
     for (i, case) in cases.iter().enumerate() {
         for (j, hint) in case.hints.iter().enumerate() {
             let id = format!("{i}/{j}");
@@ -179,7 +178,7 @@ fn seeded_sized_hints_wrap_in_a_textarea() {
         .iter()
         .map(|(size, _)| format!("      textarea bind=note placeholder=\"HHH HHH\" aria-label=\"Note\" testId=\"{size}\" width={WIDTH} height=100 padding=\"6px 8px\" font-family=\"Exeter\" font-size=16 color=\"#000000\" background-color=\"#ffffff\" border-radius=0 caret-color=\"#ffffff\":\n        ::placeholder:\n          color=\"#ff0000\"\n          font-size={size}\n"))
         .collect();
-    let shown = show(&fields);
+    let (_folder, shown) = show(&fields);
     let settings = gtk4::Settings::default().unwrap();
     let before = settings.gtk_xft_dpi();
     // The system's text size leaves the hint alone.

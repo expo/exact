@@ -137,8 +137,10 @@ pub(super) fn apply(view: &TextView, c: &Control, edit: &Rc<FieldEdit>) {
 fn look(c: &Control) -> (Option<u32>, Option<u8>) {
     let prefs = c.meta.preferences.as_ref();
     let pair = prefs.and_then(|p| p.placeholder_colour);
-    let size = prefs.and_then(|p| p.placeholder_size);
-    (pair.map(|pair| c.palette.pick(pair)), size)
+    (
+        pair.map(|pair| c.palette.pick(pair)),
+        text::hint_size(&c.meta),
+    )
 }
 
 /// A size in pixels, which the system's text size does not change.
@@ -149,7 +151,9 @@ fn pixels(size: u8) -> pango::AttrSize {
 /// The look of an entry's hint, which GTK shows in a label over the empty text.
 pub(super) struct Line {
     label: Label,
+    text: gtk4::Text,
     css: RefCell<css::Background>,
+    room: RefCell<css::Background>,
     look: Cell<(Option<u32>, Option<u8>)>,
     settings: RefCell<Vec<glib::SignalHandlerId>>,
 }
@@ -159,6 +163,7 @@ impl Drop for Line {
         for handler in self.settings.take() {
             self.label.settings().disconnect(handler);
         }
+        self.room.borrow_mut().apply(&self.text, String::new());
     }
 }
 
@@ -178,7 +183,9 @@ pub(super) fn line(kept: &mut Option<Rc<Line>>, field: &Entry, c: &Control) {
         }
         *kept = Some(Rc::new(Line {
             label,
+            text,
             css: Default::default(),
+            room: Default::default(),
             look: Default::default(),
             settings: Default::default(),
         }));
@@ -186,42 +193,46 @@ pub(super) fn line(kept: &mut Option<Rc<Line>>, field: &Entry, c: &Control) {
     let line = kept.as_ref().unwrap();
     line.look.set(look);
     if look.1.is_some() && line.settings.borrow().is_empty() {
-        line.follow(field, &text);
+        line.follow();
     }
-    line.style(&text);
+    // Large letters reach into the padding above and below the text and end at the border, as in a
+    // browser. GTK cuts them at the padding of the inner text.
+    let room = look.1.map_or_else(String::new, |_| {
+        let [top, bottom] = room(field, c);
+        format!("padding: {top}px 0 {bottom}px; margin: -{top}px 0 -{bottom}px;")
+    });
+    line.room.borrow_mut().apply(&line.text, room);
+    line.style();
+}
+
+/// The padding of an entry above and below its text, inside the border.
+fn room(field: &Entry, c: &Control) -> [i32; 2] {
+    let Some(inner) = &c.inner else {
+        #[allow(deprecated)]
+        let theme = field.style_context().padding();
+        return [theme.top().into(), theme.bottom().into()];
+    };
+    let border = inner.clip.unwrap_or_default();
+    [0, 2].map(|side| (inner.text[side].round() as i32 - border[side]).max(0))
 }
 
 impl Line {
     /// Keep a sized hint in its place as the field around it changes.
-    fn follow(self: &Rc<Self>, field: &Entry, text: &gtk4::Text) {
+    fn follow(self: &Rc<Self>) {
         // The theme's font, which a field without a size has, follows the system's text size.
         let settings = self.label.settings();
         for name in ["gtk-xft-dpi", "gtk-font-name"] {
-            let (line, text) = (Rc::downgrade(self), text.downgrade());
+            let line = Rc::downgrade(self);
             let handler = settings.connect_notify_local(Some(name), move |_, _| {
-                if let (Some(line), Some(text)) = (line.upgrade(), text.upgrade()) {
-                    line.style(&text);
+                if let Some(line) = line.upgrade() {
+                    line.style();
                 }
             });
             self.settings.borrow_mut().push(handler);
         }
-        // Large letters reach into the padding and end at the field's edge, as in a browser. Typed
-        // text stays in its own box, where it scrolls.
-        field.set_overflow(gtk4::Overflow::Hidden);
-        let clip = |overflow| {
-            move |label: &Label| {
-                let text = label.parent();
-                text.inspect(|text| text.set_overflow(overflow));
-            }
-        };
-        self.label.connect_map(clip(gtk4::Overflow::Visible));
-        self.label.connect_unmap(clip(gtk4::Overflow::Hidden));
-        if self.label.is_mapped() {
-            text.set_overflow(gtk4::Overflow::Visible);
-        }
     }
 
-    fn style(&self, text: &gtk4::Text) {
+    fn style(&self) {
         use std::fmt::Write;
         let (ink, size) = self.look.get();
         let mut css = String::new();
@@ -231,7 +242,7 @@ impl Line {
         if let Some(size) = size {
             // The label centres its line. These margins give it the room of a line of the text on
             // the same baseline, so the hint changes neither the baseline nor the field's height.
-            let context = text.create_pango_context();
+            let context = self.text.create_pango_context();
             let metrics = context.metrics(None, None);
             let px = |units: i32| (f64::from(units) / f64::from(pango::SCALE)).round() as i32;
             let (ascent, descent) = (px(metrics.ascent()), px(metrics.descent()));

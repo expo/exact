@@ -179,6 +179,7 @@ impl Model {
         c: &Control,
         r: Rect,
         context: &pango::Context,
+        hint_size: Option<u8>,
     ) -> Result<(), String> {
         let ink = c.ink.or_else(|| c.palette.role(ColourRole::FieldText));
         let ink = ink.unwrap_or(0x202020ff);
@@ -194,10 +195,12 @@ impl Model {
             }
         };
         ctx.save().map_err(|e| e.to_string())?;
-        // A large hint reaches into the padding.
-        path(ctx, r);
-        ctx.clip();
         let r = field_box(c, r);
+        // A hint with a size of its own reaches into the padding.
+        if hint_size.is_none() {
+            path(ctx, r);
+            ctx.clip();
+        }
         let place = |layout: &pango::Layout| {
             let (_, logical) = layout.pixel_extents();
             let y = r.y + (r.h - logical.height()).div_euclid(2) - logical.y();
@@ -212,23 +215,24 @@ impl Model {
             layout.set_width(r.w.saturating_mul(pango::SCALE));
             let prefs = c.meta.preferences.as_ref();
             let tint = prefs.and_then(|p| p.placeholder_colour);
-            let size = prefs.and_then(|p| p.placeholder_size).unwrap_or(0);
             // An attribute would win over the color set for this text.
             let attrs = text::attrs(c);
             let ink = tint.map_or(crate::frame::faded(ink, 128), |p| c.palette.pick(p));
-            text::Run::opening(size.into(), ink).apply(&attrs, 0);
+            text::Run::opening(hint_size.unwrap_or(0).into(), ink).apply(&attrs, 0);
             layout.set_attributes(Some(&attrs));
             layout.set_text(hint);
             // Letters of another size stand on the baseline of the text.
-            let top = match size {
-                0 => place(&layout).0,
-                _ => y + (baseline - layout.baseline()).div_euclid(pango::SCALE),
+            let top = match hint_size {
+                None => place(&layout).0,
+                Some(_) => y + (baseline - layout.baseline()).div_euclid(pango::SCALE),
             };
             ctx.move_to(r.x.into(), top.into());
             show_layout(ctx, &layout);
         }
-        path(ctx, r);
-        ctx.clip();
+        if hint_size.is_some() {
+            path(ctx, r);
+            ctx.clip();
+        }
         let mut x = r.x;
         if let Some(e) = editor {
             let at = layout.cursor_pos(cursor as i32).0.x() / pango::SCALE;
@@ -615,6 +619,12 @@ impl Model {
         }
         // Text keeps layout pixels, starting from the control's own corner.
         ctx.save().map_err(failed)?;
+        let hint_size = text::hint_size(&c.meta).filter(|_| c.kind == Kind::Field);
+        if hint_size.is_some() {
+            // Large letters end at the border.
+            inner.path(ctx);
+            ctx.clip();
+        }
         ctx.translate(device.x.into(), device.y.into());
         ctx.scale(scale, sy.into());
         ctx.translate((-p.rect.x).into(), (-p.rect.y).into());
@@ -622,7 +632,7 @@ impl Model {
             let owner = Some(c.target);
             self.rows(ctx, p.rect, program, self.row_run()?, owner)?;
         } else if c.kind == Kind::Field {
-            self.draw_field(ctx, c, p.rect, context)?;
+            self.draw_field(ctx, c, p.rect, context, hint_size)?;
         } else if let Some(caption) = &art.caption {
             let role = if c.kind == Kind::Button {
                 ColourRole::ButtonText
