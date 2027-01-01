@@ -1294,7 +1294,7 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
                     }
                     continue;
                 }
-                Action::Scroll(t, _) | Action::Hover(t, ..) if live(*t) => {}
+                Action::Scroll(t, _) | Action::Hover(t, ..) | Action::Reach(t, ..) if live(*t) => {}
                 Action::Hover(t, None, _) if ends(*t) => {}
                 #[cfg(feature = "context-menus")]
                 Action::Context(t, ..) if live(*t) => {}
@@ -1369,6 +1369,7 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
                         continue;
                     }
                 }
+                Action::Choice(t, ..) if live(*t) => changed = true,
                 Action::Spin(t, to) if live(*t) => {
                     input::spin(host, *t, *to)?;
                     continue;

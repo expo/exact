@@ -232,3 +232,52 @@ fn only_a_strip_that_can_run_left_links_right_edge_placement() {
         );
     }
 }
+
+#[test]
+fn only_choices_on_the_windowed_list_need_reveal_and_focus() {
+    for (role, window, needed) in [
+        ("listbox", true, true),
+        ("tree", true, true),
+        ("listbox", false, false),
+        ("list", true, false),
+    ] {
+        let flags = features(&format!(
+            "column role=\"tree\":\n        button \"Cut\" role=\"treeitem\" press=go\n      list virtualized={window} role=\"{role}\" height=80:\n        for i in range(90) key=i:\n          button i.toString() role=\"option\" press=go"
+        ));
+        for flag in ["--has-list-reveals", "--has-field-commands"] {
+            assert_eq!(
+                flags.iter().any(|f| f == flag),
+                needed,
+                "{role} {window} {flag}"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_popover_action_links_the_anchor_presenter() {
+    let source = r#"component App:
+  action open:
+    showPopover("panel", source="source")
+  view:
+    column:
+      button "Open" id="source" press=open
+      column id="panel" popover="manual":
+        text "Note"
+"#;
+    for name in ["showPopover", "togglePopover"] {
+        let linked = features_of(&source.replace("showPopover", name));
+        assert!(linked.iter().any(|key| key == "--has-popover-anchor"));
+        let plain = source
+            .replace("showPopover", name)
+            .replace(", source=\"source\"", "");
+        // A panel that state names is centered too.
+        let computed = plain
+            .replace("  action open", "  state id = \"panel\"\n  action open")
+            .replace("(\"panel\")", "(id)");
+        for centered in [plain, computed] {
+            let linked = features_of(&centered);
+            assert!(!linked.iter().any(|key| key == "--has-popover-anchor"));
+        }
+    }
+}

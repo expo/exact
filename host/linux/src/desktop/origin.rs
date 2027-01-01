@@ -1191,6 +1191,14 @@ impl Display {
                 self.dirty = true;
                 return Ok(());
             }
+            Action::Choice(target, text, typing, reply) => {
+                let core = engine.engine_mut();
+                if let Some(node) = groups::seek(core, target, &text, typing, reply) {
+                    self.aim.extend(groups::destination(core, node));
+                    self.dirty = true;
+                }
+                return Ok(());
+            }
             Action::Hint(opener) => {
                 self.menus.hint = opener.and_then(|t| {
                     self.companion
@@ -1198,6 +1206,14 @@ impl Display {
                         .map(Box::new)
                 });
                 self.dirty = true;
+                return Ok(());
+            }
+            Action::Reach(owner, focused, stops, reach) => {
+                let core = engine.engine_mut();
+                let item = core.reach_item(owner.node, focused, &stops, &reach);
+                self.dirty |= item.is_some();
+                let aims = item.map(|(item, _)| reveal::item_aims(item));
+                self.aim.extend(aims.into_iter().flatten());
                 return Ok(());
             }
             #[cfg(feature = "tray")]

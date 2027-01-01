@@ -257,6 +257,14 @@ pub(in crate::desktop) enum Action {
     Scrolled(Target, Option<[f32; 2]>),
     Window(Target, [exact_engine_api::ScrollPosition; 2]),
     Press(Target),
+    /// A key in this listbox or tree, from the focused item. See
+    /// [`exact_core_engine::CoreEngine::reach_item`].
+    Reach(
+        Target,
+        u32,
+        Vec<exact_core_engine::Stop>,
+        exact_core_engine::Reach,
+    ),
     /// Assistive technology asks for this value of the app's own spinbutton.
     Spin(Target, f64),
     Click(Target, exact_engine_api::MouseRelease),
@@ -279,6 +287,13 @@ pub(in crate::desktop) enum Action {
     ),
     /// Show the hint of a button, or none.
     Hint(Option<Target>),
+    /// The focused row and a key or typed prefix for the whole list.
+    Choice(
+        Target,
+        String,
+        bool,
+        Option<futures_channel::oneshot::Sender<(u32, u32)>>,
+    ),
     #[cfg(feature = "commands")]
     Files(Box<forms::files::Request>),
     #[cfg(feature = "commands")]

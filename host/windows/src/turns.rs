@@ -23,6 +23,11 @@ impl Native for Bitmap {
     fn set_grid(&mut self, grid: Grid) {
         self.grid = grid;
     }
+
+    #[cfg(feature = "scales")]
+    fn trims_layers(&self) -> bool {
+        true
+    }
 }
 
 impl<C: Sources> Display<C> {
@@ -419,6 +424,11 @@ pub(super) fn dispatch_frame<const HARDWARE: bool, const COLLECT: bool, C: Sourc
         Input::MouseDown(px, py, held) => {
             let (hit, at) = pointer_positions(host, view.as_deref(), px, py);
             host.pointer_down_with(hit, at, held)?;
+        }
+        #[cfg(feature = "pointers")]
+        Input::FieldDown(px, py, held) => {
+            let (hit, at) = pointer_positions(host, view.as_deref(), px, py);
+            host.field_down_with(hit, at, held)?;
         }
         #[cfg(feature = "pointers")]
         Input::MouseMove(px, py, held, button) => {

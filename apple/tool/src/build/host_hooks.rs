@@ -11,6 +11,7 @@ impl SwiftHooks {
         self.control_focus = reloadable || selection::keyboard_controls(plan, false);
         self.control_events = reloadable || selection::control_events(plan);
         self.choice_keys = reloadable || selection::choice_keys(plan);
+        self.window_choices = reloadable || exact_core_link::window_choices(plan);
         self.toolbar_keys = self.control_focus && (reloadable || selection::page_toolbars(plan));
         self.grid_keys =
             self.choice_keys || self.control_focus && selection::may_have_role(plan, &["grid"]);
@@ -114,6 +115,7 @@ extension FocusGroup {
             } else {
                 *header += selection::CHOICE_HEADER;
             }
+            writeln!(swift, "let windowChoices = {}", self.window_choices).unwrap();
             files.swift(true, "scene/ChoiceKeys");
             files.swift(true, "keyboard/ChoiceCommands");
         }
@@ -219,20 +221,6 @@ extension FocusGroup {
             DeliveryHooks::Account { script } => script,
             DeliveryHooks::View | DeliveryHooks::Origin => self.ibex_carrier,
         }
-    }
-
-    pub(in crate::build) fn link_script_sources(
-        &self,
-        dir: &std::path::Path,
-        registry: &mut String,
-    ) -> Result<(), String> {
-        let native = if self.app_code {
-            crate::build::app_code::sources(dir)?.join(" ")
-        } else {
-            String::new()
-        };
-        writeln!(registry, "private let deliveryNativeSources = {native:?}").unwrap();
-        Ok(())
     }
 
     pub(super) fn emit_host_hooks(&self, out: &mut String) {

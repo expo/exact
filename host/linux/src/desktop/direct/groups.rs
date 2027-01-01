@@ -2,7 +2,7 @@
 
 use super::interaction::{END, HOME};
 use super::*;
-use exact_scene::choices::Choice;
+use crate::focus_group::Move;
 use std::collections::HashSet;
 
 /// The `KeyboardEvent.key` of a key without a letter.
@@ -14,6 +14,8 @@ fn named(symbol: u32) -> Option<&'static str> {
         0xff53 => "ArrowRight",
         0xff54 => "ArrowDown",
         END => "End",
+        0xff55 => "PageUp",
+        0xff56 => "PageDown",
         0xff0d | 0xff8d => "Enter",
         _ => return None,
     })
@@ -96,15 +98,27 @@ impl Model {
             return false;
         };
         let stops = recovery::read_direct(&self.frame.controls, owner).stops;
+        let owner = owner.target;
+        if let Some((text, typing)) = items.window_key(node(focused), key, k.shift, &mut self.typed)
+        {
+            self.keyboard_focus = true;
+            let _ = self.input.send(Action::Choice(focused, text, typing, None));
+            return true;
+        }
         let at = stops.iter().map(|&t| node(t));
         let choice = items.press(at, node(focused), key, k.shift, &mut self.typed);
         let next = match choice {
-            Choice::Ignore => return false,
-            Choice::Focus(next) => stops.iter().find(|t| t.node == next),
+            Move::Ignore => return false,
+            Move::Focus(next) => stops.iter().find(|t| t.node == next),
             // A key that stays down opens a branch once.
-            Choice::Press if repeat => None,
-            Choice::Press => {
+            Move::Press if repeat => None,
+            Move::Press => {
                 self.activate(Hit::Control(focused));
+                None
+            }
+            Move::Reach(stops, reach) => {
+                let reach = Action::Reach(owner, focused.node, stops, reach);
+                let _ = self.input.send(reach);
                 None
             }
         };
