@@ -2,8 +2,9 @@ import AppKit
 import ExactNotifications
 import UserNotifications
 
-@MainActor func receiveMacClicks(_ app: ExactMacAppDelegate) {
+@discardableResult @MainActor func receiveMacClicks(_ app: ExactMacAppDelegate) -> Bool {
   UNUserNotificationCenter.current().delegate = app
+  return true
 }
 
 private func reminderClick(_: some NSObject) -> (@MainActor @Sendable (NSObject, Bool) -> Void)? {
@@ -27,7 +28,9 @@ extension ExactMacAppDelegate: UNUserNotificationCenterDelegate {
           startIfNeeded(at: path)
         } else {
           openMacProtocol(self, path)
-          if !macosHasMultiWindow, let hidden = keptWindow.window { showMacWindow(hidden) }
+          if !macosUsesOrigin, !macosHasMultiWindow, let hidden = keptWindow.window {
+            showMacWindow(hidden)
+          }
         }
       }
     }

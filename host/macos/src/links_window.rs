@@ -268,15 +268,25 @@ let macProtocolWindow = exact_origin_view_protocol_window
 @MainActor func protocolEpoch(_ view: SessionView) -> UInt64 {
   view.session.map { macProtocolEpoch($0) } ?? 0
 }
-@MainActor func openMacProtocol(_ app: ExactMacAppDelegate, _ route: String) {
-  let registry = app.windowRegistryStorage as? MacWindowRegistry
-  guard let view = app.sessionView ?? registry?.protocolCandidates(epoch: 0).first else { return }
-  if let session = view.session {
-    routeMacWindow(app, route, session)
-  } else {
-    // The first window owns the launch until the store creates the shared app.
-    view.protocolOpens.receive(route, view, 0)
+private typealias MacOriginRoutes = [String]
+private extension MacOriginWindows {
+  func open(_ app: ExactMacAppDelegate, _ route: String) {
+    if opening {
+      routes.append(route)
+    } else if let session = live.first(where: { $0.session != nil })?.session {
+      routeMacWindow(app, route, session)
+    }
   }
+
+  func finishRoutes() {
+    guard !routes.isEmpty, let app = NSApp.delegate as? ExactMacAppDelegate else { return }
+    let waiting = routes
+    routes = []
+    for route in waiting { open(app, route) }
+  }
+}
+@MainActor func openMacProtocol(_ app: ExactMacAppDelegate, _ route: String) {
+  MacOriginWindows.current(app)?.open(app, route)
 }
 "# } else { r#"@MainActor func protocolEpoch(_ view: SessionView) -> UInt64 { 0 }
 @MainActor func openMacProtocol(_ app: ExactMacAppDelegate, _ route: String) {
@@ -430,6 +440,11 @@ let macProtocolWindow = exact_origin_view_protocol_window
                  uint32_t exact_origin_view_take_window_intent(void *, const uint8_t **, size_t *, const uint8_t **, size_t *, bool *, uint64_t *);\n",
             );
             swift.push_str("let exact_session_url = exact_origin_view_url\n");
+            swift_sources!(swift; !routes => [r#"private struct MacOriginRoutes {}
+private extension MacOriginWindows {
+  @inline(__always) func finishRoutes() {}
+}
+"#]);
             swift.push_str(include_str!("../swift/OriginWindows.swift"));
         }
         "exact_origin_view_take_window_intent"

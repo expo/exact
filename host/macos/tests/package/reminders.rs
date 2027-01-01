@@ -18,6 +18,7 @@ fn a_room_reminder_opens_its_route_during_use_and_on_relaunch() {
         "app": {"id": "org.example.roomreminder", "name": "Rooms"},
         "packages": ["@exact/notifications"],
         "grants": ["notifications.deliver"],
+        "host": {"macos": {"window": {"keepRunning": true}}},
         "launch": ["double"]
     });
     fs::write(app.join("app.json"), manifest.to_string()).unwrap();
@@ -79,20 +80,60 @@ fn a_room_reminder_needs_its_grant_and_the_mac_provider() {
         .replace("use scheduleLocal", "use scheduleLocal, notificationclick, NotificationEvent")
         .replace("component App:", "component App:\n  state selected = \"\"\n  action receive(e: NotificationEvent):\n    selected = e.id")
         .replace("main width=", "main notificationclick=receive width=");
-    fs::write(&entry, listener).unwrap();
-    let error = exact_macos::build::compile_app_plan(dir.path())
-        .err()
-        .unwrap();
-    assert!(
-        error.contains("notificationclick") && error.contains("tapUrl"),
-        "{error}"
-    );
+    for (event, remedy) in [
+        ("notificationclick", "tapUrl"),
+        ("notificationshow", "standalone app"),
+    ] {
+        fs::write(&entry, listener.replace("notificationclick", event)).unwrap();
+        let error = exact_macos::build::compile_app_plan(dir.path())
+            .err()
+            .unwrap();
+        assert!(
+            error.contains(&format!("Remove {event} from the macOS collection"))
+                && error.contains(remedy),
+            "{error}"
+        );
+    }
     fs::write(&entry, include_str!("rooms.contract")).unwrap();
     manifest(&[]);
     let error = exact_macos::build::compile_app_plan(dir.path())
         .err()
         .unwrap();
     assert!(error.contains("notifications.deliver"), "{error}");
+}
+
+#[test]
+fn account_collection_refuses_reminders_and_spotlight_at_build() {
+    let dir = tempfile::tempdir().unwrap();
+    let entry = dir.path().join("app.contract");
+    let mut manifest: serde_json::Value =
+        serde_json::from_str(include_str!("../../../../apps/notes/release/app.json")).unwrap();
+    let notes = include_str!("../../../../apps/notes/release/app.contract");
+    let reminder = format!("use scheduleLocal from \"@exact/notifications\"\n{notes}").replace(
+        "  action signOut:",
+        "  action signOut:\n    scheduleLocal(id=\"review\", title=\"Review\", daily=\"08:30\")",
+    );
+    for (source, package, grant, name) in [
+        (notes, None, "app.spotlight", "app.spotlight"),
+        (
+            reminder.as_str(),
+            Some("@exact/notifications"),
+            "notifications.deliver",
+            "scheduleLocal",
+        ),
+    ] {
+        manifest["packages"] = serde_json::json!(package.as_slice());
+        manifest["grants"] = serde_json::json!([grant]);
+        fs::write(dir.path().join("app.json"), manifest.to_string()).unwrap();
+        fs::write(&entry, source).unwrap();
+        let contract::PortCompiled::Collection(compiled) =
+            contract::compile_path_ported_for_target(&entry, "macos").unwrap()
+        else {
+            panic!()
+        };
+        let error = exact_macos::admit::admit_collection(&compiled).unwrap_err();
+        assert!(error.contains(name) && error.contains("account"), "{error}");
+    }
 }
 
 #[test]

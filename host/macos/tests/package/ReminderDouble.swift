@@ -38,10 +38,22 @@ private final class ReminderDouble: NSObject {
   init(_ request: UNNotificationRequest) { self.request = request }
 
   static func deliver(_ request: UNNotificationRequest) {
-    let center = UNUserNotificationCenter.current()
-    let response = unsafeBitCast(ReminderDouble(request), to: UNNotificationResponse.self)
-    center.delegate!.userNotificationCenter!(
-      center, didReceive: response, withCompletionHandler: {})
+    Task { @MainActor in
+      let app = NSApp.delegate as! ExactMacAppDelegate
+      let view = app.sessionView!
+      view.window!.performClose(nil)
+      precondition(app.keptWindow.active && app.sessionView === view)
+      precondition(!app.applicationShouldTerminateAfterLastWindowClosed(NSApp))
+      let center = UNUserNotificationCenter.current()
+      let response = unsafeBitCast(ReminderDouble(request), to: UNNotificationResponse.self)
+      center.delegate!.userNotificationCenter!(center, didReceive: response) {
+        MainActor.assumeIsolated {
+          let opened = view.testIds.values.contains("opened-general")
+          precondition(app.keptWindow.active == !opened)
+          precondition(app.keptWindow.restores == (opened ? 1 : 0))
+        }
+      }
+    }
   }
 
   @objc func add(_ request: UNNotificationRequest, completion: (Error?) -> Void) {

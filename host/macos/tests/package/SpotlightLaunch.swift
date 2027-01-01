@@ -19,11 +19,13 @@ enum DoubleLaunch: ExactLaunchPart {
           try! await Task.sleep(for: .milliseconds(50))
         }
       }
-      @MainActor func select(_ title: String, in session: UInt64) async {
+      @MainActor func lookup(_ title: String) -> String {
         let results = try! FileManager.default.contentsOfDirectory(atPath: index.path)
-        let id = results.first {
+        return results.first {
           try! String(contentsOf: index.appendingPathComponent($0), encoding: .utf8) == title
         }!
+      }
+      @MainActor func select(_ id: String, in session: UInt64) async {
         let activity = NSUserActivity(activityType: CSSearchableItemActionType)
         activity.userInfo = [CSSearchableItemActivityIdentifier: id]
         precondition(app.application(NSApp, continue: activity) { _ in fatalError() })
@@ -31,7 +33,11 @@ enum DoubleLaunch: ExactLaunchPart {
           let view = registry.findWindow(sessionId: session, targetId: nil)?.sessionView
           return view?.testIds.values.contains("opened-\(id)") == true
         }
+        let view = registry.findWindow(sessionId: session, targetId: nil)!.sessionView!
+        precondition(view.sessionError().isEmpty)
       }
+      // A route can arrive between creating the list window and opening its store.
+      await select("general", in: 2)
       await until("add") { home.testIds.values.contains("add") }
       press("add")
       for id in ["general", "random"] {
@@ -41,15 +47,20 @@ enum DoubleLaunch: ExactLaunchPart {
           FileManager.default.fileExists(atPath: index.appendingPathComponent(id).path)
         }
       }
-      await select("General", in: 2)
-      await select("Random", in: 3)
-      await select("General", in: 2)
+      await select(lookup("General"), in: 2)
+      await select(lookup("Random"), in: 3)
+      await select(lookup("General"), in: 2)
       precondition(registry.liveCount == 3)
       press("remove-general")
       await until("removal") {
         !home.testIds.values.contains("publish-general")
           && (try? FileManager.default.contentsOfDirectory(atPath: index.path)) == ["random"]
       }
+      registry.findWindow(sessionId: 3, targetId: nil)!.close()
+      home.window!.close()
+      precondition(app.sessionView == nil && registry.liveCount == 1)
+      await select(lookup("Random"), in: 4)
+      precondition(registry.liveCount == 2)
       print("reused")
       exit(0)
     }

@@ -119,7 +119,7 @@ action remind(r: Room):
   scheduleLocal(id=r.id, title=r.title, daily="08:30", requestPermission=true, tapUrl=path("room", r.id))
 ```
 
-A click can launch the app. For a separate detail window, declare `room "/rooms/:id" window=reuse Detail`. Selecting the same room again brings that window forward. If the room is gone, offer a link back to the list. Use the same key with `cancelLocal(id=r.id)` when the reminder is no longer needed.
+If the click arrives before the first window opens, that window starts at the room. To keep an open list in its own window, declare `room "/rooms/:id" window=reuse Detail`. A click then opens a detail window or brings the window for that room forward. If the room is gone, offer a link back to the list. Use the same key with `cancelLocal(id=r.id)` when the reminder is no longer needed.
 
 To read the clipboard, copy HTML, links or PNGs, use `clipboardKinds`, schedule or cancel reminders, or record audio on iOS, leave out Canvas drawers in `data/`. To do any of these with `surfaces` or `worlds` on iOS or macOS, build the app [from an Exact checkout](platforms/ios.md#link-the-whole-app-from-a-checkout).
 
