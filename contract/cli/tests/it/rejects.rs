@@ -222,6 +222,7 @@ const NOT_DIAGNOSTICS: &[&str] = &[
     "aria-controls",
     "background-color",
     "button-context",
+    "check-calls-apart", // Starts another compile, and is never shown.
     "forma-check",
     "forma-dtcg",
     "module-schema",

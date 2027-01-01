@@ -344,6 +344,9 @@ pub struct VNextSyntax {
     /// Keep the frame of a component that a call gives a key, also where its body loses a style
     /// of the caller. Set for a page that is refused otherwise.
     pub keep_keyed_calls: bool,
+    /// Expand each call for the checks ([`crate::inline::Shared`]). Set for a page with a finding
+    /// that could be needed at several calls.
+    pub expand_all_calls: bool,
     /// Limits shared only by copies of this loaded program.
     pub budget: Option<crate::budget::Budget>,
 }
@@ -793,7 +796,8 @@ impl crate::File {
         Some(self.bind_data(default.clone(), None))
     }
 
-    pub(crate) fn shadows_data(&self, c: &Component, name: &str) -> bool {
+    /// Whether a component member or visible route slot hides file data of this name.
+    pub fn shadows_data(&self, c: &Component, name: &str) -> bool {
         crate::members::declared(c).any(|(n, ..)| n == name)
             || self.routes.as_ref().is_some_and(|routes| {
                 let root = self
