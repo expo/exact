@@ -904,7 +904,7 @@ A placeholder colour can follow state, such as `color=(invalid ? "#bc002d" : "#6
 
 This app passes `exact check` on the web, iOS, Android and macOS. Linux refuses `::selection`.
 
-Give a search hint a fixed size while the entered text follows the reader’s body size. Here the hint stays at 16 points on iOS and macOS, 16dp on Android and 16px on Linux and the web. Clear the field to see the hint again. Omit the size to use the editor’s font size.
+Give a search hint a fixed size while the entered text follows the reader’s body size. Here the hint stays at 16 points on iOS and macOS, 16dp on Android and 16px on Linux and the web. The field’s `letter-spacing` applies to both the hint and the entered text. Clear the field to see the hint again. Omit the size to use the editor’s font size.
 
 ```contract
 component App:
@@ -912,7 +912,7 @@ component App:
   action change(value: string):
     query = value
   view:
-    input value=query input=change placeholder="Search by title or author" aria-label="Search" font="-exact-body":
+    input value=query input=change placeholder="Search by title or author" aria-label="Search" font="-exact-body" letter-spacing=1:
       ::placeholder:
         font-size=16
 ```
@@ -1083,12 +1083,14 @@ The web, iOS, macOS, Android and Linux draw the colour. On Linux, the line is as
 component Terms:
   view:
     column padding=16:
-      text "Read the terms" font-size=20 text-decoration="underline" text-underline-offset="4px"
+      text "Read the terms" font-size=20 line-height=1.6 text-decoration="underline #245c46" text-underline-offset="4px"
 ```
 
-The offset is the distance from the baseline of the letters to the top of the line. `auto`, the default, leaves the line where the font puts it. An inner `text` inherits the offset for an underline of its own, and a strike does not move. The web and Android draw the offset. `exact check` refuses it on iOS, macOS, Linux and Windows. Omit it there, and the line stays where the font puts it.
+The offset is the distance from the baseline of the letters to the top of the line. `auto`, the default, leaves the line where the font puts it. An inner `text` inherits the offset for an underline of its own, and a strike does not move. The web, iOS, macOS and Android draw the offset on each line when text wraps. `exact check` refuses it on Linux and Windows. Omit it there, and the line stays where the font puts it.
 
-Android draws one underline for each run of letters. Where an inner `text` has an underline of its own inside an underlined `text`, the web draws both lines, and Android draws the inner one. An offset cannot read `env()` on Android, and `exact check` refuses it there.
+Give the line room below the letters with `line-height`, as in the example. On iOS a native button keeps the font’s placement for an underline it gets from a surrounding element. On macOS a native push button omits that underline. For a custom distance on either host, put the decoration and offset on the button itself and omit `buttonStyle` and `appearance="auto"`.
+
+On iOS, macOS and Android each run of letters has one underline. Where an inner `text` has an underline of its own inside an underlined `text`, these hosts draw the inner one. The web draws both. On the three native hosts, `exact check` refuses an offset that reads `env()`.
 
 On Android, a line with its own colour or offset casts no blurred `text-shadow` when the text wraps. The letters keep their shadow.
 

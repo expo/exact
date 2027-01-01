@@ -473,6 +473,15 @@ component Page
             .filter(|k| support::keys().any(|name| name == k.as_str()))
             .cloned(),
     );
+    let peers = contract::compile(
+        "routes nav:\n  tab feed \"/\"\n    newest \"/new\" peer\ncomponent App:\n  view:\n    main:\n      outlet\ncomponent Feed:\n  view:\n    text \"Feed\"\n",
+    )
+    .unwrap();
+    let peers = DYNAMIC.admit(&peers).unwrap();
+    assert!(peers.missing.is_empty(), "{:?}", peers.missing);
+    let peer = "routes.presentation.peer";
+    assert_eq!(peers.used.get(peer), Some(&1));
+    keys.insert(peer.into());
     let poll_src = r#"
 type Reading = {
   timestamp: number,
@@ -832,7 +841,7 @@ component App:
             assert!(expected.insert("table.sounds".into()));
         }
         assert!(lookup("style.text_decoration_color").is_some());
-        let offset = matches!(host, AdmissionHost::AndroidCanvas | AdmissionHost::Portable);
+        let offset = apple_canvas || host == AdmissionHost::Portable;
         assert_eq!(lookup("style.text_underline_offset").is_some(), offset);
         assert!(offset || expected.remove("style.text_underline_offset"));
         let start = "style.animation_start_time";

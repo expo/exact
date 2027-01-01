@@ -73,6 +73,7 @@ macro_rules! selection_flags {
             pub archive_plan: CoreArchivePlan,
             release_links: Option<Result<String, crate::MacosAdmissionRefusal>>,
             pub(crate) account: Option<exact_apple_tool::build::account_origin::Account>,
+            pub(crate) picture_cache: Option<exact_apple_tool::build::images::PictureCache>,
             pub(crate) workspace_columns: Vec<String>,
             pub(crate) workspace_save: Option<String>,
             pub(crate) sound_files: Vec<String>,
@@ -173,6 +174,7 @@ macro_rules! selection_flags {
                     reader_scrolls: crate::reader::listeners($plan, Scroll),
                     sound_files: exact_apple_tool::build::sounds::files($plan),
                     worker_font_weights: worker_font_weights($plan),
+                    picture_cache: $config.picture_cache.clone(),
                     launch: $config.launch.clone(),
                     tooltip_delays: $config.tooltip_delays,
                     world_selector: exact_apple_tool::build::world_surface_selector($plan, default_world),
@@ -397,6 +399,7 @@ selection_flags! {
         lossless_changes: true from exact_core_plan::lossless_changes(plan),
         shared_streams: true from exact_core_plan::shares_streams(plan),
         app_module_views: false from local_views,
+        native_measure: false,
         account_windows: false,
         wakelock: false from exact_core_plan::wakelock_required(plan),
         sounds: true from exact_core_plan::sounds_required(plan),
@@ -474,6 +477,7 @@ selection_flags! {
         share_html: true from selection::share_html_required(plan),
         share_preview: true from exact_core_plan::share_preview_required(plan),
         forget: true from exact_core_plan::calls_command(plan, exact_plan::FORGET),
+        picture_cache: false from config.picture_cache.is_some(),
         root_settings: true from plan.root_settings_required(),
         restoration_state: true from plan.has_restoration_state(),
         kept_mutations: true from plan.has_kept_mutations(),
@@ -791,6 +795,7 @@ selection_flags! {
         text_decorations: false from selection::text_decorations(plan),
         inline_paragraphs: true derived(base.archive_plan.markdown_runs || base.text_decorations || selection::inline_paragraphs(plan)),
         inline_pills: true => "macosHasInlinePills" from selection::appkit::inline_pills(plan),
+        underline_offset: true from exact_apple_tool::build::text_language::underline_offset(plan),
         run_room: true from exact_core_plan::pads_runs(plan),
         run_symbol: true from exact_core_plan::symbol_runs(plan),
         transform: true [hint],
@@ -1017,6 +1022,7 @@ pub(crate) fn swift_conditions(selected: &SelectedPlan) -> impl Iterator<Item = 
     let shown = selected.captured.is_some_and(|c| c.shown);
     [
         (shown, "CAPTURED_SHOWN"),
+        (selected.picture_cache.is_some(), "KEPT_PICTURES"),
         (selected.exits, "MAC_EXITS"),
         (selected.cancel_close && selected.transport, "MAC_QUIT_HTTP"),
         (selected.archive_plan.reader_fetch, "READER_ILLUSTRATIONS"),
@@ -1278,7 +1284,6 @@ pub(crate) fn select_with_modules(
     s.archive_plan.mac_presenter_title = !matches!(session, Session::Origin | Session::Account)
         && s.nav_chrome
         && s.native_hints
-        && s.clear_bars
         && s.document_head
         && crate::links_optional::route_toolbars(&s);
     let piece = match s.captured {
