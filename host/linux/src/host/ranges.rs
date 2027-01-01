@@ -2,6 +2,7 @@
 use super::{Calls, Host, Http};
 use crate::paint::{field_content, field_value, View};
 use crate::{font, Rect};
+use exact_core_engine::EditorCommand;
 use exact_scene::{flag, text::WhiteSpace, Kind};
 use std::collections::HashMap;
 use std::ops::Range;
@@ -216,9 +217,21 @@ impl<
         });
     }
 
-    /// The app selects text in the focused `field`, and the editor will scroll to this end of it.
-    pub(super) fn field_selected(&mut self, field: u32, caret: usize) {
-        self.tell(field, |scrolled| scrolled.caret = Some(caret));
+    /// The editor will scroll to text that the app selects in the focused `field`. A popover that
+    /// the same action opens can point at it.
+    pub(super) fn field_commanded(&mut self, field: u32, command: &EditorCommand) {
+        let &EditorCommand::Range {
+            offsets: [start, end],
+            backward,
+            ..
+        } = command
+        else {
+            return;
+        };
+        if self.editable(field) {
+            let caret = if backward { start } else { end } as usize;
+            self.tell(field, |scrolled| scrolled.caret = Some(caret));
+        }
     }
 
     /// Drop what is known of each field that is not `mounted`.
