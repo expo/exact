@@ -106,9 +106,26 @@ fn build_with_products(
                 )
             })?;
         extensions::check(app_dir, &manifest, id, options.simulator, Some(supplied))?
+    } else if !supplied.is_empty() {
+        return Err(Failure::check(
+            "Declare host.ios.extensions or remove --extension-product.",
+        ));
     } else {
         Vec::new()
     };
+    match &action {
+        BuildAction::LinkPath { out: Some(out), .. }
+        | BuildAction::LinkPathWithDsym { out, .. }
+        | BuildAction::SignPath { out, .. } => extensions::check_output(out, &products)?,
+        _ => {}
+    }
+    if let BuildAction::LinkPathWithDsym { out, .. }
+    | BuildAction::SignPath {
+        out, dsym: true, ..
+    } = &action
+    {
+        let _ = fs::remove_dir_all(out.join("App.app.dSYM"));
+    }
     own.select_companions(&action, &manifest)?;
     if own.watch.is_some() {
         watch::require_target(options.simulator)?;

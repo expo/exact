@@ -58,9 +58,10 @@ pub struct Compiled {
     pub(super) id: String,
     pub(super) executable: String,
     info: Value,
+    binary_digest: [u8; 32],
 }
 
-fn inspect(path: &Path, simulator: bool) -> Result<(String, String, Value)> {
+fn inspect(path: &Path, simulator: bool) -> Result<(String, String, Value, [u8; 32])> {
     plain_files(path, None, &mut Sha256::new())?;
     let bytes = read_no_follow(&path.join("Info.plist")).map_err(|e| e.to_string())?;
     let info = Value::from_reader(std::io::Cursor::new(bytes))
@@ -86,7 +87,12 @@ fn inspect(path: &Path, simulator: bool) -> Result<(String, String, Value)> {
     }
     macho::verify_ios_extension(&binary, executable, simulator)
         .map_err(|error| error.to_string())?;
-    Ok((id.to_owned(), executable.to_owned(), info))
+    Ok((
+        id.to_owned(),
+        executable.to_owned(),
+        info,
+        Sha256::digest(binary).into(),
+    ))
 }
 
 /// A source check passes None to validate named IDs before their products exist.
@@ -190,7 +196,7 @@ pub fn check(
                 "Another extension uses {file}. Rename the product."
             )));
         }
-        let (id, executable, info) =
+        let (id, executable, info, binary_digest) =
             inspect(&path, simulator).map_err(|e| problem(e.to_string()))?;
         if let Some(required) = expected {
             if required != id {
@@ -205,6 +211,7 @@ pub fn check(
             id,
             executable,
             info,
+            binary_digest,
         });
     }
     if let Some(id) = supplied.keys().next() {
@@ -641,6 +648,36 @@ impl Bundles {
     }
 }
 
+/// Resolve aliases before creating the output or its lock file.
+pub(super) fn check_output(out: &Path, products: &[Compiled]) -> Result<()> {
+    if products.is_empty() {
+        return Ok(());
+    }
+    let absolute = std::path::absolute(out)?;
+    let mut ancestor = absolute.as_path();
+    let resolved = loop {
+        match ancestor.canonicalize() {
+            Ok(path) => break path,
+            Err(e)
+                if e.kind() == std::io::ErrorKind::NotFound && ancestor.file_name().is_some() =>
+            {
+                ancestor = ancestor.parent().unwrap();
+            }
+            Err(e) => return Err(e.into()),
+        }
+    };
+    for product in products {
+        let input = product.root.join(&product.name).canonicalize()?;
+        if resolved.starts_with(&input) || (ancestor == absolute && input.starts_with(&resolved)) {
+            return Err(Failure::check(format!(
+                "Choose an output directory separate from {}.",
+                product.name
+            )));
+        }
+    }
+    Ok(())
+}
+
 fn copy_product(root: &Path, name: &str, to: &Path) -> Result<String> {
     let from = join_confined(root, name).map_err(|e| e.to_string())?;
     fs::create_dir(to)?;
@@ -661,13 +698,18 @@ pub(super) struct Receipt {
 pub(super) type Staged = BTreeMap<PathBuf, Receipt>;
 
 pub(super) fn package(bundle: &Path, products: &[Compiled], simulator: bool) -> Result<Staged> {
+    check_output(bundle, products)?;
     let mut staged = Staged::new();
     for product in products {
         let to = bundle.join(&product.path);
         fs::create_dir_all(to.parent().unwrap())?;
         let sha256 = copy_product(&product.root, &product.name, &to)?;
-        let (id, executable, info) = inspect(&to, simulator)?;
-        if id != product.id || executable != product.executable || info != product.info {
+        let (id, executable, info, binary_digest) = inspect(&to, simulator)?;
+        if id != product.id
+            || executable != product.executable
+            || info != product.info
+            || binary_digest != product.binary_digest
+        {
             return Err(Failure::check(format!(
                 "{} changed during the build. Rebuild with a stable product.",
                 product.name

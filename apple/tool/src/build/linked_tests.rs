@@ -437,3 +437,34 @@ fn unchanged_transport_code_compiles_to_the_same_archive() {
         .map(|()| fs::read(transport::archive(dir.path(), &sdk, triple, true).unwrap()).unwrap());
     assert!(first == second);
 }
+
+#[test]
+fn restoring_a_link_keeps_only_the_current_extension() -> Result<()> {
+    let temp = tempfile::tempdir()?;
+    let first = slot(temp.path(), "first");
+    let path = PathBuf::from("PlugIns/Keyboard.appex");
+    let products = extensions::Staged::from([(
+        path.clone(),
+        extensions::Receipt {
+            id: "org.example.editor.keyboard".into(),
+            sha256: "first".into(),
+        },
+    )]);
+    fs::create_dir_all(first.stage.join(&path))?;
+    fs::write(first.stage.join(path.join("dictionary")), "first")?;
+    let staged = files(&first.stage, &products)?;
+    assert_eq!(staged, digests(&[("app.plan", "first")]));
+    fs::write(first.stage.join("App"), "linked")?;
+    fs::write(&first.map, "map")?;
+    first.record(Digests::new(), &staged, &products)?;
+    fs::rename(first.stage, first.published)?;
+    let next = slot(temp.path(), "next");
+    let keys = next.stage.join("PlugIns/Keys.appex");
+    fs::create_dir_all(&keys)?;
+    fs::write(keys.join("dictionary"), "second")?;
+    assert_eq!(next.restore(&Ok(Digests::new()))?, None);
+    assert!(!next.stage.join(path).exists());
+    assert_eq!(fs::read_to_string(keys.join("dictionary"))?, "second");
+    assert_eq!(fs::read_to_string(next.stage.join("App"))?, "linked");
+    Ok(())
+}

@@ -140,6 +140,12 @@ fn keyboard_product_matches_the_sdk_and_keeps_its_resources() -> Result<()> {
         ))
     };
     let out = product.bundle.parent().unwrap();
+    let nested = keyboard.join("out");
+    let error = assemble(&nested).unwrap_err().to_string();
+    assert!(
+        error.contains("output directory") && !nested.exists(),
+        "{error}"
+    );
     let (dictionary, before) = assemble(out)?;
     fs::File::options()
         .write(true)
@@ -303,8 +309,44 @@ fn packaging_rechecks_metadata_and_hashes_resources() -> Result<()> {
     let before = stage("first")?;
     fs::write(&dictionary, "two")?;
     assert_ne!(before, stage("second")?);
+    let mut replacement = bytes.clone();
+    replacement[44] = 1;
+    fs::write(keyboard.join("Keyboard"), replacement)?;
+    let error = stage("replaced").unwrap_err().to_string();
+    assert!(error.contains("changed during the build"), "{error}");
+    assert!(stage("Keyboard.appex/out").is_err());
+    assert!(!keyboard.join("out").exists());
+    fs::write(keyboard.join("Keyboard"), bytes)?;
     fs::write(plist, info.replace("keyboard-service", "other-service"))?;
     let error = stage("changed").unwrap_err().to_string();
     assert!(error.contains("changed during the build"), "{error}");
+    Ok(())
+}
+
+#[test]
+fn builder_rejects_a_product_after_its_declaration_is_removed() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let source = dir.path().join("app.contract");
+    fs::write(
+        dir.path().join("app.json"),
+        r#"{"app":{"name":"Editor","id":"org.example.editor"}}"#,
+    )?;
+    let error = build_with_products(
+        Options::development(true),
+        ("keyboard", &source),
+        true,
+        false,
+        None,
+        BuildAction::LinkPath {
+            core: true,
+            out: Some(dir.path()),
+        },
+        None,
+        &["org.example.editor.keyboard=/abs/Keyboard.appex".into()],
+    )
+    .err()
+    .unwrap()
+    .to_string();
+    assert!(error.contains("--extension-product"), "{error}");
     Ok(())
 }

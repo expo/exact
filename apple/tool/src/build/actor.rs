@@ -156,9 +156,6 @@ pub fn link(
     let signer =
         |app: &Entitlements, extensions| prepare(&out, app, extensions).map_err(signing_error);
     let raw_dsym = out.join("App.app.dSYM");
-    if wants_package && raw_dsym.exists() {
-        let _ = std::fs::remove_dir_all(&raw_dsym);
-    }
     let action = if signing {
         BuildAction::SignPath {
             out: &out,
