@@ -82,13 +82,16 @@ fn seeded_a_painted_hint_has_its_size_on_the_baseline_of_the_text() {
             let case = format!("{size}px text, hint {i}: {empty:?} {filled:?}");
             let (hint, text) = (empty[0].expect(&case), filled[1].expect(&case));
             assert_eq!(hint[1], text[1], "{case}");
-            assert!(hint[0] >= border, "{case}");
             assert_eq!(filled[0], None, "{case}");
             assert_eq!(cleared, empty, "{case}");
             tops.push((hint[0], empty[2]));
         }
         // Each caret is that of the field whose hint has no size of its own.
         assert!(tops.iter().all(|top| top.1 == tops[0].1), "{tops:?}");
+        if border != 0 {
+            // It reaches through the padding, as far as the border.
+            assert_eq!(tops[4].0, border, "{tops:?}");
+        }
         // A larger hint starts higher, by about 0.73 of the difference in size.
         for (at, from) in [(2, 1), (3, 2), (4, 3)] {
             assert!(tops[at].0 < tops[from].0, "{size}: {tops:?}");
