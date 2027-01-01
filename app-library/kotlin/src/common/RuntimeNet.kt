@@ -252,7 +252,7 @@ internal class NetRuntime(private val rt: Runtime) {
         if (st.done) return null
         rt.checkNotCancelled(callId)
         askHttpRead(reqId, st)
-        return rt.awaitIn(st.chunkWaiters, callId)
+        return rt.awaitItem(st.chunkWaiters, st.chunks, callId)
     }
 
     suspend fun httpSendBody(callId: Long, up: UploadChannelState, data: ByteArray) {
@@ -384,7 +384,7 @@ internal class NetRuntime(private val rt: Runtime) {
     suspend fun nextTransferEvent(callId: Long, subId: Long): Http.TransferEvent? {
         rt.ensureTurnThread()
         val sub = transferSubs[subId] ?: return null
-        return sub.queue.removeFirstOrNull() ?: rt.awaitIn(sub.waiters, callId)
+        return sub.queue.removeFirstOrNull() ?: rt.awaitItem(sub.waiters, sub.queue, callId)
     }
 
     // --- WebSockets ---
@@ -486,9 +486,7 @@ internal class NetRuntime(private val rt: Runtime) {
         if (st.closed != null) return null
         rt.checkNotCancelled(callId)
         askWsRead(sid, st)
-        val message = rt.awaitIn(st.recvWaiters, callId)
-        if (!st.recvWaiters.isEmpty()) askWsRead(sid, st)
-        return message
+        return rt.awaitItem(st.recvWaiters, st.messages, callId)
     }
 
     suspend fun wsClose(
@@ -799,9 +797,9 @@ internal class NetRuntime(private val rt: Runtime) {
                     if (!st.recvWaiters.give(msg)) st.messages.addLast(msg)
                     return true
                 }
-                if (msgKind != 0) return deliver(msgKind, payload)
-                var at = 0
-                do {
+                if (msgKind != 0 && !deliver(msgKind, payload)) return false
+                var at = if (msgKind == 0) 0 else payload.size
+                while (at < payload.size && st.failed == null) {
                     if (payload.size - at < 5) return false
                     val kind = payload[at++].toInt()
                     var size = 0
@@ -809,7 +807,8 @@ internal class NetRuntime(private val rt: Runtime) {
                     if (size !in 0..(payload.size - at)) return false
                     if (!deliver(kind, payload.copyOfRange(at, at + size))) return false
                     at += size
-                } while (at < payload.size && st.failed == null)
+                }
+                if (!st.recvWaiters.isEmpty()) askWsRead(sid, st)
             }
             true
         }

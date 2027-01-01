@@ -657,9 +657,7 @@ extension Runtime {
     if let err = state.failed { throw err }
     if state.closed != nil { return nil }
     wsRead(socketId: socketId, state: state)
-    let message = try await state.recvWaiters.add().wait()
-    if !state.recvWaiters.isEmpty { wsRead(socketId: socketId, state: state) }
-    return message
+    return try await state.recvWaiters.add().wait()
   }
 
   internal func wsSendClose(
@@ -974,9 +972,9 @@ extension Runtime {
         if !st.recvWaiters.give(msg) { st.messages.append(msg) }
         return true
       }
-      if msgKind != 0 { return deliver(msgKind, payload) }
-      var at = 0
-      repeat {
+      if msgKind != 0 && !deliver(msgKind, payload) { return false }
+      var at = msgKind == 0 ? 0 : payload.count
+      while at < payload.count && st.failed == nil {
         guard payload.count - at >= 5 else { return false }
         let kind = payload[at]
         var size = 0
@@ -986,7 +984,8 @@ extension Runtime {
           return false
         }
         at += size
-      } while at < payload.count && st.failed == nil
+      }
+      if !st.recvWaiters.isEmpty { wsRead(socketId: sid, state: st) }
       return true
 
     case Int32(EXACT_WS_SENT):

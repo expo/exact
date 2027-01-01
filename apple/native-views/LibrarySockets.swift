@@ -338,6 +338,13 @@ final class LibrarySocketsPool: @unchecked Sendable {
         self.closeEntry(entry, code: 1006, reason: "closed before handshake finished", clean: false)
         return
       }
+      // The app reads no more, so what it has not read does not hold back the close.
+      entry.pendingMessages.removeAll()
+      entry.pendingHead = 0
+      if entry.pendingClose != nil {
+        self.deliverMessages(entry)
+        return
+      }
       if entry.closeQueued {
         return
       }
@@ -679,7 +686,7 @@ final class LibrarySocketsPool: @unchecked Sendable {
             protocolClose(entry, code: 1007, reason: "invalid UTF-8 in text frame")
             return
           }
-          entry.pendingMessages.append((kind, payload))
+          if !entry.closeInitiatedByClient { entry.pendingMessages.append((kind, payload)) }
         } else {
           entry.fragKind = kind
           entry.fragBuf = payload
@@ -699,7 +706,7 @@ final class LibrarySocketsPool: @unchecked Sendable {
             protocolClose(entry, code: 1007, reason: "invalid UTF-8 in text message")
             return
           }
-          entry.pendingMessages.append((kind, full))
+          if !entry.closeInitiatedByClient { entry.pendingMessages.append((kind, full)) }
         }
       default:
         protocolClose(entry, code: 1002, reason: "unknown WebSocket data opcode \(opcode)")
@@ -772,7 +779,12 @@ final class LibrarySocketsPool: @unchecked Sendable {
         opcode: 0x8, payload: encodeClosePayload(code: code, reason: reason))
       entry.connection.send(content: frame, completion: .idempotent)
     }
-    closeEntry(entry, code: code, reason: reason, clean: false)
+    // The messages before the faulty frame are still to be read.
+    if entry.unreadPendingCount > 0 {
+      entry.pendingClose = (code, reason, false)
+    } else {
+      closeEntry(entry, code: code, reason: reason, clean: false)
+    }
   }
 
   private func handleTransportError(_ entry: Entry, _ err: NWError) {
