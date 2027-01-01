@@ -32,6 +32,7 @@ name = "desktop_services"
 required-features = ["app-code-services"]
 
 [dependencies]
+exact-kept-store = { path = "../../engine/kept/store" }
 base64 = { version = "0.23", optional = true }
 contract = { path = "../../contract/cli", optional = true, default-features = false }
 exact-painted = { path = "../../painted", optional = true }
@@ -152,7 +153,12 @@ exact-gpu-bake = { path = "../../gpu/bake", optional = true, features = ["vulkan
 exact-gpu-manifest = { path = "../../gpu/manifest", optional = true }
 exact-gpu-painter = { path = "../../gpu/painter", optional = true }
 
+# The crate does not build on Windows, where these tests also run.
+[target.'cfg(unix)'.dev-dependencies]
+exact-auth-door = { path = "../../auth/door" }
+
 [dev-dependencies]
+exact-kept = { path = "../../engine/kept" }
 exact-app = { path = "../../app-library/sdk" }
 exact-canvas = { path = "../../canvas" }
 exact-data-seam = { path = "../../data/seam" }
@@ -231,6 +237,8 @@ full-screen = ["exact-core-engine/full-screen"]
 text-cuts = ["exact-core-engine/text-cuts"]
 # `scrollend` and `scrollsnapchange` once a scroller of a window that paints itself comes to rest.
 scroll-rests = ["pointing", "exact-core-engine/scroll-rests"]
+# `refresh` and `refreshing` in a window that paints itself (LLP 1271.005 D16).
+pull-refresh = ["scroll-rests", "toggles", "exact-core-engine/pull-refresh"]
 # `pointerdown`, `pointermove` and `pointerup` in a window that paints itself (LLP 1271.005 D12).
 windows-cursor = ["pointer-events", "exact-core-engine/windows-cursor"]
 pointer-events = ["pointing", "slider", "exact-core-engine/pointer-events"]
@@ -258,6 +266,8 @@ popover-commands = ["context-menus", "popover-actions", "exact-core-engine/popov
 tray = ["desktop", "status-item", "kept-window", "exact-linux-api/tray"]
 # `orientationType` and `orientationAngle` of `exactViewport()`.
 orientation = ["desktop", "dep:x11rb"]
+# `refresh` and `refreshing` in a GTK window.
+gtk-refresh = ["desktop", "exact-core-engine/pull-refresh", "exact-linux-api/pull-refresh"]
 desktop-audio = ["exact-core-engine/desktop-audio"]
 desktop-video = ["desktop-audio"]
 video-feed = ["desktop-video", "artwork", "exact-core-engine/gtk-video"]
