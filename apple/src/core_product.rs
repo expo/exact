@@ -470,6 +470,20 @@ fn shared_delivery_admits_every_kind_in_the_account_build() {
             .into_iter()
             .map(|row| format!("registry.{row}")))
     );
+
+    use exact_plan::code_links::Archive;
+    let record = exact_apple_tool::build::delivery::LinkedValues::account(&plan, false).unwrap();
+    assert!(record.readers.iter().any(|name| name == "archive.numerals"));
+    for kind in record.readers {
+        let flag = kind.strip_prefix("archive.").unwrap();
+        let code = Archive::parse(&format!("flat+{flag}")).unwrap();
+        assert_eq!(
+            required_links::account_readers(code).collect::<Vec<_>>(),
+            [kind]
+        );
+    }
+    let fixed = Archive::parse("paged+rereads+answers+shared+code-shapes").unwrap();
+    assert_eq!(required_links::account_readers(fixed).next(), None);
 }
 
 #[cfg(all(test, not(exact_core_product)))]

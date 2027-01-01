@@ -185,6 +185,7 @@ pub(crate) fn account_flags(
         swipe_groups => "swipe-groups",
         pointer_capture => "pointer-capture",
         bottom_bar => "bottom-bar",
+        fenced_sends => "fenced-sends",
     }
 }
 

@@ -616,20 +616,3 @@ component App:
         .each_missing_style(&state, |name, _| panic!("missing {name}"))
         .unwrap();
 }
-
-#[test]
-fn account_readers_agree_with_the_archive_switches() {
-    use exact_plan::code_links::Archive;
-    let record = delivery::LinkedValues::account(&app("count == 1"), false).unwrap();
-    assert!(record.readers.iter().any(|name| name == "archive.numerals"));
-    for kind in record.readers {
-        let flag = kind.strip_prefix("archive.").unwrap();
-        let code = Archive::parse(&format!("flat+{flag}")).unwrap();
-        assert_eq!(
-            crate::selection::account_readers(code).collect::<Vec<_>>(),
-            [kind]
-        );
-    }
-    let fixed = Archive::parse("paged+rereads+answers+shared+code-shapes").unwrap();
-    assert_eq!(crate::selection::account_readers(fixed).next(), None);
-}
