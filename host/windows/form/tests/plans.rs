@@ -412,11 +412,11 @@ fn a_placeholder_can_have_its_own_size() {
         r#"{"name":"Mail","app":{"id":"org.example.mail","name":"Mail"},"data":["kind"]}"#,
     )
     .unwrap();
-    let load = |more: &str| {
-        let source = LETTER
+    let sized = |letter: &str, size: u8, more: &str| {
+        let source = letter
             .replace(
                 "        ::placeholder:\n",
-                "        ::placeholder:\n          font-size=12\n",
+                &format!("        ::placeholder:\n          font-size={size}\n"),
             )
             .replace(
                 "aria-label=\"Subject\"",
@@ -429,11 +429,24 @@ fn a_placeholder_can_have_its_own_size() {
         };
         FormPlan::decode(&plan.encode())?.open((640, 480))
     };
-    let page = load("").unwrap().stage().unwrap();
-    let size = |at: usize| page.fields[at].placeholder.as_ref().unwrap().size;
-    assert_eq!((size(0), size(1)), (Some(12), None));
-    let more = load(" data-kind=\"subject\"").err().unwrap();
+    for shown in [12, 16] {
+        let page = sized(LETTER, shown, "").unwrap().stage().unwrap();
+        let size = |at: usize| page.fields[at].placeholder.as_ref().unwrap().size;
+        assert_eq!((size(0), size(1)), (Some(shown), None));
+    }
+    let more = sized(LETTER, 12, " data-kind=\"subject\"").err().unwrap();
     assert!(more.contains("Dataset"), "{more}");
+    // The text of an input has no room above it for larger letters. A textarea moves its hint down.
+    for size in [17, 28] {
+        let large = sized(LETTER, size, "").err().unwrap();
+        assert!(large.contains("at most 16"), "{large}");
+        let area = LETTER.replacen(
+            "      input value=subject",
+            "      textarea value=subject",
+            1,
+        );
+        sized(&area, size, "").unwrap();
+    }
 }
 
 #[test]

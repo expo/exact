@@ -187,7 +187,12 @@ fn seeded_each_field_keeps_its_own_text_while_the_focus_moves() {
 fn the_editor_gets_the_size_of_the_hint_beside_its_own() {
     let folder = tempfile::tempdir().unwrap();
     let path = folder.path().join("app.contract");
-    for (tag, several) in [("input", false), ("textarea", true)] {
+    for (tag, several, height) in [
+        ("input", false, None),
+        ("textarea", true, None),
+        // The hint keeps the line height of a Markdown field.
+        ("textarea markup=\"markdown\"", true, Some(2.1 * 22.)),
+    ] {
         let source = THREE.replace(
             r#"input testId="c" aria-label="C" placeholder="Hint" width=200 height=32"#,
             &format!("{tag} testId=\"c\" aria-label=\"C\" placeholder=\"Hint\" font-size=22 width=200 height=32:\n        ::placeholder:\n          font-size=16"),
@@ -204,6 +209,7 @@ fn the_editor_gets_the_size_of_the_hint_beside_its_own() {
         let active = window.active();
         assert_eq!(active.face.placeholder.unwrap().size, Some(16));
         assert_eq!((active.style.size, active.face.multiline), (22., several));
+        assert_eq!(active.style.line_height, height, "{tag}");
         window.click("a");
         assert_eq!(window.active().style.size, 16.);
     }

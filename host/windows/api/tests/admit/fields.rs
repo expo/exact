@@ -156,6 +156,8 @@ fn a_field_takes_a_hint_size_and_no_other_data() {
     for tag in ["input", "textarea", "input type=\"password\""] {
         assert_eq!(refused(&field(tag, "")), "", "{tag}");
     }
+    let sized = refused(&field("textarea", " field-sizing=\"content\""));
+    assert!(sized.contains("field-sizing"), "{sized}");
     let more = refused(&field("input", " data-kind=\"search\""));
     assert!(more.contains("Dataset"), "{more}");
     for size in ["0", "128", "x"] {
