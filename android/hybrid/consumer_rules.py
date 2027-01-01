@@ -101,6 +101,7 @@ def fits(option, rest):
         [n.replace(".", "/").encode() for n in re.findall(r"(?<!!)@(?!interface\s)([\w$.-]+)", text)]
         for text in (option, members)]
     # A condition also finds inherited members. Other rules do not require the members to exist.
+    qualified = bool(base or on_class or on_members)
     inherits = option.startswith("-if")
     if not inherits and not option.startswith("-keepclasseswith"):
         on_members = []
@@ -109,14 +110,19 @@ def fits(option, rest):
         return (all(n in load(name) for n in on_class)
                 and all(any(n in load(c) for c in (lineage(name) if inherits else [name])) for n in on_members)
                 and (not base or base in supertypes(name)))
-    return test
+    return test, qualified
 
 
-def select(patterns, values, scope):
+def select(patterns, values, scope, users=None, qualified=False):
     """Yield the classes that a list selects. The first pattern that fits a class decides."""
     decided = set()
     for item in map(str.strip, fill(patterns, values).split(",")):
-        for name, held in match(item.lstrip("!"), scope):
+        # A Kotlin library can name callbacks in the app or another dependency.
+        # A bare wildcard (including one in a list) still belongs to the library.
+        pattern = item.lstrip("!")
+        named = re.match(r"[\w$-]+(?:\.|$)", pattern)
+        candidates = users if users is not None and (qualified or named or item.startswith("!")) else scope
+        for name, held in match(pattern, candidates):
             if name not in decided:
                 decided.add(name)
                 if item[0] != "!":
@@ -125,7 +131,7 @@ def select(patterns, values, scope):
         yield from ((name, {}) for name in scope if name not in decided)
 
 
-def resolve(texts, scope):
+def resolve(texts, scope, users=None):
     """Yield the rule with literal class names, once for each set of texts that it refers to."""
     number = itertools.count(1)
 
@@ -145,8 +151,8 @@ def resolve(texts, scope):
         raise ValueError("a reference leads to neither a class name nor a type in the condition")
     conditions = [("", {})]
     if names:
-        test = fits(kind, rest)
-        conditions = [(c, held) for c, held in select(names, {}, scope) if test(c)]
+        test, qualified = fits(kind, rest)
+        conditions = [(c, held) for c, held in select(names, {}, scope, users, qualified) if test(c)]
         if conditions and not used:
             conditions = [(",".join(c for c, _ in conditions), {})]
     total = tried = 0
@@ -162,8 +168,8 @@ def resolve(texts, scope):
             if used - own - values.keys():
                 raise ValueError(ELSEWHERE)
             groups = {}
-            test = fits(head, fill(members, values))
-            for name, more in select(kept, values, scope):
+            test, qualified = fits(head, fill(members, values))
+            for name, more in select(kept, values, scope, users, qualified):
                 if not test(name):
                     continue
                 key = tuple(item for item in more.items() if item[0] in used)
@@ -183,7 +189,7 @@ def resolve(texts, scope):
                 yield MARK.sub(lambda m: m[2], rule).replace("\0", "*")
 
 
-def render(src, graph, paths, provider=None):
+def render(src, graph, paths, provider=None, kotlin_app=False):
     provided = set()
     for path in paths:
         jar = zipfile.ZipFile(path)
@@ -193,7 +199,8 @@ def render(src, graph, paths, provider=None):
             # Exact's glue and modules are compiled with the provider code but belong to the host.
             provided = {n for n in names if not n.startswith(("exact.android.", "exact.modules."))}
 
-    with (src / "consumer.pro").open("x") as out:
+    users = dict.fromkeys(sorted(n for n in files if NAME.fullmatch(n) and n != "module-info")) if kotlin_app else None
+    with (src / "consumer.pro").open("w" if kotlin_app else "x") as out:
         for group in graph["rules"]:
             scope = dict.fromkeys(sorted(provided.union(*(graph["classes"][key] for key in group["scope"]))))
             for name in scope:
@@ -210,7 +217,7 @@ def render(src, graph, paths, provider=None):
                 if condition:
                     texts[2] += "\n"
                 try:
-                    rules = list(dict.fromkeys(resolve(texts, scope)))
+                    rules = list(dict.fromkeys(resolve(texts, scope, users)))
                 except ValueError as error:
                     sys.exit(f"{group['source']}:{line}: {error}. Simplify the rule or choose another library.")
                 if rules:

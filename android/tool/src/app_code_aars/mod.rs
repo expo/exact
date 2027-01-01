@@ -291,7 +291,9 @@ pub fn merge_kotlin_aars(args: &MergeArgs<'_>) -> Result<()> {
         run_cmd(
             Command::new("python3")
                 .args(["-I", "-c", script, "--kotlin"])
-                .arg(&input),
+                .arg(&input)
+                .arg(args.kotlin_work.join("app.jar"))
+                .args(&extra_jars),
             "Read Kotlin consumer rules",
         )?;
         proguard_list.push(out_dir.join("consumer.pro"));
@@ -999,20 +1001,9 @@ fn deduplicate_jar(
             || name.starts_with("META-INF/com.android.tools/")
             || name.starts_with("META-INF/services/")
     };
-    let mut rewrite = false;
-    let mut kept_classes = 0usize;
-    for name in entries.keys() {
-        if embedded(name) {
-            rewrite = true;
-        }
-        if is_dedup_class_entry(name) {
-            if seen.contains(*name) {
-                rewrite = true;
-            } else {
-                kept_classes += 1;
-            }
-        }
-    }
+    let rewrite = entries
+        .keys()
+        .any(|name| embedded(name) || (is_dedup_class_entry(name) && seen.contains(*name)));
     if !rewrite {
         for name in entries.keys() {
             if is_dedup_class_entry(name) {
@@ -1020,9 +1011,6 @@ fn deduplicate_jar(
             }
         }
         return Ok(Some(jar.to_path_buf()));
-    }
-    if kept_classes == 0 {
-        return Ok(None);
     }
     fs::create_dir_all(dedup_dir).map_err(|e| format!("{}: {e}", dedup_dir.display()))?;
     let filtered_path = dedup_dir.join(format!("dedup-{idx:03}.jar"));
@@ -1041,6 +1029,9 @@ fn deduplicate_jar(
         let mut data = Vec::new();
         entry.extract(&mut data)?;
         kept_entries.push((name, data));
+    }
+    if kept_entries.is_empty() {
+        return Ok(None);
     }
     let zip_bytes = build_stored_zip(&kept_entries);
     fs::write(&filtered_path, zip_bytes)

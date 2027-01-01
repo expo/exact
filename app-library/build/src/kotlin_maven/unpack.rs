@@ -5,7 +5,7 @@ use super::version::validate_relative_path;
 use super::{ResolvedKotlinDeps, StagedArtifact};
 use std::collections::BTreeMap;
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::process::Command;
 
 fn dir_has_any_file(dir: &Path) -> bool {
@@ -24,9 +24,8 @@ fn dir_has_any_file(dir: &Path) -> bool {
     false
 }
 
-/// Lists and extracts ONLY `META-INF/proguard/*`, `META-INF/com.android.tools/r8*/*`, and
-/// `META-INF/services/*` entries from a JAR without unpacking `.class` files.
-fn extract_jar_metadata(jar: &Path, dest: &Path, jar_tool: &Path) -> Result<(), String> {
+/// Android reads embedded shrinker rules directly from the selected JARs.
+fn extract_services(jar: &Path, dest: &Path, jar_tool: &Path) -> Result<(), String> {
     let canon = jar.canonicalize().unwrap_or_else(|_| jar.to_path_buf());
     let list_out = Command::new(jar_tool)
         .arg("tf")
@@ -47,10 +46,7 @@ fn extract_jar_metadata(jar: &Path, dest: &Path, jar_tool: &Path) -> Result<(), 
         if entry.is_empty() || entry.ends_with('/') {
             continue;
         }
-        let keep = entry.starts_with("META-INF/proguard/")
-            || entry.starts_with("META-INF/com.android.tools/r8")
-            || entry.starts_with("META-INF/services/");
-        if keep {
+        if entry.starts_with("META-INF/services/") {
             validate_relative_path(entry, "JAR metadata entry")?;
             wanted.push(entry.to_owned());
         }
@@ -62,28 +58,6 @@ fn extract_jar_metadata(jar: &Path, dest: &Path, jar_tool: &Path) -> Result<(), 
     let mut cmd = Command::new(jar_tool);
     cmd.current_dir(dest).arg("xf").arg(&canon).args(&wanted);
     crate::run(cmd, &format!("extract metadata from {}", jar.display()))
-}
-
-fn collect_meta_proguard(meta_root: &Path, proguard_out: &mut Vec<PathBuf>) -> Result<(), String> {
-    for name in ["META-INF/proguard", "META-INF/com.android.tools"] {
-        let dir = meta_root.join(name);
-        if dir.is_dir() {
-            collect_rules(&dir, proguard_out).map_err(|e| format!("{}: {e}", dir.display()))?;
-        }
-    }
-    Ok(())
-}
-
-fn collect_rules(dir: &Path, files: &mut Vec<PathBuf>) -> std::io::Result<()> {
-    for entry in fs::read_dir(dir)? {
-        let entry = entry?;
-        if entry.file_type()?.is_dir() {
-            collect_rules(&entry.path(), files)?;
-        } else if entry.metadata()?.len() > 0 {
-            files.push(entry.path());
-        }
-    }
-    Ok(())
 }
 
 // A descriptor need not end in a newline. Separate the files even when one ends in a comment.
@@ -112,8 +86,8 @@ fn merge_services(meta: &Path, dest: &Path) -> Result<(), String> {
 }
 
 /// Unpacks an `.aar` (preserving `classes.jar`, `libs/*.jar`, `AndroidManifest.xml`, `res/`,
-/// `assets/`, `proguard.txt`, `jni/<abi>/*.so`, plus `META-INF/{proguard,com.android.tools/r8*,services}`)
-/// or scans a `.jar` for `META-INF/{proguard,com.android.tools/r8*,services}`.
+/// `assets/`, `proguard.txt`, `jni/<abi>/*.so`, plus `META-INF/services`)
+/// or scans a `.jar` for `META-INF/services`.
 pub(crate) fn ingest_artifact(
     artifact: &Path,
     packaging: &str,
@@ -212,7 +186,6 @@ pub(super) fn ingest_artifact_named(
         }
         let pg = unpacked.join("proguard.txt");
         if pg.is_file() && fs::metadata(&pg).map_or(0, |m| m.len()) > 0 {
-            out.proguard_files.push(pg.clone());
             staged.proguard_files.push(pg);
         }
         let jni_dir = unpacked.join("jni");
@@ -240,25 +213,18 @@ pub(super) fn ingest_artifact_named(
         staged.jars.push(p);
     }
 
-    let mut extra_pg = Vec::new();
     let services = meta_root.join("services");
-    for (index, jar) in staged.jars.iter().enumerate() {
-        let meta = meta_root.join(index.to_string());
-        if extract {
-            extract_jar_metadata(jar, &meta, jar_tool)?;
+    if extract {
+        for (index, jar) in staged.jars.iter().enumerate() {
+            let meta = meta_root.join(index.to_string());
+            extract_services(jar, &meta, jar_tool)?;
             merge_services(&meta, &services)?;
         }
-        collect_meta_proguard(&meta, &mut extra_pg)?;
-    }
-    if extract {
         fs::write(&stamp, b"ok").map_err(|e| format!("{}: {e}", stamp.display()))?;
     }
     if dir_has_any_file(&services) {
         staged.services_dir = Some(services);
     }
-    extra_pg.sort();
-    // Android selects embedded rules from the winning JARs at the builder's R8 version.
-    out.proguard_files.extend(extra_pg);
     out.artifacts.push(staged);
     Ok(())
 }

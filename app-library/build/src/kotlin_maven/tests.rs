@@ -634,7 +634,6 @@ fn aar_ingestion_preserves_manifest_res_assets_services_r8_rules_and_jni() {
             .collect::<Vec<_>>(),
         ["dev.test.SpiImpl # first", "dev.test.Other"]
     );
-    assert_eq!(out.proguard_files.len(), 2);
     assert_eq!(art.proguard_files, [cached.join("proguard.txt")]);
     assert_eq!(art.jni_libs["arm64-v8a"].len(), 1);
 }

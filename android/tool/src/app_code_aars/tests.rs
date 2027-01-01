@@ -1198,7 +1198,7 @@ fn kotlin_consumer_rules_reach_r8_only_in_library_scope() {
     let work = tmp.path();
     let manifest = work.join("AndroidManifest.xml");
     fs::write(&manifest, STD_BASE_MANIFEST).unwrap();
-    let jar = work.join("classes.jar");
+    let jar = work.join("dep-00-classes.jar");
     let pg = work.join("proguard.txt");
     let stage = work.join("stage");
     let deps = serde_json::json!({"artifacts": [{
@@ -1230,6 +1230,11 @@ fn kotlin_consumer_rules_reach_r8_only_in_library_scope() {
         .unwrap()
     };
     write(b"-keep class **");
+    let err = merge().unwrap_err();
+    assert!(
+        err.contains("g:a:1!/proguard.txt") && !err.contains("Traceback"),
+        "{err}"
+    );
     fs::write(&pg, "# sdk\n-dontobfuscate").unwrap();
     let err = merge().unwrap_err();
     assert!(
@@ -1244,6 +1249,7 @@ fn kotlin_consumer_rules_reach_r8_only_in_library_scope() {
         "{err}"
     );
     write(b"-keep class **");
+    merge().unwrap();
     merge().unwrap();
     let list = |name| fs::read_to_string(stage.join("kotlin-aars").join(name)).unwrap();
     let pg = list("proguard.list")
@@ -1260,4 +1266,55 @@ fn kotlin_consumer_rules_reach_r8_only_in_library_scope() {
     let entries = verify::library_entries(&bytes).unwrap();
     assert!(entries.contains_key("sdk/Api.class"));
     assert!(!entries.contains_key(rules));
+    fs::write(
+        work.join("app.jar"),
+        build_stored_zip(&[
+            ("app/Callback.class", b"Lsdk/Anno;".to_vec()),
+            ("app/Unused.class", vec![1]),
+        ]),
+    )
+    .unwrap();
+    write(b"-keep class **\n-if @sdk.Anno class **\n-keep class <1>");
+    merge().unwrap();
+    let rules = list("consumer.pro");
+    assert!(
+        rules.contains("-keep class app.Callback") && !rules.contains("app.Unused"),
+        "{rules}"
+    );
+}
+
+#[test]
+fn stripping_metadata_preserves_classless_resources() {
+    let tmp = tempfile::tempdir().unwrap();
+    let jar = tmp.path().join("sdk.jar");
+    fs::write(
+        &jar,
+        build_stored_zip(&[
+            ("sdk.properties", b"id=sdk".to_vec()),
+            ("META-INF/services/sdk.Api", b"sdk.Provider".to_vec()),
+        ]),
+    )
+    .unwrap();
+    let filtered = deduplicate_jar(&jar, 0, tmp.path(), &mut BTreeSet::new())
+        .unwrap()
+        .unwrap();
+    let bytes = fs::read(filtered).unwrap();
+    let entries = verify::library_entries(&bytes).unwrap();
+    assert_eq!(entries.len(), 1);
+    assert!(entries.contains_key("sdk.properties"));
+}
+
+#[test]
+fn kotlin_merge_receives_the_release_shrinker() {
+    let build = include_str!("../../../hybrid/build.sh");
+    let invocation = build
+        .split_once("host_tool exact-android-tool merge-kotlin-aars")
+        .unwrap()
+        .0;
+    assert!(invocation
+        .rsplit_once("fi\n")
+        .unwrap()
+        .1
+        .contains(r#"R8_JAR="$r8_jar""#));
+    assert!(!build.contains("$app_code_work/kotlin/proguard"));
 }
