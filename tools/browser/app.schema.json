@@ -469,7 +469,7 @@
       "minItems": 1,
       "uniqueItems": true,
       "items": { "type": "string", "minLength": 1 },
-      "description": "Download these lazy imports of a bundled app.ts once the page has loaded and is idle. Write each as import() in app.ts names it.",
+      "description": "Download these lazy imports of a bundled app.ts once the page has loaded and is idle. Write each as import() in app.ts names it, or for an import() in another file, as a path from the directory of app.ts.",
       "x-ios-impact": "metadata-only"
     },
     "web_mounted_references": {
