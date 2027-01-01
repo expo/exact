@@ -9,6 +9,27 @@ use gtk4::DirectionType;
 use std::collections::HashSet;
 use std::sync::Arc;
 
+pub(super) fn seek(
+    engine: &mut exact_core_engine::CoreEngine,
+    target: Target,
+    text: &str,
+    typing: bool,
+) -> Option<u32> {
+    engine.seek_choice(target.node, text, typing, exact_scene::choices::starts)
+}
+
+/// Focus the item and bring its row into view. A row that was just mounted has no widget at its
+/// place yet, so the list moves to where the engine has the row. The focus comes first, since
+/// taking it scrolls to the place that the widget has.
+pub(super) fn destination(
+    engine: &exact_core_engine::CoreEngine,
+    node: u32,
+) -> impl Iterator<Item = (u32, crate::host::Aimed)> {
+    use crate::host::{reveal::choice_aim, Aimed};
+    let row = choice_aim(engine, node).map(|(list, aim)| (list, Aimed::ScrollWithin(aim)));
+    std::iter::once((node, Aimed::Focus)).chain(row)
+}
+
 /// What survives a change of page: the node and its generation.
 pub(super) type Node = (u32, u32);
 
@@ -262,6 +283,18 @@ impl Groups {
             (shown.iter()).find_map(|g| Some((g, g.stops.iter().position(|w| *w == focus)?)))?;
         let items = group.items.as_ref()?;
         let stops = &group.group.stops;
+        let request = |action| {
+            if let Some(tx) = &self.input {
+                let _ = tx.send(action);
+            }
+            self.reaching.set(true);
+            window.set_focus_visible(true);
+            Some(true)
+        };
+        let seek = items.window_key(node(stops[at]), name, shift, &mut self.typed.borrow_mut());
+        if let Some((text, typing)) = seek {
+            return request(Action::Choice(stops[at], text, typing));
+        }
         // A member can hide after the frame that showed it.
         let shows = |i: &usize| *i == at || !native::concealed(&group.stops[*i]);
         let nodes = (0..stops.len()).filter(shows).map(|i| node(stops[i]));
@@ -276,13 +309,7 @@ impl Groups {
         let next = match choice {
             Move::Ignore => return None,
             Move::Reach(stops, reach) => {
-                let reach = Action::Reach(group.owner, stop, stops, reach);
-                if let Some(tx) = &self.input {
-                    let _ = tx.send(reach);
-                }
-                self.reaching.set(true);
-                window.set_focus_visible(true);
-                return Some(true);
+                return request(Action::Reach(group.owner, stop, stops, reach));
             }
             Move::Focus(next) => {
                 let next = stops.iter().position(|t| t.node == next);
@@ -563,39 +590,7 @@ pub(super) const OFF: &str = r#"component App:
 "#;
 
 #[cfg(all(test, any(feature = "context-menus", feature = "wayland-desktop")))]
-pub(super) mod choices {
-    pub const PAGE: &str = include_str!("../../tests/desktop/choices.contract");
-
-    pub fn steps() -> Vec<Vec<String>> {
-        serde_json::from_str(include_str!("../../tests/desktop/choices.json")).unwrap()
-    }
-
-    /// A listbox and a tree with many rows, of which few are mounted.
-    pub const ROWS: &str = include_str!("../../tests/desktop/rows.contract");
-
-    pub fn row_steps() -> Vec<Vec<String>> {
-        serde_json::from_str(include_str!("../../tests/desktop/rows.json")).unwrap()
-    }
-
-    /// Items that the keys pass over.
-    pub const ITEMS: &str = include_str!("../../tests/desktop/items.contract");
-
-    pub fn item_steps() -> Vec<Vec<String>> {
-        serde_json::from_str(include_str!("../../tests/desktop/items.json")).unwrap()
-    }
-
-    /// The names that xdotool gives the keys.
-    pub fn keys(step: &[String]) -> Vec<&str> {
-        if step[0] == " " {
-            return vec!["space"];
-        }
-        let name = |key| match key {
-            "Enter" => "Return",
-            key => str::strip_prefix(key, "Arrow").unwrap_or(key),
-        };
-        step[0].split(' ').map(name).collect()
-    }
-}
+pub(super) mod choices;
 
 /// Each key in turn, and what has the focus after it.
 #[cfg(all(test, any(feature = "context-menus", feature = "wayland-desktop")))]

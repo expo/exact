@@ -271,6 +271,26 @@ fn an_app_hears_the_keys_that_reach_other_rows_on_gtk() {
 
 #[test]
 #[ignore = "requires an isolated X11 display with xdotool"]
+fn keys_move_in_a_virtual_list_on_gtk() {
+    let name = "groups::tests::keys_move_in_a_virtual_list_on_gtk";
+    in_window(name, contract::compile(choices::FILES).unwrap(), async {
+        let hand = Hand::opened("File 0").await;
+        hand.click("1", "File 0").await;
+        hand.focused("File 0").await;
+        for (key, target) in choices::MOVES {
+            hand.key(key).await;
+            hand.focused(target).await;
+            if key == "End" {
+                // The action hears the key before the focus moves, as on the web.
+                hand.shows("Endfile-0").await;
+            }
+        }
+        hand.0.close();
+    });
+}
+
+#[test]
+#[ignore = "requires an isolated X11 display with xdotool"]
 fn a_held_arrow_opens_a_branch_once_and_an_action_can_prevent_it_on_gtk() {
     let source = r#"component App:
   state opened = false
@@ -730,19 +750,19 @@ fn seeded_tab_goes_on_from_a_deleted_row_of_a_painted_list_on_gtk() {
   state pending: number? = none
   derive target = match pending { case some(row) => row, case none => 0 }
   action ask(row: number):
-pending = some(row)
+    pending = some(row)
   action remove:
-rows = rows.filter(row => row != target)
-close("confirm")
+    rows = rows.filter(row => row != target)
+    close("confirm")
   view:
-column width="100%" height="100%":
-  list virtualized=true height=324 estimated-item-height=36:
-    for row in rows key=row:
-      row height=36 width="100%" padding=0:
-        button `Row ${row}` press=ask(row) width="100%" height=36 background-color="#ffffff" border-width=0
-  dialog id="confirm" bind=pending aria-label="Delete the row?":
-    text `Delete ${target}?`
-    button "Remove" press=remove
+    column width="100%" height="100%":
+      list virtualized=true height=324 estimated-item-height=36:
+        for row in rows key=row:
+          row height=36 width="100%" padding=0:
+            button `Row ${row}` press=ask(row) width="100%" height=36 background-color="#ffffff" border-width=0
+      dialog id="confirm" bind=pending aria-label="Delete the row?":
+        text `Delete ${target}?`
+        button "Remove" press=remove
 "##;
     /// The innermost scroller is the list.
     fn list(at: &Widget) -> Option<Widget> {

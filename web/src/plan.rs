@@ -263,6 +263,7 @@ pub(crate) struct ViewIndex {
     pub(crate) url_prelude: [OnceLock<String>; 2],
     pub(crate) has_navigate_handler: OnceLock<bool>,
     pub(crate) has_href: OnceLock<bool>,
+    pub(crate) pane_presentations: OnceLock<Box<[(usize, Code)]>>,
     pub(crate) split_ranges_only: OnceLock<bool>,
     pub(crate) opens_unmatched: OnceLock<bool>,
     pub(crate) route_hash: OnceLock<String>,
@@ -281,8 +282,7 @@ pub(crate) struct ViewIndex {
     scroll_sites: OnceLock<ScrollSites>,
     pub(crate) dialog_rows: OnceLock<crate::commands::DialogRows>,
     baked_arms: OnceLock<BTreeMap<exact_plan::RegionsId, usize>>,
-    pub(crate) row_labels:
-        OnceLock<BTreeMap<exact_plan::NodesId, crate::resource::range_rows::ButtonLabel>>,
+    pub(crate) row_labels: OnceLock<BTreeMap<NodesId, crate::resource::range_rows::ButtonLabel>>,
 }
 
 pub(crate) type ReachCache = Arc<OnceLock<Arc<crate::active::Reached>>>;
@@ -367,7 +367,7 @@ pub(crate) struct Facts {
     pub(crate) display_rows: RefCell<BTreeSet<usize>>,
     pub(crate) filtered_rows: Cell<bool>,
     pub(crate) range_selection: Cell<bool>,
-    pub(crate) fixed_text_range: Cell<bool>,
+    pub(crate) mapped_range: Cell<bool>,
     // Whether a fixed button range reads state, absent without such ranges.
     pub(crate) fixed_buttons: Cell<Option<bool>>,
     pub(crate) range_prior: Cell<bool>,
@@ -722,7 +722,7 @@ view_worker_delta! {
         expr_finite, list_maximum, view_each, covered_regions, member_collection, member_version,
         visit_resource_inputs, route_href, fragment_href, route_encode, dynamic_setter,
         transition_css, container_units, emitted_press_haptic, scoped_dialog, unscoped_dialog,
-        range_selection, fixed_text_range, range_prior, filtered_text, filtered_rows, route_blur,
+        range_selection, mapped_range, range_prior, filtered_text, filtered_rows, route_blur,
         cache_journal, command_key, scalar_decoder, array_decoder, kept_site;
     maps:
         compared_rows: BTreeMap<usize, Vec<usize>>,
