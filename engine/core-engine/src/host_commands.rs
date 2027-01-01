@@ -103,6 +103,8 @@ pub enum HostCommand<Id = u32, Target = u32, Element = Id> {
     HideWindow,
     CloseWindow,
     CancelClose,
+    #[cfg(exact_mac_relaunch)]
+    Relaunch,
     SetWindowOpacity(u32, u32),
     SetWindowAlwaysOnTop(bool),
     SetWindowIgnoreMouseEvents(bool),
@@ -691,7 +693,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             #[cfg(exact_motion_transaction)]
             "motion" => n == 1,
             #[cfg(exact_motion_results)]
-            name if name.starts_with(exact_plan::MOTION_THEN) => true,
+            name if name.starts_with(exact_plan::MOTION_THEN) => !authored,
             "close" => n == 0 && appkit,
             // Keep its place among the commands that show the window.
             "hideWindow" if cfg!(feature = "kept-window") => true,
@@ -855,6 +857,8 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 ("close", []) => CloseWindow,
                 #[cfg(exact_mac_before_unload)]
                 ("cancelClose", []) => CancelClose,
+                #[cfg(exact_mac_relaunch)]
+                (exact_core_plan::MAC_RELAUNCH, []) => Relaunch,
                 ("requestFullscreen", []) => Fullscreen(true),
                 ("exitFullscreen", []) => Fullscreen(false),
                 (exact_core_plan::PAGE_ZOOM_COMMAND, [Value::Number(value)]) => {
@@ -1382,6 +1386,8 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 HideWindow => Some(HideWindow),
                 CloseWindow => Some(CloseWindow),
                 CancelClose => Some(CancelClose),
+                #[cfg(exact_mac_relaunch)]
+                Relaunch => Some(Relaunch),
                 SetPageZoom(bits) => Some(SetPageZoom(bits)),
                 SetWindowOpacity(bits, ms) => Some(SetWindowOpacity(bits, ms)),
                 SetWindowAlwaysOnTop(on) => Some(SetWindowAlwaysOnTop(on)),
