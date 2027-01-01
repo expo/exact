@@ -107,7 +107,11 @@ return verifiedRegion(path,i);}};"
     let boot_integrity = BTreeMap::from([(format!("/{boot_path}"), regions::sri_of(&boot_path))]);
     let door = plan.facts.wake_door.get_or_init(|| build_wake_door(plan));
     let door = match opens_modal(plan, &patched[..script_start]) {
-        true => &door.replacen(SUBMIT, &format!("{SUBMIT}{HOLD_ESCAPE}"), 1),
+        true => &door.replacen(
+            SUBMIT,
+            &format!("{SUBMIT}{}", hold_escape("hold(e,2,r)")),
+            1,
+        ),
         false => door,
     };
     let mut out = String::with_capacity(patched.len() - (script_end - script_start) + door.len());
@@ -205,7 +209,13 @@ pub(crate) fn opens_modal(plan: &Plan, markup: &str) -> bool {
 }
 
 const SUBMIT: &str = "on(r,'submit',e=>hold(e,1,e.target));";
-const HOLD_ESCAPE: &str = "on(r,'keydown',e=>{if(e.key==='Escape')hold(e,2,r)});";
+
+// Capture runs before native dismissal. Test the layer while it still owns the key.
+pub(crate) const MODAL_ESCAPE: &str = "e.key==='Escape'&&!e.defaultPrevented&&!r.querySelector('dialog:modal,:popover-open')&&r.querySelector('[data-route-modal]:not([inert])')";
+
+pub(crate) fn hold_escape(action: &str) -> String {
+    format!("on(r,'keydown',e=>{{if({MODAL_ESCAPE}){{{action}}}}});")
+}
 
 // Inline startup can let a click finish. Only a script that arrives later holds clicks.
 // `escape` calls the session's `routeEscape`.

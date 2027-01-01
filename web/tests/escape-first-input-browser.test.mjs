@@ -1,6 +1,6 @@
 // Escape on a modal page that still waits for its script, for its session or for the page below.
 import {afterAll, beforeAll, expect, setDefaultTimeout, test} from 'bun:test';
-import {mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync} from 'node:fs';
+import {mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {suiteBrowser} from '../../tools/browser/launch.mjs';
@@ -15,6 +15,12 @@ const counters = count => times(count, i => `  state v${i} = 0
 `);
 const buttons = (count, indent) =>
   times(count, i => `${indent}button \`Count ${i} is \${v${i}}\` press=a${i}\n`);
+
+const cancel = (back, indent) => (back ? `${indent}dialog id="panel" aria-label="Panel":
+${indent}  text "Dialog"
+${indent}column popover="auto":
+${indent}  text "Menu"
+` : '') + `${indent}button "Cancel" id="shut" press=ask`;
 
 // Enough buttons that the page waits for the first input before it starts its script.
 const sleeping = ({back = '', presentation = ' navigationPresentation="modal"', pages = 0, count = 70} = {}) => `routes nav:
@@ -32,7 +38,7 @@ ${counters(count)}  action open:
         button "Open" press=open testId="home"
       else:
         column navigationKey=\`\${top(nav).id}\`${presentation}:
-          button "Cancel" id="shut" press=ask
+${cancel(back, '          ')}
           text asked testId="asked"
 ${buttons(count, '          ')}`;
 
@@ -80,7 +86,7 @@ ${times(30, i => `          text "Paragraph ${i} of the first page, long enough 
       if top(nav).name == "note":
         column navigationKey=\`\${top(nav).id}\` navigationPresentation="modal":
           column:
-            button "Cancel" id="shut" press=ask
+${cancel(back, '            ')}
             link "Next" href="/last" testId="next"
             text asked testId="asked"
 ${buttons(count, '            ')}
@@ -99,6 +105,8 @@ const apps = {
   'asleep-plain': sleeping({presentation: ''}),
   'asleep-shared': sleeping({back: shut, pages: 5, count: 200}),
   regions,
+  // The counter alone fits literal regions. Interpolating button labels selects the link split.
+  literal: split(0),
   split: split(3),
   'split-asleep': split(90),
   'split-asleep-named': split(90, shut),
@@ -125,14 +133,28 @@ afterAll(async () => {
   if (dir) rmSync(dir, {recursive: true, force: true});
 });
 
+// The first module installs the link handler. Delay the next imports only after that handler is ready.
+function watchNavigation() {
+  const add = navigation.addEventListener;
+  window.captures = [];
+  navigation.addEventListener = function(type, listener, options) {
+    if (type === 'navigate') {
+      if (options?.capture) window.captures.push(options.signal);
+      else window.ready = true;
+    }
+    return add.apply(this, arguments);
+  };
+}
+
 /** Opens /note. While `held`, a request for a script waits; `failed` refuses it. */
-async function open(engine, name, {held = false} = {}) {
+async function open(engine, name, {held = false, init} = {}) {
   const site = join(dir, name, 'site'), page = await browsers[engine].newPage();
   page.setDefaultTimeout(5000);
-  const waiting = [], scripts = {failed: false, asked: 0};
+  const watch = !init && (name === 'regions' || name === 'literal');
+  if (watch || init) await page.addInitScript(init ?? watchNavigation);
+  const waiting = [], scripts = {failed: false};
   await page.route('https://app.test/**', async route => {
     const file = new URL(route.request().url()).pathname, script = file.startsWith('/regions/');
-    if (script) scripts.asked++;
     if (script && held) await new Promise(go => waiting.push(go));
     if (script && scripts.failed) return route.abort();
     return route.fulfill({path: join(site, /\.\w+$/.test(file) ? file : join(file, 'index.html'))});
@@ -140,6 +162,7 @@ async function open(engine, name, {held = false} = {}) {
   await page.goto('https://app.test/note', {waitUntil: held ? 'commit' : 'load'});
   const node = id => page.locator(`[data-testid=${id}]`);
   await node('asked').waitFor();
+  if (watch && !held) await page.waitForFunction(() => window.ready);
   await page.evaluate(() => { window.opened = true; });
   return {
     page,
@@ -156,18 +179,23 @@ async function open(engine, name, {held = false} = {}) {
   };
 }
 
+test('the literal fixture loads its views from literal regions', () => {
+  const region = join(dir, 'literal/site/regions');
+  expect(readdirSync(region).some(file => readFileSync(join(region, file), 'utf8').includes('function regionPrepareView('))).toBe(true);
+});
+
 test('only a page that shows a modal wakes for Escape', () => {
   for (const name of ['asleep', 'asleep-named', 'split-asleep', 'split-asleep-named']) {
     expect(html(name)).toMatch(asleep);
-    expect(html(name)).toMatch(/Escape\$|hold\(e,2,r\)/);
+    expect(html(name)).toMatch(/e.key==='Escape'/);
   }
   expect(html('asleep-shared')).toContain('q.push([2,r,e])');
   expect(html('asleep-plain')).toMatch(asleep);
-  expect(html('asleep-plain')).not.toMatch(/Escape\$|hold\(e,2,r\)/);
+  expect(html('asleep-plain')).not.toMatch(/e.key==='Escape'/);
 });
 
 for (const engine of ['chromium', 'firefox', 'webkit']) {
-  for (const name of ['asleep', 'split', 'split-asleep', 'regions']) {
+  for (const name of ['asleep', 'split', 'split-asleep', 'regions', 'literal']) {
     test.concurrent(`${engine}: the first Escape goes back, ${name}`, async () => {
       const at = await open(engine, name);
       await at.escape();
@@ -185,6 +213,52 @@ for (const engine of ['chromium', 'firefox', 'webkit']) {
       await at.page.close();
     });
   }
+
+  for (const name of ['asleep-named', 'asleep-shared', 'split-asleep-named']) {
+    test.concurrent(`${engine}: a sleeping page leaves Escape to the active layer, ${name}`, async () => {
+      const at = await open(engine, name, {held: true});
+      const {page} = at;
+      try {
+        await page.locator('dialog').evaluate(dialog => dialog.showModal());
+        await at.escape();
+        await page.waitForFunction(() => !document.querySelector('dialog:modal'));
+        await page.locator('[popover]').evaluate(menu => menu.showPopover());
+        await at.escape();
+        await page.waitForFunction(() => !document.querySelector(':popover-open'));
+        await page.evaluate(() => {
+          window.keys = 0;
+          addEventListener('keydown', () => window.keys++);
+          addEventListener('keydown', e => e.preventDefault(), {capture: true, once: true});
+        });
+        await at.escape();
+        await page.evaluate(() => { document.querySelector('[data-route-modal]').inert = true; });
+        await at.escape();
+        expect(await page.evaluate(() => window.keys)).toBe(2);
+        // Starting the session stamps the current entry with its router.
+        expect(await page.evaluate(() => navigation.currentEntry.getState()?.router)).toBeUndefined();
+        await page.evaluate(() => { document.querySelector('[data-route-modal]').inert = false; });
+      } finally {
+        at.release();
+      }
+      await page.waitForLoadState('load');
+      await at.escape();
+      await page.waitForFunction(() => document.querySelector('[data-testid=asked]').textContent !== '0');
+      expect(await at.node('asked').textContent()).toBe('1');
+      await page.close();
+    });
+  }
+
+  test.concurrent(`${engine}: a region leaves Escape alone without the Navigation API`, async () => {
+    const at = await open(engine, 'regions', {
+      init: () => {
+        Object.defineProperty(window, 'navigation', {value: undefined});
+        addEventListener('keydown', e => { window.key = e; }, true);
+      },
+    });
+    await at.escape();
+    expect(await at.page.evaluate(() => window.key.defaultPrevented)).toBe(false);
+    await at.page.close();
+  });
 
   test.concurrent(`${engine}: an Escape before the shared script arrives presses the control`, async () => {
     const at = await open(engine, 'asleep-shared', {held: true});
@@ -204,29 +278,26 @@ for (const engine of ['chromium', 'firefox', 'webkit']) {
     expect(await at.node('asked').textContent()).toBe('1');
     at.release();
     await at.home();
+    expect(await at.page.evaluate(() => window.captures.filter(signal => !signal.aborted).length)).toBe(0);
     await at.page.close();
   });
 
-  test.concurrent(`${engine}: an Escape whose files fail leaves the page, and the next one goes back`, async () => {
+  test.concurrent(`${engine}: a failed load keeps the page open and the next Escape goes back`, async () => {
     const at = await open(engine, 'regions');
     await at.node('ask').click();
     at.scripts.failed = true;
     const failed = at.page.waitForEvent('requestfailed');
     await at.escape();
     await failed;
-    await at.page.waitForFunction(() => !navigation.transition);
+    await at.page.waitForFunction(() => window.captures.some(signal => signal.aborted));
     expect(await at.node('asked').textContent()).toBe('1');
     at.scripts.failed = false;
-    // The failed load can still be settling, so press until the page below shows.
-    for (let i = 0; i < 20 && !await at.node('home').isVisible(); i++) {
-      await at.escape();
-      await at.node('home').waitFor({timeout: 250}).catch(() => {});
-    }
+    await at.escape();
     await at.home();
     await at.page.close();
   });
 
-  for (const name of ['regions', 'split', 'split-asleep']) {
+  for (const name of ['regions', 'literal', 'split', 'split-asleep']) {
     test.concurrent(`${engine}: Escape after Back opens the page below, ${name}`, async () => {
       const at = await open(engine, name);
       await at.node('next').click();
@@ -241,14 +312,17 @@ for (const engine of ['chromium', 'firefox', 'webkit']) {
 
     test.concurrent(`${engine}: a link goes before an Escape that still loads, ${name}`, async () => {
       const at = await open(engine, name);
+      if (name === 'regions') await at.node('ask').click();
       at.hold();
-      const asked = at.scripts.asked;
+      const load = at.page.waitForRequest('**/regions/**');
       await at.escape();
-      for (let i = 0; i < 100 && at.scripts.asked === asked; i++) await Bun.sleep(50);
+      await load;
       await at.node('next').click({noWaitAfter: true});
       at.release();
       await at.page.waitForURL('https://app.test/last');
       await at.page.waitForFunction(() => document.querySelector('[data-testid=last],[data-testid=page]')?.textContent.toLowerCase() === 'last');
+      expect(await at.page.evaluate(() => window.opened)).toBe(true);
+      if (name === 'regions') expect(await at.node('asked').textContent()).toBe('1');
       await at.page.close();
     });
   }

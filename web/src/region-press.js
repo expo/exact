@@ -30,7 +30,7 @@ const nativeLink='/*region.native*/',
     depart.pending=navigation.currentEntry;
     let loaded=false;
     try{
-    const hold=(path,load)=>(held.add(path),load.finally(()=>held.delete(path)));
+    const hold=(path,load)=>/*escape{*/e.navigationType==='escape'?load:/*}else{*//*}escape*/(held.add(path),load.finally(()=>held.delete(path)));
     /*redirect{*/const get=path=>hold(path,read(path,rows[path],e.signal)),[clickPath,sourcePath]=need;
     const clicked=get(clickPath),current=sourcePath===clickPath?clicked:get(sourcePath);
     const continuation=get(need[2]);
