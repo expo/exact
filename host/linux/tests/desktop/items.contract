@@ -11,6 +11,7 @@ component App:
       column role="tree" aria-label="Folders":
         button "Work" role="treeitem" aria-label="" press=take("Work")
         button "Unseen" role="treeitem" visibility="hidden" press=take("Unseen")
+        button "Later" role="treeitem" visibility=(off == "Plum" ? "hidden" : "visible") press=take("Later")
         button "Readme" role="treeitem" press=take("Readme")
         column role="group" aria-disabled=true:
           button "Old" role="treeitem" press=take("Old")
