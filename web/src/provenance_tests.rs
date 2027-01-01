@@ -640,3 +640,122 @@ fn linked_contract_inputs_keep_the_installed_name_and_hash_member_edits() {
     symlink(outside, link).unwrap();
     refused();
 }
+
+#[cfg(unix)]
+mod scoped_workspace {
+    use super::*;
+    use std::{fs, os::unix::fs::symlink};
+
+    fn linked(source: &str) -> (tempfile::TempDir, crate::Build) {
+        let (dir, mut request) = fixture(
+            "use Label from \"@me/ui/src/label.contract\"\ncomponent App:\n  view:\n    column:\n      Label()\n",
+        );
+        let app = dir.path().join("apps/example");
+        let ui = dir.path().join("packages/ui");
+        fs::create_dir(app.parent().unwrap()).unwrap();
+        fs::rename(&request.app, &app).unwrap();
+        fs::create_dir_all(app.join("node_modules/@me")).unwrap();
+        fs::create_dir_all(ui.join("src")).unwrap();
+        fs::write(
+            dir.path().join("package.json"),
+            r#"{"workspaces":["apps/*","packages/*"]}"#,
+        )
+        .unwrap();
+        fs::write(
+            app.join("package.json"),
+            r#"{"dependencies":{"@me/ui":"workspace:*"}}"#,
+        )
+        .unwrap();
+        fs::write(ui.join("package.json"), r#"{"name":"@me/ui"}"#).unwrap();
+        fs::write(ui.join("src/label.contract"), source).unwrap();
+        symlink(&ui, app.join("node_modules/@me/ui")).unwrap();
+        request.app = app;
+        request.development = false;
+        (dir, request)
+    }
+
+    #[test]
+    fn release_receipt_survives_relocation_and_relative_imports() {
+        let publish = || {
+            let (dir, request) = linked("use Part from \"../part.contract\"\ncomponent Label:\n  view:\n    column:\n      Part()\n");
+            fs::write(
+                dir.path().join("packages/ui/part.contract"),
+                "component Part:\n  view:\n    text \"Hello\"\n",
+            )
+            .unwrap();
+            let recording = crate::build_record::Recording {
+                toolchain: "test",
+                previous: None,
+                app_source_maps: false,
+                surfaces: None,
+            };
+            let result = crate::build_recorded(&request, Some(&recording));
+            assert_eq!(result.exit_code, 0, "{:?}", result.findings);
+            let receipt = fs::read_dir(request.app.join(".exact/web-builds"))
+                .unwrap()
+                .map(Result::unwrap)
+                .find(|entry| entry.path().extension().is_some_and(|ext| ext == "json"))
+                .unwrap();
+            let record: serde_json::Value =
+                serde_json::from_slice(&fs::read(receipt.path()).unwrap()).unwrap();
+            let inputs = record["input_digests"].as_object().unwrap();
+            for name in ["src/label.contract", "part.contract", "package.json"] {
+                assert!(
+                    inputs.contains_key(&format!("node_modules/@me/ui/{name}")),
+                    "{inputs:?}"
+                );
+            }
+            assert!(inputs
+                .keys()
+                .all(|key| !Path::new(key).is_absolute() && !key.contains("..")));
+            result.receipt.input["inputs_sha256"]
+                .as_str()
+                .unwrap()
+                .to_owned()
+        };
+        assert_eq!(publish(), publish());
+    }
+
+    #[test]
+    fn refusal_names_the_installed_source() {
+        let (_dir, request) = linked("component Label:\n  action tap:\n    hideWindow()\n  view:\n    button \"Go\" press=tap\n");
+        let d = crate::regressions_tests::refused(&request, "hideWindow");
+        let range = d.range.unwrap();
+        assert!(
+            range
+                .file
+                .ends_with("node_modules/@me/ui/src/label.contract"),
+            "{range:?}"
+        );
+        assert_eq!(range.line, 3);
+    }
+
+    #[test]
+    fn constructed_package_cannot_traverse_the_install() {
+        let (dir, request) = linked("");
+        let app = request.app.canonicalize().unwrap();
+        fs::write(
+            app.join("package.json"),
+            r#"{"dependencies":{"@me/../@me/ui":"workspace:*"}}"#,
+        )
+        .unwrap();
+        let root = dir.path().join("packages/ui").canonicalize().unwrap();
+        let package = contract::Package {
+            name: "@me/../@me/ui".into(),
+            version: String::new(),
+            manifest: root.join("package.json"),
+            root,
+        };
+        assert!(package.workspace_link(&app).is_none());
+    }
+
+    #[test]
+    fn scope_cannot_redirect_the_install_outside_the_app() {
+        let (dir, request) = linked("component Label:\n  view:\n    text \"Hello\"\n");
+        let scope = request.app.join("node_modules/@me");
+        let redirected = dir.path().join("outside");
+        fs::rename(&scope, &redirected).unwrap();
+        symlink(redirected, scope).unwrap();
+        assert_ne!(build(&request).exit_code, 0);
+    }
+}

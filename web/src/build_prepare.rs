@@ -153,6 +153,11 @@ pub(crate) fn prepare_for(
             check(&lifted).map_err(|_| errors)?;
         }
     }
+    // Admission, emission and refusal ranges must use the same installed names.
+    let (plan, map) = source;
+    let mut graph = map.publication_graph();
+    let installed = build_inputs::installed_sources(&app, map, &mut graph).map_err(|d| vec![*d])?;
+    let map = installed.as_ref().unwrap_or(map);
     let mut router_cache = plan::RouterCache::default();
     let mut faces = assets::Faces::new(
         !(census.check_only || options.development),
@@ -168,7 +173,9 @@ pub(crate) fn prepare_for(
             entries,
             drawing_transport,
             &app,
-            source,
+            plan,
+            map,
+            &graph,
             &mut lookup,
         )
     };
@@ -253,7 +260,6 @@ pub(crate) fn prepare_for(
             Err(errors)
         }
         (result, false) => {
-            let (plan, map) = source;
             // A refusal names a handler by its row in the lowered plan.
             let mut plan = plan.clone();
             crate::events::omit_inert(&mut plan);

@@ -243,7 +243,9 @@ fn prepare_inner(
     cold_entries: ColdEntries,
     drawing_transport: drawing::Transport,
     app: &Path,
-    (compiled, map): &Compiled,
+    compiled: &exact_plan::Plan,
+    map: &contract::SourceMap,
+    graph: &contract::SourceGraph,
     resolve: &mut ResolveInput,
 ) -> Result<Prepared, Box<Diagnostic>> {
     use diagnostic::{input_error, invalid, refusal, INPUT};
@@ -271,11 +273,6 @@ fn prepare_inner(
         moved = settled.moved;
     }
     let reading = timed();
-    // Reuse the SourceMap's already-loaded sources and design directly instead of
-    // re-lexing and re-parsing all `.contract` files via `source_graph_base` (`LLP 1243.001` D3).
-    let mut graph = map.publication_graph();
-    let installed = build_inputs::installed_sources(app, map, &mut graph)?;
-    let map = installed.as_ref().unwrap_or(map);
     let compiled_text = map.compiled_sources().collect::<BTreeMap<_, _>>();
     let build_inputs::Sources {
         mut inputs,
@@ -285,7 +282,7 @@ fn prepare_inner(
         map,
         manifest_bytes,
         &compiled_text,
-        &graph,
+        graph,
         census.paint.is_some(),
     )?;
     finish_edit(

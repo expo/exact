@@ -110,7 +110,7 @@ pub(super) fn installed_sources(
         }
         let link = package.workspace_link(app).ok_or_else(|| invalid(
             format!("Package `{}` is outside the app directory", package.name),
-            "Install it in the app or declare it as a dependency and link it to another member of the app's workspace",
+            "Install it in the app or declare it as a direct dependency and symlink its directory under the app's node_modules to a member of the same workspace",
         ))?;
         moves.push((package.root.clone(), link));
     }
@@ -124,20 +124,23 @@ pub(super) fn installed_sources(
         .map(|s| &mut s.path)
         .chain(&mut graph.consulted)
     {
-        if let Some((link, relative)) = moves.iter().find_map(|(root, link)| {
-            path.strip_prefix(root)
-                .ok()
-                .map(|relative| (link, relative))
-        }) {
-            if relative
+        if let Some((root, link)) = moves.iter().find(|(root, _)| path.starts_with(root)) {
+            // The resolver watches both the written and folded paths. A link
+            // before `..` can change which file the written path reaches.
+            if path
                 .components()
-                .any(|part| !matches!(part, std::path::Component::Normal(_)))
+                .any(|part| part == std::path::Component::ParentDir)
             {
-                return Err(invalid(
+                *path = path
+                    .canonicalize()
+                    .map_err(|e| invalid(e.to_string(), "Restore the linked package input"))?;
+            }
+            let relative = path.strip_prefix(root).map_err(|_| {
+                invalid(
                     "Invalid workspace input path",
                     "Keep package inputs inside the package",
-                ));
-            }
+                )
+            })?;
             *path = link.join(relative);
         }
     }
