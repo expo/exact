@@ -1,12 +1,7 @@
 //! The windows of an app whose `dataActor` keeps a client (LLP 1192 D1).
 use super::*;
 #[cfg(feature = "app-code-direct")]
-use crate::app_code::AppCode;
-#[cfg(all(
-    feature = "app-code-direct",
-    any(feature = "origin", feature = "desktop-script-app-code")
-))]
-use crate::app_code::ScriptWithAppCode;
+use crate::app_code::{AppCode, ScriptWithAppCode};
 use crate::app_files::AppFiles;
 use crate::data_actor::{self, Actor, Kept, Network, Script};
 use crate::worker::Worker;
@@ -115,7 +110,7 @@ impl Client {
         self.start_with(plan, None, keep)
     }
 
-    #[cfg(feature = "desktop-script-app-code")]
+    #[cfg(feature = "app-code-direct")]
     fn beside(
         self,
         app_code: AppCode,
@@ -181,7 +176,7 @@ pub fn run() -> Result<(), String> {
         return Ok(());
     };
     let (app, plan) = bundle.decode(api::script::decode_actor)?;
-    #[cfg(feature = "desktop-script-app-code")]
+    #[cfg(feature = "app-code-direct")]
     let library = (app.app_code.is_some())
         .then(|| app_code::verify_and_digest(&app))
         .transpose()?;
@@ -198,7 +193,7 @@ pub fn run() -> Result<(), String> {
     let Some(entry) = entry.first(&plan, dev)? else {
         return Ok(());
     };
-    #[cfg(feature = "desktop-script-app-code")]
+    #[cfg(feature = "app-code-direct")]
     if let Some(library) = library {
         return present_beside(app, plan, entry, dev, library, Default::default());
     }
@@ -211,22 +206,22 @@ pub(in crate::desktop) fn present(
     plan: Plan,
     entry: LaunchUrl,
     dev: bool,
-    witness: windows::Witness,
+    release: windows::Release,
 ) -> Result<(), String> {
     let client = Client::take(&mut app)?;
     let open = move |plan: &Plan| client.clone().open(plan);
-    windows::run_as::<true, _>(app, plan, entry, dev, witness, open)
+    windows::run_as::<true, _>(app, plan, entry, dev, release, open)
 }
 
 /// The windows of an app with compiled code.
-#[cfg(feature = "desktop-script-app-code")]
+#[cfg(feature = "app-code-direct")]
 pub(in crate::desktop) fn present_beside(
     mut app: api::App,
     plan: Plan,
     entry: LaunchUrl,
     dev: bool,
     (digest, path): app_code::Library,
-    witness: windows::Witness,
+    release: windows::Release,
 ) -> Result<(), String> {
     let client = Client::take(&mut app)?;
     let http = app.app_code.as_ref().is_some_and(|code| code.http);
@@ -238,7 +233,7 @@ pub(in crate::desktop) fn present_beside(
         let code = code.with_dev_nav(folder.clone());
         client.clone().beside(code, plan)
     };
-    windows::run_as::<true, _>(app, plan, entry, dev, witness, open)
+    windows::run_as::<true, _>(app, plan, entry, dev, release, open)
 }
 
 /// The window of a device-local collection.

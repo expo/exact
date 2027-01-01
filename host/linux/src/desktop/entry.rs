@@ -337,11 +337,11 @@ fn package_at<const MOTION: bool>(
         #[cfg(feature = "queries")]
         let queries = || verify_queries(&bytes, &path.with_file_name(api::live::FILE), provider);
         match provider {
-            #[cfg(feature = "desktop-app-code")]
+            #[cfg(all(feature = "app-code", feature = "commands"))]
             api::Provider::AppCode | api::Provider::AppCodeHttp => {
                 return Ok(Some((Package(bytes), false, entry)));
             }
-            #[cfg(feature = "desktop-script-app-code")]
+            #[cfg(all(feature = "app-code-direct", feature = "commands"))]
             api::Provider::ScriptAppCode | api::Provider::ScriptAppCodeHttp => {
                 return Ok(Some((Package(bytes), false, entry)));
             }

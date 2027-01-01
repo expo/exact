@@ -28,7 +28,7 @@ mod online;
 mod refused;
 #[cfg(feature = "signed-live")]
 pub use api::delivery::package::EVOLUTION;
-pub(super) use health::Witness;
+pub(super) use health::{Release, Witness};
 use refused::{Failure, RefusedReason::*};
 
 const ASSET: &str = "app.exact";
@@ -123,6 +123,7 @@ impl Installation {
         let embedded = decode(&data, presenter, &boot.domain)?;
         #[cfg(feature = "app-code")]
         let installed_app_code = if let Some(code) = &embedded.app.app_code {
+            health::compiled(presenter, code.http)?;
             let lib = directory.join(api::app_code::FILE);
             code.check(&lib)?;
             Some(code.digest_bytes()?)

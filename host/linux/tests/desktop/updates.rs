@@ -69,6 +69,16 @@ pub(in crate::desktop) fn app(
     provider: api::Provider,
     contents: Vec<u8>,
 ) -> (Fixture, Installation) {
+    let (f, install) = opened(provider, contents, None);
+    (f, install.unwrap())
+}
+
+/// Install the app of `contents`, with its compiled `library`, and open it.
+fn opened(
+    provider: api::Provider,
+    contents: Vec<u8>,
+    library: Option<&Path>,
+) -> (Fixture, Result<Installation, String>) {
     let mut f = Fixture::new();
     use std::os::unix::fs::PermissionsExt;
     std::fs::set_permissions(f.dir.path(), std::fs::Permissions::from_mode(0o700)).unwrap();
@@ -83,13 +93,16 @@ pub(in crate::desktop) fn app(
     if provider == api::Provider::Live {
         std::fs::write(f.embedded.directory.join("evolution.json"), EVOLUTION).unwrap();
     }
+    if let Some(library) = library {
+        let file = f.embedded.directory.join(library.file_name().unwrap());
+        std::fs::copy(library, file).unwrap();
+    }
     let instance = Installation::open(
         &bootstrap(&f),
         blob(&contents),
         &f.embedded.directory,
         f.dir.path(),
-    )
-    .unwrap();
+    );
     (f, instance)
 }
 
@@ -160,7 +173,7 @@ fn seeded_signed_gtk_only_compatible_content_reaches_the_next_opening() {
     }
 }
 
-#[cfg(feature = "commands")]
+#[cfg(all(feature = "commands", feature = "origin"))]
 #[test]
 #[ignore = "requires a GTK display"]
 fn seeded_before_unload_keeps_the_window_of_a_signed_release() {
@@ -530,4 +543,86 @@ impl App {
         "{}",
         err.detail
     );
+}
+
+/// A release of an app whose app.rs answers `greeting()`, and its plan.
+#[cfg(feature = "app-code")]
+fn greeting(root: &Path, title: &str) -> exact_plan::Plan {
+    let manifest = json!({"app":{"id":"test.app","name":"Greeting"}}).to_string();
+    std::fs::write(root.join("app.json"), manifest).unwrap();
+    let source = format!("component App:\n  resource hello = greeting() as shape string else empty()\n  view:\n    column:\n      text \"{title}\"\n      text hello\n");
+    std::fs::write(root.join("app.contract"), source).unwrap();
+    contract::compile_path(&root.join("app.contract")).unwrap()
+}
+
+#[cfg(all(feature = "app-code", feature = "commands"))]
+#[test]
+#[ignore = "requires Xvfb with xdotool and no window manager"]
+fn an_update_shows_the_answers_of_compiled_code() {
+    use layers::tests::{alone, Hand};
+    let hand = async {
+        let hand = Hand::opened("After").await;
+        hand.shows("Hello from app.rs").await;
+        hand.0.close();
+    };
+    let name = "updates::tests::an_update_shows_the_answers_of_compiled_code";
+    alone(name, hand, |_| {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let plan = greeting(root, "Before");
+        std::fs::write(root.join("app.rs"), app_code::tests::GREETER).unwrap();
+        let (code, (_, library)) = app_code::tests::built(root, &plan)?;
+        let release = |plan: &exact_plan::Plan| {
+            let app = api::app_code::describe(root, plan, false, code.clone())?;
+            api::encode_update(&app, plan)
+        };
+        let (f, install) = opened(api::Provider::AppCode, release(&plan)?, Some(&library));
+        let install = install?;
+        renew(&f, &install, &release(&greeting(root, "After"))?);
+        install.run()
+    });
+}
+
+/// The program cannot send the requests of app.rs, so it takes neither the app nor an update.
+#[cfg(all(feature = "app-code", not(feature = "app-code-http")))]
+#[test]
+fn a_presenter_refuses_compiled_code_that_it_cannot_run() {
+    let dir = tempfile::tempdir().unwrap();
+    let plan = greeting(dir.path(), "Before");
+    let library = dir.path().join(api::app_code::FILE);
+    std::fs::write(&library, b"compiled").unwrap();
+    let mut code = api::app_code::AppCode::new(true, vec!["greeting".into()]);
+    code.seal(&library).unwrap();
+    let app = api::app_code::describe(dir.path(), &plan, false, code).unwrap();
+    let release = api::encode_update(&app, &plan).unwrap();
+    let (_, install) = opened(api::Provider::AppCodeHttp, release, Some(&library));
+    let error = install.err().unwrap();
+    assert!(error.contains("`desktop-app-code-http`"), "{error}");
+}
+
+/// Damage the drawings once they are parsed. Only the parsed ones can open the window.
+#[cfg(feature = "commands")]
+#[test]
+#[ignore = "requires Xvfb with xdotool and no window manager"]
+fn the_windows_of_a_release_take_its_parsed_drawings() {
+    use layers::tests::{alone, Hand};
+    let hand = async { Hand::opened("Drawn").await.0.close() };
+    let name = "updates::tests::the_windows_of_a_release_take_its_parsed_drawings";
+    alone(name, hand, |_| {
+        let source = "component App:\n  view:\n    column:\n      svg viewBox=\"0 0 8 8\" width=8 height=8:\n        rect width=8 height=8\n      text \"Drawn\"\n";
+        let data = bytes_from_source("test.app", "Drawn", false, source);
+        let mut content = decode(&data, api::Provider::Plain, "test.app")?;
+        assert_eq!(content.app.vectors.len(), 1);
+        content
+            .app
+            .vectors
+            .values_mut()
+            .for_each(|drawing| *drawing = Default::default());
+        let release = Release {
+            witness: None,
+            catalogue: content.catalogue,
+        };
+        let (app, plan, entry) = (content.app, content.plan, LaunchUrl::default());
+        windows::run_as::<false, _>(app, plan, entry, false, Some(release), |_| Ok(()))
+    });
 }

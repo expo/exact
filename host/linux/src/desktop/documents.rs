@@ -159,7 +159,7 @@ pub(super) fn present_app_code<const MOTION: bool, const HTTP: bool>(
             let rest = StoreWithAppCode {
                 store,
                 app_code,
-                script: Some(Box::new(script)),
+                script: Some(script),
             };
             Ok(crate::data_actor::Script { rest, actor })
         });
@@ -176,14 +176,15 @@ pub(super) fn present_app_code<const MOTION: bool, const HTTP: bool>(
                 (),
                 libs,
             )?;
-            Some(Box::new(script) as Box<dyn crate::Calls + Send>)
+            Some(script)
         } else {
             None
         };
+        #[cfg(not(feature = "app-code-direct"))]
+        let script = None::<()>;
         Ok(StoreWithAppCode {
             store,
             app_code,
-            #[cfg(feature = "app-code-direct")]
             script,
         })
     })
@@ -325,19 +326,18 @@ fn open_store(
 }
 
 #[cfg(feature = "app-code")]
-struct StoreWithAppCode {
+struct StoreWithAppCode<S> {
     store: StoreWorker,
     app_code: crate::app_code::AppCode,
     /// The worker of app.ts.
-    #[cfg(feature = "app-code-direct")]
-    script: Option<Box<dyn crate::Calls + Send>>,
+    script: Option<S>,
 }
 
 #[cfg(feature = "app-code")]
-impl std::panic::UnwindSafe for StoreWithAppCode {}
+impl<S> std::panic::UnwindSafe for StoreWithAppCode<S> {}
 
 #[cfg(feature = "app-code")]
-impl crate::Calls for StoreWithAppCode {
+impl<S: crate::Calls> crate::Calls for StoreWithAppCode<S> {
     fn durable() -> bool {
         true
     }
@@ -348,7 +348,6 @@ impl crate::Calls for StoreWithAppCode {
 
     fn cancel(&mut self, key: u64) {
         self.app_code.cancel(key);
-        #[cfg(feature = "app-code-direct")]
         if let Some(script) = &mut self.script {
             script.cancel(key);
         }
@@ -386,7 +385,6 @@ impl crate::Calls for StoreWithAppCode {
             }
             return;
         }
-        #[cfg(feature = "app-code-direct")]
         if let Some(script) = &mut self.script {
             return script.call(source, args, answer);
         }

@@ -159,7 +159,7 @@ fn a_client_signs_in_and_out_beside_drag_and_drop() {
         let origin = format!("ws://{address}");
         let (app, plan) = described("org.example.basket", &name, DRAGS, &origin, true);
         let (app, plan) = api::script::decode_actor(&api::encode(&app, &plan)?)?;
-        present(app, plan, LaunchUrl::default(), false, None)?;
+        present(app, plan, LaunchUrl::default(), false, Default::default())?;
         served.join().map_err(|_| LOST.into())
     });
 }
@@ -305,15 +305,6 @@ fn a_client_signs_in_and_out_beside_a_document_store() {
 #[cfg(all(feature = "documents", feature = "desktop-script-app-code"))]
 #[ignore = "requires Xvfb with xdotool and no window manager"]
 fn a_client_signs_in_and_out_beside_a_document_store_and_app_rs() {
-    use exact_library_build::{build_shared, Host};
-    const GREETER: &str = r#"use exact_app::Error;
-#[derive(Default)]
-struct Notes;
-exact_app::export!(Notes: greeting);
-impl Notes {
-    async fn greeting(&self) -> Result<String, Error> { Ok("Hello from app.rs".into()) }
-}
-"#;
     let name = "script::actor::tests::a_client_signs_in_and_out_beside_a_document_store_and_app_rs";
     let hand = async {
         let hand = Hand::opened("Notes 0").await;
@@ -333,25 +324,9 @@ impl Notes {
             )
             .replace("gap=12:\n", "gap=12:\n      text hello\n");
         let (id, origin) = ("org.example.fieldbook", format!("ws://{address}"));
-        std::fs::write(root.join("app.rs"), GREETER).unwrap();
+        std::fs::write(root.join("app.rs"), app_code::tests::GREETER).unwrap();
         let plan = written(root, (id, &name), store, &notes);
-        let manifest = std::fs::read(root.join("app.json")).unwrap();
-        let plans = contract::app_code_plans(root, Some(&plan), Some("linux"))?;
-        let library = root.join(api::app_code::FILE);
-        build_shared(
-            root,
-            &std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../.."),
-            &root.join("build"),
-            Host::Linux,
-            exact_toolchain_api::TARGET,
-            &serde_json::from_slice(&manifest).unwrap(),
-            Some(&plans),
-            false,
-            &library,
-        )?;
-        let mut code = api::app_code::AppCode::new(false, vec!["greeting".into()]);
-        code.seal(&library)?;
-        let digest = code.digest_bytes()?;
+        let (code, library) = app_code::tests::built(root, &plan)?;
         let store = api::documents::read(root, &plan)?.unwrap();
         let module = client(&origin);
         let app = api::app_code::describe_documents(root, &plan, true, code, store, module)?;
@@ -360,7 +335,7 @@ impl Notes {
         let (app, plan) = api::app_code::decode_documents_window::<false>(&bytes, provider, false)?;
         let (folder, entry) = (root.join("library"), LaunchUrl::default());
         let show = documents::present_app_code::<false, false>;
-        show(app, plan, entry, false, folder, (digest, library))?;
+        show(app, plan, entry, false, folder, library)?;
         served.join().map_err(|_| LOST.into())
     });
 }
@@ -382,6 +357,7 @@ fn a_second_launch_shows_the_window_of_an_update() {
     let installed = folder.clone();
     let hand = async move {
         let hand = Hand::opened("Sign in").await;
+        hand.0.set_visible(false);
         let mut again = std::process::Command::new(std::env::current_exe().unwrap())
             .args(["--exact", "--ignored", "--nocapture"])
             .arg(format!("desktop::{name}"))
@@ -398,6 +374,7 @@ fn a_second_launch_shows_the_window_of_an_update() {
         }
         let _ = again.kill();
         assert!(ended.expect("the second launch goes on").success());
+        hand.eventually(|window| window.is_visible()).await;
         hand.0.close();
     };
     alone(name, hand, |_| {
