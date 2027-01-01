@@ -146,19 +146,17 @@ impl State {
         Some(cause)
     }
 
-    fn fail(&mut self, request: Request, mut cause: Failure, streamed: bool) {
+    fn fail(&mut self, request: Request, mut cause: Failure) {
         self.more = false;
         let Some(streams) = &mut self.streams else {
             self.single_failure = Some((request.index == 0, cause));
             return;
         };
-        if streamed {
-            if let Cause::Report(Value::Record(fields)) = &cause.0 {
-                let mut report = fields.to_vec();
-                let message = cause.message().unwrap_or_default();
-                report[1] = Value::str(&format!("page {}: {message}", request.index + 1));
-                cause.0 = Cause::Report(Value::record(report));
-            }
+        if let Cause::Report(Value::Record(fields)) = &cause.0 {
+            let mut report = fields.to_vec();
+            let message = cause.message().unwrap_or_default();
+            report[1] = Value::str(&format!("page {}: {message}", request.index + 1));
+            cause.0 = Cause::Report(Value::record(report));
         }
         streams.failures.insert(request.index, (request, cause));
     }
@@ -437,7 +435,7 @@ impl Pages {
         let ask = resource.request(plan, args, None, forced, false, seal);
         if let Question::Rejected { cause, .. } = &ask {
             draft.state.pending = None;
-            draft.state.fail(request, cause.clone(), false);
+            draft.state.fail(request, cause.clone());
         } else {
             draft.state.pending = Some(request);
         }
@@ -478,7 +476,7 @@ impl Pages {
         let delta = match answer {
             Err(Failure(Cause::PageLimit, _)) => return Err(Trap::ValueTooLarge { pc: 0 }),
             Err(cause) => {
-                state.fail(request, cause, reader.is_some());
+                state.fail(request, cause);
                 Delta::Keep
             }
             Ok(page) => {
@@ -502,7 +500,6 @@ impl Pages {
                     state.fail(
                         request,
                         Failure::new("pagination", "non-advancing pagination cursor", ""),
-                        reader.is_some(),
                     );
                     Delta::Keep
                 } else {

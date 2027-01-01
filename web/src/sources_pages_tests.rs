@@ -60,6 +60,41 @@ if(row.reads||row.count!==1)throw Error('expected one page without a reader');
 }
 
 #[test]
+fn more_during_a_head_retry_waits_for_the_new_tail_cursor() {
+    let check = r#"
+const forced=new Set(),$readers=new Map();
+const row=pages({pageLimit:3,gate:()=>true,query:()=>[],next:v=>v[0],request:c=>c});
+function ask(){
+  pageGate(row,0);
+  return row.active;
+}
+function send(entry,next){
+  $readers.set(entry,{});
+  pageAnswer(row,entry,{value:[next]});
+}
+const first=ask();
+send(first,'b');
+row.demandMore=true;
+send(ask(),'c');
+pageAnswer(row,first,{failure:['error','offline','']});
+row.demandRetry=true;
+const retry=ask();
+row.demandMore=true;
+ask();
+send(retry,'x');
+const second=ask();
+if(second.cursor!=='x')throw Error('wrong second page');
+send(second,'y');
+if(ask()?.cursor!=='y')throw Error('lost demand for the third page');
+"#;
+    crate::tests::run_js(&format!(
+        "{}{}{check}",
+        crate::derive::equality(),
+        page_runtime(true, true)
+    ));
+}
+
+#[test]
 fn a_refused_cursor_replacement_keeps_the_page_and_retries_the_new_cursor() {
     let check = r#"
 const forced=new Set(),$readers=new Map(),console={error(){}},asked=[];
@@ -83,6 +118,7 @@ for(const retry of [false,true]){
   row.demandRetry=retry;
   pageGate(row,0);
   if(row.active||row.pendingMore||!row.failedMore||row.count!==2)throw Error('lost failure or page');
+  if(row.failureMore[1]!=='page 2: batch: source argument is not finite')throw Error(row.failureMore[1]);
 }
 if(!equal(asked,[null,2,0,0]))throw Error('wrong cursor '+asked);
 "#;

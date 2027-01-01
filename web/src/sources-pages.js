@@ -51,7 +51,11 @@ function pageDemand(index,demand){
   const key=enabled?row.query():null;
   if(enabled&&!Array.isArray(key))throw Error('invalid pagination query key');
   const reopen=row.enabled===false,reset=row.generation===0||!cacheEqual(key,row.identity);
-  const refresh=forced.delete(index),more=row.demandMore;
+  /*page-stream{*/if(row.queuedMore&&!row.active&&!row.follow){
+    row.queuedMore=false;
+    row.demandMore=true;
+  }
+  /*}else{*//*}page-stream*/const refresh=forced.delete(index),more=row.demandMore;
   const retry=row.demandRetry&&!reset&&(row.failed||row.failedMore);
   row.demandMore=row.demandRetry=false;
   row.enabled=enabled;
@@ -63,7 +67,7 @@ function pageDemand(index,demand){
     row.cursor=row.failure=row.failureMore=null;
     row.current=row.pending=row.failed=row.pendingMore=row.failedMore=row.capped=row.hasMore=false;
   }
-  /*page-stream{*/if(reset||refresh)row.reads=row.follow=null;
+  /*page-stream{*/if(reset||refresh)row.reads=row.follow=row.queuedMore=null;
   else if(row.follow&&!row.active){
     pageAgain(row,index,row.follow.page,row.follow.cursor);
     row.follow=null;
@@ -83,7 +87,8 @@ function pageDemand(index,demand){
   const waits=!reset&&enabled&&row.hasMore&&(head?row.pendingMore:row.pending&&more&&!row.pendingMore);
   if(head)row.generation++;
   if(!enabled)return reset;
-  if(!head&&waits)return row.pendingMore=true;
+  /*page-stream{*/if(!head&&waits&&row.reads)row.queuedMore=true;
+  /*}else{*//*}page-stream*/if(!head&&waits)return row.pendingMore=true;
   if(!head&&(row.active||row.failed||!row.hasMore||!(row.failedMore?retry:more)))return false;
   const cursor=head?null:row.cursor;
   row.failed=row.failedMore=false;
@@ -116,12 +121,13 @@ function pageAnswer(row,entry,answer){
     row.reads=row.reads?.slice()??[];
     const {page,cursor}=entry;
     if(failure){
+      row.queuedMore=false;
       if(row.active===entry){
         row.active=null;
         if(!tail)row.pending=false;
         row.pendingMore=false;
       }
-      if($readers.has(entry))failure=[failure[0],`page ${page+1}: ${failure[1]}`,failure[2]];
+      failure=[failure[0],`page ${page+1}: ${failure[1]}`,failure[2]];
       row.reads[page]={cursor,next:previous?.next,failure};
       pageFailures(row);
       return;
@@ -151,7 +157,7 @@ function pageAnswer(row,entry,answer){
       row.count=chunks.length;
       for(const chunk of chunks)row.size=pageSize(chunk,row.size);
       row.check?.(row);
-      if(page+1===row.count)pageCursor(row,next);
+      if(page+1===row.count)pageCursor();
       return;
     }
   }
@@ -171,7 +177,12 @@ function pageAnswer(row,entry,answer){
     row.size=size;
     row.chunks[row.count++]=answer.value;
     row.check?.(row);
-    pageCursor(row,next);
+    /*page-stream{*/return pageCursor();
+  }
+  function pageCursor(){
+    /*}else{*//*}page-stream*/row.cursor=next;
+    row.capped=next!==null&&row.count===row.pageLimit;
+    row.hasMore=next!==null&&!row.capped;
     return;
   }
   if(tail){
@@ -181,11 +192,6 @@ function pageAnswer(row,entry,answer){
     row.failed=true;
     row.failure=failure;
   }
-}
-function pageCursor(row,next){
-  row.cursor=next;
-  row.capped=next!==null&&row.count===row.pageLimit;
-  row.hasMore=next!==null&&!row.capped;
 }
 /*page-stream{*/function pageFailures(row){
   row.failure=row.reads[0]?.failure??null;
@@ -234,11 +240,10 @@ function pageList(input,decode,charge,maximum=Infinity,path){
 /*page-app{*/
 function releasePageApp(entry){
   entry.started=true;
-  const current=()=>/*page.login*/!hidden&&(resources[entry.resource].active===entry/*page-stream{*/||
-    resources[entry.resource].reads?.[entry.page]?.entry===entry&&$readers.has(entry)/*}else{*//*}page-stream*/);
+  const current=()=>/*page.login*/!hidden&&/*page-stream{*/(/*}else{*//*}page-stream*/resources[entry.resource].active===entry/*page-stream{*/||
+    resources[entry.resource].reads?.[entry.page]?.entry===entry&&$readers.has(entry))/*}else{*//*}page-stream*/;
   /*page-stream{*/entry.live=current;
-  /*}else{*//*}page-stream*/
-  const source=resources[entry.resource].source;
+  /*}else{*//*}page-stream*/const source=resources[entry.resource].source;
   const settle=answer=>{
     if(!current())return;
     const apply=()=>pageAnswer(resources[entry.resource],entry,answer);
@@ -248,16 +253,18 @@ function releasePageApp(entry){
       turn(()=>{});
     }
   };
-  const receive=value=>{
+  return /*page-stream{*/pageRead(entry,
+    /*}else{*//*}page-stream*/$appLoad(source,current).then(mod=>current()?mod[source](...entry.request.pageArgs):null)/*page-stream{*/,
+    /*}else{*/.then(/*}page-stream*/value=>{
     if(!current())return;
     const row=resources[entry.resource];
     let decoded;
     try{decoded=row.decode(value/*page-stream{*/,entry/*}else{*//*}page-stream*/);}
     catch(error){return settle({failure:['shape',source+': /*misfit*/'+$appMessage(error),'']});}
     settle({value:decoded});
-  };
-  const fail=error=>settle({failure:[$appCode(error),source+': '+$appMessage(error),'']});
-  return $appLoad(source,current).then(mod=>current()?mod[source](...entry.request.pageArgs):null)
-    .then(/*page-stream{*/v=>$sourceResult(entry,entry,v,(ok,value)=>ok?receive(value):fail(value))/*}else{*/receive/*}page-stream*/,fail);
+  },error=>settle({failure:[$appCode(error),source+': '+$appMessage(error),'']}));
 }
-/*}else{*//*}page-app*/
+/*page-stream{*/function pageRead(entry,call,receive,fail){
+  return call.then(v=>$sourceResult(entry,entry,v,(ok,value)=>ok?receive(value):fail(value)),fail);
+}
+/*}else{*//*}page-stream*//*}else{*//*}page-app*/

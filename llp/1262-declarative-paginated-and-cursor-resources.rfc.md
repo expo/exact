@@ -92,10 +92,15 @@ invalidates the flattened view. If the next token is unchanged, later tickets
 stay open. Otherwise retire them at commit. With no next token, remove their
 pages. With a new token, request the suffix in order up to the previous demand,
 keeping each old page visible until its replacement lands. Only one request
-at a time waits for a first value, including a retry.
+at a time waits for a first value, including a retry. A `more` that arrives
+during a retry of the first page waits for any replacements to finish. It
+then uses the last page's new cursor if the chain can still grow.
 
-A failed iterator leaves its last value in place. The head and the earliest
-failed tail expose their own failures, each naming the one-based page number.
+A failed iterator leaves its last value in place. Once a chain has opened an
+iterator, each failure names its page from 1, even if the request fails before
+the next iterator opens. The head and the earliest failed tail expose their
+own failures. A refused yield ends the reader even if the view also refuses
+the failure.
 Retry uses the failed page's original cursor. Refresh, reset and gate closure
 retire every iterator. Check this with
 `cargo test -p exact-core-engine --features app-modules --test all streamed_pages`

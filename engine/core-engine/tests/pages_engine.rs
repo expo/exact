@@ -535,13 +535,24 @@ component App:
       button "Stop" press=stop testId="stop"
 "#,
     );
+    let failure = || {
+        Reply::Called(Err(CallFailure::new(
+            CallFailureKind::Unavailable,
+            "offline",
+        )))
+    };
     let a = open(&mut e, None);
     send(&mut e, &a, 1, "D", Some("e"));
     shows(&mut e, "D false false false", &[&a]);
     press(&mut e, "more");
     let old = open(&mut e, Some("e"));
     send(&mut e, &old, 1, "E", Some("f"));
+    assert_eq!(e.deliver(&a, failure()), Verdict::Accepted);
+    press(&mut e, "retry");
+    let a = open(&mut e, None);
     press(&mut e, "more");
+    shows(&mut e, "DE true false false", &[&old, &a]);
+    send(&mut e, &a, 1, "D", Some("e"));
     let pending = open(&mut e, Some("f"));
     send(&mut e, &a, 2, "A", Some("b"));
     assert_eq!(e.take_cancelled(), [old.ticket(), pending.ticket()]);
@@ -556,12 +567,6 @@ component App:
     assert!(e.take_cancelled().is_empty());
     send(&mut e, &a, 3, "D", Some("e"));
     assert_eq!(e.take_cancelled(), [b.ticket(), c.ticket()]);
-    let failure = || {
-        Reply::Called(Err(CallFailure::new(
-            CallFailureKind::Unavailable,
-            "offline",
-        )))
-    };
     assert_eq!(e.deliver(&c, failure()), Verdict::Cancelled);
     let second = open(&mut e, Some("e"));
     shows(&mut e, "DXC true false false", &[&a, &second]);
@@ -579,6 +584,11 @@ component App:
         &[&a, &third],
     );
     assert_eq!(e.deliver(&third, failure()), Verdict::Accepted);
+    shows(&mut e, "DEG false false true/page 2: offline", &[&a]);
+    press(&mut e, "retry");
+    // The source can fail before returning an iterator.
+    let [call] = e.take_calls().try_into().ok().expect("one retry");
+    assert_eq!(e.deliver(&call.capability, failure()), Verdict::Accepted);
     shows(&mut e, "DEG false false true/page 2: offline", &[&a]);
     press(&mut e, "retry");
     let retry = open(&mut e, Some("e"));

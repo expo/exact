@@ -706,7 +706,8 @@ component App:
       text feed.map(p => p.label).join(",") testId="items"
       button "More" press=advance
 `,
-    'app.ts': `export async function* batch(cursor: string | null) {
+    'app.ts': `export function batch(cursor: string | null) { return loadPage(cursor); }
+async function* loadPage(cursor: string | null) {
   yield { label: "loading", token: null };
   yield { label: cursor ?? "first", token: cursor ? null : "second" };
 }`,
@@ -724,7 +725,10 @@ for (const [form, source] of [
   ['next', 'export function batch(cursor: string | null) { return { next: null } }'],
   ['arrow', 'export const batch = (cursor: string | null) => ({ token: null })'],
   ['block', 'export const batch = (cursor: string | null) => { return { token: null } }'],
-]) test('an ordinary actor page omits the reader runtime, ' + form, () => {
+  ['branches', 'export function batch(cursor: string | null) { if (cursor) return {token:null}; return {token:"b"} }'],
+  ['helper', 'function loadPage(cursor: string | null) { return {token:cursor} } export function batch(cursor: string | null) { return loadPage(cursor) }'],
+  ['typed', 'type Page = { token: string | null }; export function batch(cursor: string | null): Page { const page = {token:cursor}; return page }'],
+]) test('an ordinary actor page omits the page reader, ' + form, () => {
   const site = published(app('pages-reset-' + form, { dataActor: { scope: 'session-reset', sources: ['batch'] } }, {
     'app.contract': `type Page = { token: string? }
 routes nav:
@@ -749,7 +753,7 @@ component App:
   const scripts = readdirSync(site, { recursive: true }).filter(name => /\.(html|js)$/.test(name))
     .map(name => readFileSync(join(site, name), 'utf8')).join('\n');
   expect(scripts).toContain('$clientOpen');
-  expect(/\$client(Restart|Gates)|pageAgain|row\.reads/.test(scripts)).toBe(false);
+  expect(/\$client(Restart|Gates)|pageAgain|pageCursor|pageRead\(|row\.reads/.test(scripts)).toBe(false);
 });
 
 test('each screen and each item of a list follows its own iterator', async () => {

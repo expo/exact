@@ -132,6 +132,36 @@ export function read(mode: string): AsyncIterator<number> {
       expect(outcomes).toEqual(['shape', 'error', 'error'].map(code => [code, 1, ['abort', 'return', 'closed']]));
     }), 30000);
 
+  test('streamed pages stop reading when both the value and the failure refuse to render', () =>
+    withBrowserApp('page-refusal', async (root, browser) => {
+      const app = writeApp(root, {
+        ...meter,
+        'app.contract': `component App:
+  resource feed = read(cursor)
+    pages cursor: number
+    next p => some(p)
+    limit 2
+    as shape number
+  derive ratio = 1 / (feed.length == 0 && !failed(feed) ? 1 : 0)
+  view:
+    text ratio.toString()
+`,
+        'app.ts': `import { ticks } from "local/meter";
+export async function* read(cursor: number | null) {
+  try {
+    for await (const tick of ticks()) yield tick;
+  } finally { console.log("return"); }
+}`,
+      });
+      const page = await publishedPage(app, join(root, 'site'), browser, {init: () => {
+        window.events = [];
+        window.pulls = 0;
+        console.log = line => window.events.push(line);
+      }});
+      await page.waitForFunction(() => events.includes('return') || pulls > 1);
+      expect(await page.evaluate(() => [pulls, events])).toEqual([1, ['abort', 'closed', 'return']]);
+    }), 30000);
+
   const rooms = {
     'app.json': '{"app":{"id":"test.rooms","name":"Rooms"},"packages":["local/link"]}',
     'modules/link/module.contract': 'module:\n  stream counts(room: string): number lossless(8)\n',
@@ -210,8 +240,14 @@ export async function* batch(cursor: string | null) {
       await live('first', 'e');
       await send('e', 5);
       await shows('DE');
+      await send('first', -1);
+      await live('e');
+      await click('Retry');
+      await live('e', 'first');
       await click('More');
-      await live('first', 'e', 'f');
+      await shows('DE', true);
+      await send('first', 4);
+      await live('e', 'first', 'f');
       await send('first', 0);
       await shows('AE', true);
       await live('first', 'b');
@@ -273,7 +309,7 @@ export async function* batch(cursor: string | null) {
       await live('first');
       await click('Stop');
       await live();
-      expect(await page.evaluate(() => feeds.map(f => f.stops))).toEqual(Array(12).fill(1));
+      expect(await page.evaluate(() => feeds.map(f => f.stops))).toEqual(Array(13).fill(1));
     }), 30000);
 
   test('each key and each screen follows its own app.ts reader', () =>
