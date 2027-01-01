@@ -87,7 +87,7 @@ let work, browser, site = 0;
 beforeAll(async () => {
   work = mkdtempSync(join(tmpdir(), 'orientation-lock-'));
   const split = source.replace('home "/" Home\n  detail', 'home "/" split Home width=280 minWidth=600:\n    detail');
-  const fluid = split.replace('width=(wide ? 800 : 400)', 'width="100%"');
+  const fluid = split.replace('width=(wide ? 800 : 400)', 'width="100%" wakelock="screen"');
   const wake = source.replaceAll('orientationlock=', 'wakelock=')
     .replace('"landscape"', '"screen"').replace('"portrait"', '"screen"').replace('"portrait-primary"', '"none"');
   for (const [name, contract] of [['wake', wake], ['app', source], ['split', split], ['fluid', fluid]]) {
@@ -236,7 +236,10 @@ test.serial('an embedded app asks only while the element in full screen shows it
     });
     await page.addInitScript(phone);
     await page.goto('https://app.test/');
-    await page.evaluate(async () => (await import('/index.js')).mount(document.querySelector('div')));
+    await page.evaluate(display);
+    await page.evaluate(async () => {
+      window.app = (await import('/index.js')).mount(document.querySelector('div'));
+    });
     const log = () => page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(() => done(window.log.splice(0))))));
     const show = async (name) => {
       await page.evaluate(name => {
@@ -248,6 +251,7 @@ test.serial('an embedded app asks only while the element in full screen shows it
     const leave = () => page.evaluate(() => document.exitFullscreen());
     await show('video');
     expect(await log()).toEqual([]);
+    expect(await page.evaluate(() => wakes)).toEqual(['screen1', 'release1']);
     await leave();
     await show('section');
     expect(await log()).toEqual(['landscape']);
@@ -258,6 +262,8 @@ test.serial('an embedded app asks only while the element in full screen shows it
     await page.getByText('Clip').waitFor({ state: 'hidden' });
     expect(await log()).toEqual(['unlock']);
     await leave();
+    await page.evaluate(() => app.destroy());
+    expect(await page.evaluate(() => wakes)).toEqual(['screen1', 'release1', 'screen2', 'release2']);
   } finally {
     await page.close();
   }
@@ -293,7 +299,8 @@ test.serial('a refused or missing lock says so once, and a replaced one says not
 }, 60000);
 
 function display() {
-  const log = window.log = [];
+  const log = window.wakes = [];
+  window.log ??= log;
   Object.defineProperty(document, 'visibilityState', {get: () => window.visibility ?? 'visible'});
   window.show = state => {
     window.visibility = state;

@@ -16,5 +16,5 @@ pub(crate) const SCRIPT: BoxScript = BoxScript {
     ended: "document.removeEventListener('visibilitychange',settle);\
             document.removeEventListener('fullscreenchange',settle);\
             root.removeEventListener('toggle',settle,true);\
-            removeEventListener('resize',settle);changes.disconnect();release();",
+            window.removeEventListener('resize',settle);changes.disconnect();release();",
 };

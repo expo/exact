@@ -10,11 +10,16 @@ if(navigator.wakeLock){
     request?.then(lock=>lock?.release()).catch(()=>{});
     request=null;
   }
+  // An embedded app can sit in a shadow tree below the element in full screen.
+  function inside(stage,node){
+    for(let part=node;part;part=part.getRootNode().host)if(stage.contains(part))return true;
+    return false;
+  }
   function settle(){
     if(document.visibilityState==='visible'){
       const full=root.getRootNode().fullscreenElement??document.fullscreenElement;
       for(const node of root.querySelectorAll(holder)){
-        if(full&&!full.contains(node)&&!node.closest('dialog:modal'))continue;
+        if(full&&!inside(full,node)&&!node.closest('dialog:modal'))continue;
         if(node.closest('/*covered*/'))continue;
         if(node.checkVisibility?.({visibilityProperty:true})??(node.getClientRects().length&&getComputedStyle(node).visibility==='visible')){
           request??=take();
@@ -37,7 +42,7 @@ if(navigator.wakeLock){
   document.addEventListener('visibilitychange',settle);
   document.addEventListener('fullscreenchange',settle);
   root.addEventListener('toggle',settle,true);
-  addEventListener('resize',settle);
+  window.addEventListener('resize',settle);
   /*added*/
   settle();
 }
