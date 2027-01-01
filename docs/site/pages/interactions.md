@@ -1882,7 +1882,7 @@ For a long feed, start with `virtualized=true`. For a day’s schedule where you
 }
 ```
 
-This setting applies to the app’s vertical scroll views. Vertical travel must exceed 1 pt and be greater than horizontal travel, so a small width overrun is fine. A development build explains once per scroll view why it skipped one. Rows more than 200 pt above or below the visible area stop drawing. Keep decorations within 200 pt of their row or they can disappear with it. The switch leaves memory use for mounted rows in place. To keep just a few rows of a virtualized list alive, use `keep-mounted`.
+This setting applies to the app’s vertical scroll views. iOS counts the adjusted content insets on both axes. Vertical travel must exceed 1 pt and be greater than horizontal travel, so a small width overrun is fine. A development build explains once per scroll view why it skipped one. Rows more than 200 pt above or below the visible area stop drawing. Keep decorations within 200 pt of their row or they can disappear with it. The switch leaves memory use for mounted rows in place. To keep just a few rows of a virtualized list alive, use `keep-mounted`.
 
 Use a stable key for an ordinary list beside a virtualized one. Here, adding day 1 leaves days 2 through 4 with the same keys and labels. The engine can reuse their rows when the app does not read the loop index. Selecting a different day also changes the hour labels, so the list updates the visible hours.
 

@@ -163,7 +163,13 @@ fn row_cull_only_links_for_opted_in_scroll_views() {
                 .any(|p| p.ends_with("row-cull/RowCull.swift")),
             expected
         );
-        for name in ["cullAfterApply", "cullRows", "pauseRowCull", "hiddenForHit"] {
+        for name in [
+            "cullAfterApply",
+            "cullRows",
+            "releaseRowCull",
+            "pauseRowCull",
+            "hiddenForHit",
+        ] {
             assert_eq!(links.contains(name), expected, "{name} in {config}");
         }
     }

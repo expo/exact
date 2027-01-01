@@ -36,7 +36,7 @@ extension SceneControl {
     objc_getAssociatedObject(object, key()) as? RowCull
   }
 
-  fileprivate static func release(_ layer: CALayer) {
+  static func release(_ layer: CALayer) {
     guard let previous = owner(layer) else { return }
     previous.hidden.remove(layer)
     objc_setAssociatedObject(layer, key(), nil, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
@@ -77,8 +77,9 @@ extension SceneControl {
   func layout(_ scroll: SceneScroll) {
     guard pictures == 0 else { return }
     let port = scroll.bounds
-    let down = scroll.contentSize.height - port.height
-    let across = scroll.contentSize.width - port.width
+    let inset = scroll.adjustedContentInset
+    let down = scroll.contentSize.height + inset.top + inset.bottom - port.height
+    let across = scroll.contentSize.width + inset.left + inset.right - port.width
     guard down > 1 && down > across else {
       showAll()
       if rowCullDevelopment && !explained && !port.isEmpty && scroll.contentSize.height > 0 {
@@ -116,7 +117,8 @@ extension SceneControl {
           kept.insert(ObjectIdentifier(child))
         } else {
           if previous != nil { show(child) }
-          if frame.height > band.height, depth < 4 { walk(child, depth + 1) }
+          // A paint layer owns its decorations. Only views contain rows.
+          if view != nil && frame.height > band.height, depth < 4 { walk(child, depth + 1) }
         }
       }
     }

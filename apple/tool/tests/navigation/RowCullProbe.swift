@@ -90,6 +90,13 @@ struct RowCullProbe {
     layout(0)
     layout(0)
     check(!rows[60].layer.isHidden && !paint.isHidden, "a two-axis list stayed culled")
+    scroll.contentInset.top = 20
+    layout(0)
+    check(paint.isHidden, "vertical insets did not count toward travel")
+    scroll.contentInset.left = 20
+    layout(0)
+    check(!paint.isHidden, "horizontal insets did not count toward travel")
+    scroll.contentInset = .zero
     scroll.contentSize.width = 390
     layout(0)
 
@@ -294,6 +301,30 @@ struct RowCullProbe {
       check(peer.layer.isHidden, "a viewless picture revealed a sibling list")
       scroll.layoutIfNeeded()
       check(row.isHidden && paint.isHidden, "sharing lost a hide or did not resume culling")
+      host.poolRemovedLayer(paint)
+      let reused = host.takePooledLayer()!
+      check(reused === paint, "the paint did not return from the pool")
+      reused.isHidden = true
+      check(hiddenForPicture(reused), "a reused layer kept its cull record")
+      scroll.setNeedsLayout()
+      scroll.layoutIfNeeded()
+      check(reused.isHidden, "the old list revealed reused paint")
+
+      let tall = CALayer()
+      tall.frame = CGRect(x: 0, y: 0, width: 300, height: 1000)
+      let edge = CALayer()
+      edge.frame = CGRect(x: 0, y: 990, width: 300, height: 10)
+      edge.backgroundColor = UIColor.red.cgColor
+      tall.addSublayer(edge)
+      scroll.layer.addSublayer(tall)
+      host.layers[3] = tall
+      scene.nodes[3] = ExactSceneNode(node: 3, flags: 0, frame: tall.frame)
+      scroll.setNeedsLayout()
+      scroll.layoutIfNeeded()
+      let bordered = SharePictureSource(host, 3, window)!.render()
+      pixel.clear(CGRect(x: 0, y: 0, width: 1, height: 1))
+      pixel.draw(bordered.cgImage!, in: tall.bounds)
+      check(pixel.data!.load(as: UInt8.self) == 255, "a tall picture lost its bottom border")
       host.layers[3] = nil
       check(SharePictureSource(host, 3, window) == nil, "sharing included a scene hide")
       row.isHidden = false

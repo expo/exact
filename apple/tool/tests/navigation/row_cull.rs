@@ -77,6 +77,16 @@ const SEEDS: &[(&str, &str, &str)] = &[
         "a two-axis list stayed culled",
     ),
     (
+        "scroll.contentSize.height + inset.top + inset.bottom - port.height",
+        "scroll.contentSize.height - port.height",
+        "vertical insets did not count toward travel",
+    ),
+    (
+        "scroll.contentSize.width + inset.left + inset.right - port.width",
+        "scroll.contentSize.width - port.width",
+        "horizontal insets did not count toward travel",
+    ),
+    (
         "visit(view)",
         "visit(view.window ?? view)",
         "sharing paused another session",
@@ -113,6 +123,16 @@ const VISUAL_SEEDS: &[(&str, &str, &str)] = &[
         "()",
         "a viewless picture drew blank paint",
     ),
+    (
+        "view != nil && frame.height > band.height",
+        "frame.height > band.height",
+        "a tall picture lost its bottom border",
+    ),
+    (
+        "releaseRowCull(layer)",
+        "()",
+        "a reused layer kept its cull record",
+    ),
 ];
 const REASON: &str = "sideways travel equals or exceeds vertical travel";
 const PLAIN: &str = r#"
@@ -134,13 +154,37 @@ fn row_cull_leaves_only_the_render_tree_with_w1_seeds() {
     let apple = repo_root().join("apple");
     let tmp = tempfile::tempdir().unwrap();
     let stubs = tmp.path().join("Stubs.swift");
-    fs::write(&stubs, style_harness::source().replacen("@main\n", "", 1)).unwrap();
+    // Replace the style harness's disposable layers with the presenter's paint pool.
+    let recycle = include_str!("../../../swift/RowRecycle.swift");
+    let pool = &recycle[recycle.find("private final class RecyclePool").unwrap()
+        ..recycle.find("  private func resetRecycledCommon").unwrap()];
+    let methods = &recycle[recycle.find("  func poolRemovedLayer").unwrap()
+        ..recycle.find("  func canPairView").unwrap()];
+    let plain_harness = style_harness::source().replacen("@main\n", "", 1);
+    let mut harness = plain_harness.clone();
+    harness.replace_range(
+        harness.find("  func takePooledLayer").unwrap()..harness.find("  func frameLayer").unwrap(),
+        "  var recyclePool: AnyObject?\n  func canPoolLayer(_: CALayer) -> Bool { true }\n",
+    );
+
     let style = fs::read_to_string(apple.join("swift/Style.swift")).unwrap();
     let cull = fs::read_to_string(apple.join("row-cull/RowCull.swift")).unwrap();
     // Use the sheet's picture source without presenting a sheet.
     let share = include_str!("../../../swift/Share.swift");
     let pictures = &share[share.find("@MainActor private func shareLayer").unwrap()
         ..share.find("extension AppleShareDecoder.Request").unwrap()];
+    let mut pictures = format!("{pictures}\n{pool}{methods}}}\n");
+    for hook in [
+        "resetRowPlacement",
+        "resetPooledLayerMotion",
+        "cancelFoldPaintTree",
+        "releaseRowCull",
+    ] {
+        let prefix = format!("private func {hook}(");
+        let stub = recycle.lines().find(|s| s.contains(&prefix)).unwrap();
+        pictures += &format!("{stub}\n");
+    }
+    let pictures = pictures.as_str();
     let parts = include_str!("../../../swift/ShareRequest.swift");
     let parts = &parts[parts.find("extension Snapshot {").unwrap()..];
     let paint = include_str!("../../../appearance/SessionAppearance.swift")
@@ -167,11 +211,14 @@ fn row_cull_leaves_only_the_render_tree_with_w1_seeds() {
         let mut flags = vec!["BOX_PAINT", "NAV_CHROME", "VIEWPORT", "SCROLL"];
         let mut source = format!("let rowCullDevelopment = true\n{PROBE}");
         if let Some((appearance, pictures)) = visual {
+            fs::write(&stubs, &harness).unwrap();
             flags.push("VISUAL_STYLE");
             let native = tmp.path().join("NativeAppearance.swift");
             fs::write(&native, format!("{appearance}\n{paint}")).unwrap();
             files.extend([native, apple.join("swift/TakeFocus.swift")]);
             source += &format!("\n{pictures}\n{parts}");
+        } else {
+            fs::write(&stubs, &plain_harness).unwrap();
         }
         if let Some(cull) = cull {
             fs::write(&c, cull).unwrap();

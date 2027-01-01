@@ -250,11 +250,7 @@ impl SwiftHooks {
         scroll: bool,
         sources: &mut Vec<PathBuf>,
     ) {
-        self.cull_rows = scroll
-            && std::env::var_os("EXACT_APPLE_CULL_ROWS").map_or_else(
-                || manifest["apple"]["cullRows"] == true,
-                |value| value == "1",
-            );
+        self.cull_rows = scroll && manifest["apple"]["cullRows"] == true;
         sources.swift(self.cull_rows, "row-cull/RowCull");
     }
 
