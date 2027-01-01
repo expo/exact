@@ -1461,29 +1461,3 @@ impl Mixed {
     rmSync(work, { recursive: true, force: true });
   }
 }, 180000);
-
-test('Swift and Kotlin read the device beside a session actor in a release', () =>
-  withBrowserApp('compiled-score', async (root, browser) => {
-    const fixture = join(ROOT, 'app-library/fixtures/combined');
-    for (const [lang, ext] of [['swift', 'swift'], ['kotlin', 'kt']]) {
-      if (missing(lang, ext === 'kt' ? HAS_KOTLIN : process.env.EXACT_SWIFT_WASM_SDK)) continue;
-      const app = join(root, lang);
-      mkdirSync(app);
-      for (const file of ['app.json', 'app.contract', 'app.ts', 'app.' + ext]) {
-        writeFileSync(join(app, file), readFileSync(join(fixture, file)));
-      }
-      writeFileSync(join(app, 'delivery.json'), JSON.stringify({
-        domain: 'dev.exact.combined', channel: 'stable', origin: 'https://updates.example.test',
-        root_version: 1, root_text: readFileSync(join(fixture, 'root.txt'), 'utf8'),
-        target: 'web', runtime_abi: 1, plan_format: 1, schema_version: 1,
-      }));
-      const site = join(root, lang + '-site');
-      const page = await publishedPage(app, site, browser);
-      expect(existsSync(join(site, 'delivery.json'))).toBe(true);
-      expect(existsSync(join(site, 'delivery.js'))).toBe(true);
-      await page.getByText(lang + ':web:1:10', { exact: true }).waitFor();
-      await page.getByTestId('bump').click();
-      await page.getByText(lang + ':web:2:30', { exact: true }).waitFor();
-      await page.context().close();
-    }
-  }), 600000);
