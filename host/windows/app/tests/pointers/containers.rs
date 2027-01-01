@@ -191,9 +191,9 @@ fn seeded_an_element_hears_a_press_in_the_field_that_has_the_focus() {
     );
 }
 
-/// The window sends no `Cancel` when this press gives a field the focus.
+/// As on the web, the press moves the focus after its listener, so the button has it in the end.
 #[test]
-fn seeded_a_button_that_moves_the_focus_to_a_field_keeps_its_press() {
+fn seeded_a_button_whose_listener_moves_the_focus_keeps_its_press() {
     let source = page(
         r#"      button press=go pointerdown=ask pointerup=up pointercancel=lost width=100 height=30:
         text "Ask"
@@ -205,7 +205,8 @@ fn seeded_a_button_that_moves_the_focus_to_a_field_keeps_its_press() {
     );
     let mut display = open(&source);
     send(&mut display, [MouseDown(10, 10, NONE), Expose]);
-    assert_eq!(display.host.focus(), display.host.find("code"));
+    let focus = display.host.focus();
+    assert!(focus.is_some() && focus != display.host.find("code"));
     send(&mut display, [MouseUp(10, 10, NONE)]);
     let log = display.host.text("log").unwrap();
     assert_eq!(log, "up 10,10 press ");
@@ -392,6 +393,53 @@ fn seeded_a_capture_listener_runs_before_the_press_moves_the_focus() {
         before = after;
     }
     // The press of a listener that opens a dialog leaves the focus in the dialog.
+    let press = [MouseDown(20, 100, NONE), MouseUp(20, 100, NONE)];
+    send(&mut display, press);
+    support::show(&mut display);
+    let close = display.host.find("close");
+    assert!(close.is_some() && display.host.focus() == close);
+}
+
+#[test]
+fn a_press_is_heard_before_it_moves_the_focus() {
+    let source = r##"component App:
+  state log = ""
+  action say(what: string):
+    log = `${log}${what}; `
+  action ask:
+    showModal("card")
+  view:
+    column width=300 height=400:
+      column width=300 height=80 pointerdown=say("down"):
+        input id="name" aria-label="Name" value="" focus=say("focus") blur=say("blur") width=150 height=40
+        box width=300 height=40
+      box width=300 height=40 pointerdown=ask
+      button "Panel" popovertarget="early" width=150 height=30
+      text log testId="log"
+      column id="early" popover="auto" width=80 height=40 toggle=say("toggle"):
+        text "Early"
+      dialog id="card" aria-label="Card" width=200 height=100:
+        button "Close" testId="close" commandfor="card" command="close"
+"##;
+    let mut display = open(source);
+    send(&mut display, [Resize((300, 400), 96), Expose]);
+    let mut before = String::new();
+    for (y, log) in [
+        (20, "down; focus; "),
+        (60, "down; blur; "),
+        (135, "toggle; "),
+        (60, "down; toggle; "),
+    ] {
+        send(
+            &mut display,
+            [MouseDown(100, y, NONE), MouseUp(100, y, NONE)],
+        );
+        support::show(&mut display);
+        let after = display.host.text("log").unwrap();
+        assert_eq!(after.strip_prefix(&before), Some(log), "{y}");
+        before = after;
+    }
+    // The focus stays in a dialog that the listener opened.
     let press = [MouseDown(20, 100, NONE), MouseUp(20, 100, NONE)];
     send(&mut display, press);
     support::show(&mut display);

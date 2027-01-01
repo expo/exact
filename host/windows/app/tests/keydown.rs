@@ -452,4 +452,62 @@ component App:
         show(&mut display);
         assert_eq!(log(&display), "ArrowUp:3 ArrowUp:4");
     }
+
+    /// Press a key as the window does for one that is a modifier.
+    fn modifier(display: &mut Display<Standard>, key: usize, l: isize, held: Held) {
+        let (name, held) = exact_windows::modifier_key(key, l, held).unwrap();
+        down(
+            display,
+            Stroke(name, held, l & 1 << 30 != 0),
+            key_code(key, l),
+        );
+    }
+
+    #[test]
+    fn a_modifier_alone_is_a_press_and_a_release() {
+        const REPEAT: isize = 1 << 30;
+        let (key, left, right) = (0x10, 0x2a << 16, 0x36 << 16);
+        let mut display = open(PAGE);
+        let mut before = String::new();
+        focus(&mut display, "one");
+        modifier(&mut display, key, left, SHIFT);
+        modifier(&mut display, key, left | REPEAT, SHIFT);
+        assert_eq!(
+            heard(&display, &mut before),
+            "one:Shift+shift@one page:Shift+shift@one one:Shift+shift+repeat@one page:Shift+shift+repeat@one"
+        );
+        // Each Shift key has a release of its own, and Shift is held until the last.
+        modifier(&mut display, key, right, SHIFT);
+        heard(&display, &mut before);
+        send(&mut display, Release(key_code(key, left), None, SHIFT));
+        assert_eq!(
+            heard(&display, &mut before),
+            "ONE:Shift+shift@one PAGE:Shift+shift@one"
+        );
+        send(&mut display, Release(key_code(key, right), None, NONE));
+        assert_eq!(heard(&display, &mut before), "ONE:Shift@one PAGE:Shift@one");
+    }
+
+    #[test]
+    fn each_modifier_has_the_name_of_the_web() {
+        let control = Held {
+            control: true,
+            ..NONE
+        };
+        let both = Held {
+            alt: true,
+            ..control
+        };
+        let extended = 1 << 24;
+        let name = |key, l, held| exact_windows::modifier_key(key, l, held);
+        assert_eq!(name(0x11, 0, control), Some(("Control", control)));
+        assert_eq!(name(0x12, 0, both), Some(("Alt", both)));
+        assert_eq!(name(0x12, extended, both), Some(("AltGraph", NONE)));
+        assert_eq!(name(0x5b, extended, NONE), Some(("Meta", NONE)));
+        assert_eq!(name(0x41, 0, NONE), None);
+        // AltGr presses nothing and moves no focus.
+        let mut display = open(PAGE);
+        modifier(&mut display, 0x12, extended, both);
+        assert_eq!(log(&display), "page:AltGraph@");
+    }
 }
