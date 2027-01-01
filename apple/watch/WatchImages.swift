@@ -13,13 +13,15 @@ final class WatchImages {
 }
 
 extension ExactModuleContext {
-  func permitsImage(_ path: String, for _: CallContext) -> Bool {
-    watchImageFolders.contains { prefix in
+  func permitsImage(_ path: String, for _: CallContext) throws -> Bool {
+    try Task.checkCancellation()
+    return watchImageFolders.contains { prefix in
       path.utf8.elementsEqual(prefix.utf8) || path.utf8.starts(with: (prefix + "/").utf8)
     }
   }
 
-  func selectedImage(_ path: String, _: CallContext) -> ExactAppFiles? {
+  func selectedImage(_ path: String, _: CallContext) throws -> ExactAppFiles? {
+    try Task.checkCancellation()
     guard images.selections[path] != nil else { return nil }
     return ExactAppFiles(home: NSHomeDirectory(), mac: nil)
   }

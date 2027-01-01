@@ -36,38 +36,40 @@ import ExactModules
       context call: CallContext, args: ExactSignIn_SignInWithGoogleArgs
     ) async throws -> SignInCredential {
       var task: Task<Void, Never>?
-      return try await context.present(call, waitForDismissal: { await task?.value }) {
-        presenter, reply in
-        guard !destroyed else { throw ModuleCallError.cancelled(requestId: call.requestId) }
-        guard active == nil else { throw ModuleCallError.busy(resource: "google-sheet") }
-        #if os(macOS)
-          let window = presenter
-        #else
-          guard let window = presenter.viewIfLoaded?.window else {
-            throw ModuleCallError.cancelled(requestId: call.requestId)
-          }
-        #endif
-        let session = ExactSignInGoogleSession(
-          sessionId: call.sessionId, googleClientId: googleServerClient,
-          iosClientId: googleIosClient, anchorProvider: { window })
-        let signIn = Task { [weak self] in
-          defer { self?.active = nil }
-          do {
-            reply.send(try await session.signInWithGoogle(context: call, args: args))
-          } catch let error as ModuleCallError {
-            if case .cancelled = error {
-              await Self.waitForDismissal(of: presenter)
+      return try await context.present(
+        call, waitForDismissal: { await task?.value },
+        start: {
+          presenter, reply in
+          guard !destroyed else { throw ModuleCallError.cancelled(requestId: call.requestId) }
+          guard active == nil else { throw ModuleCallError.busy(resource: "google-sheet") }
+          #if os(macOS)
+            let window = presenter
+          #else
+            guard let window = presenter.viewIfLoaded?.window else {
+              throw ModuleCallError.cancelled(requestId: call.requestId)
             }
-            reply.fail(error)
-          } catch {
-            reply.fail(
-              ModuleCallError.custom(code: "SignInFailed", message: "Google sign-in failed."))
+          #endif
+          let session = ExactSignInGoogleSession(
+            sessionId: call.sessionId, googleClientId: googleServerClient,
+            iosClientId: googleIosClient, anchorProvider: { window })
+          let signIn = Task { [weak self] in
+            defer { self?.active = nil }
+            do {
+              reply.send(try await session.signInWithGoogle(context: call, args: args))
+            } catch let error as ModuleCallError {
+              if case .cancelled = error {
+                await Self.waitForDismissal(of: presenter)
+              }
+              reply.fail(error)
+            } catch {
+              reply.fail(
+                ModuleCallError.custom(code: "SignInFailed", message: "Google sign-in failed."))
+            }
           }
-        }
-        task = signIn
-        active = signIn
-        return { signIn.cancel() }
-      }
+          task = signIn
+          active = signIn
+          return { signIn.cancel() }
+        })
     }
 
     // Cancelling a web session reports no end of its dismissal, so read what the
