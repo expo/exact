@@ -627,7 +627,8 @@ pub(super) fn open(
                 }
                 PropId::NavigationBack => {
                     if let Some(name) = value.as_str().filter(|s| !s.is_empty()) {
-                        if split::names_back(plan) {
+                        // Only a route session reads the name.
+                        if split::names_back(plan) && crate::routes::stateful(plan) {
                             attrs.push_str(&format!(" data-sheet-back=\"{}\"", escape(name)));
                         }
                     }

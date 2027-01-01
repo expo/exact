@@ -708,6 +708,7 @@ for (const path of ['/', '/note']) {
     const html = await at.html();
     expect(html).toContain('coldPatch=true');
     expect(html).toMatch(/<main [^>]*data-sheet-back="shut"/);
+    expect(html).not.toContain('// Presses');
     if (path === '/') await at.press('open');
     await at.node('asked').waitFor();
     await at.page.keyboard.press('Escape');
@@ -735,28 +736,63 @@ test('a declared sheet reads navigationBack from the published root', async () =
   await at.close();
 }, 15000);
 
-test('Escape presses Cancel on a request page before the route continuation loads', async () => {
+test('Escape presses Cancel on a request page before and after the route continuation loads', async () => {
   const at = await open('escape-request', `routes nav:
   home "/" render=build:
     note "/note" render=request
+    last "/last" render=request
     edit "/edit" modal render=build
 component App:
   state asked = 0
+  state named = true
   action follow(url: string):
     nav = go(nav, url)
   action ask:
     asked = asked + 1
+  action drop:
+    named = false
   view:
     main navigationKey=\`\${top(nav).id}\` navigationBack="shut" navigate=follow:
       if top(nav).name == "home":
         link "Open" href="/note"
       else:
         column navigationKey=\`\${top(nav).id}\` navigationPresentation=(asked >= 0 ? "modal" : ""):
-          button "Cancel" id="shut" press=ask
+          if named:
+            button "Cancel" id="shut" press=ask
+          button "Drop" press=drop testId="drop"
+          link "Next" href="/last" testId="next"
+          text top(nav).name testId="page"
           text asked testId="asked"
 `, {path: '/note'});
   expect(await at.html()).toContain('regionState');
   await at.page.keyboard.press('Escape');
   expect(await at.text('asked')).toBe('1');
+  await at.press('next');
+  await at.page.waitForFunction(() => document.querySelector('[data-testid=page]').textContent === 'last');
+  await at.page.keyboard.press('Escape');
+  expect(await at.text('asked')).toBe('2');
+  await at.press('drop');
+  await at.page.keyboard.press('Escape');
+  await at.page.waitForFunction(() => document.querySelector('[data-testid=page]').textContent === 'note');
+  await at.close();
+}, 15000);
+
+test('a modal page without a route session does not carry the navigationBack name', async () => {
+  const at = await open('escape-static', `routes nav:
+  home "/" render=build:
+    note "/note" render=build
+component App:
+  view:
+    main navigationKey=\`\${top(nav).id}\` navigationBack="shut":
+      if top(nav).name == "home":
+        link "Open" href="/note"
+      else:
+        column navigationKey=\`\${top(nav).id}\` navigationPresentation="modal":
+          link "Close" id="shut" href="/"
+`, {path: '/note'});
+  const html = await at.html();
+  expect(html).toContain('data-route-modal');
+  expect(html).not.toContain('<script');
+  expect(html).not.toContain('data-sheet-back');
   await at.close();
 }, 15000);

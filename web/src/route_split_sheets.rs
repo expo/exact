@@ -17,11 +17,18 @@ pub(crate) fn names_back(plan: &Plan) -> bool {
 }
 
 /// The shared Back lookup and the Escape listener for panes outside a native dialog.
+/// A cold region cannot go back, and its listener stays after the route session loads. It takes
+/// only an Escape that presses the control, and leaves every other one to the session.
 pub(crate) fn back_script(plan: &Plan) -> String {
     let named = names_back(plan);
-    let press = pick(named, include_str!("route-back.js"));
-    if !has_route_modal(plan) {
-        return press.into();
+    let press = if named {
+        crate::events::compact_script(include_str!("route-back.js"))
+    } else {
+        String::new()
+    };
+    let cold = plan.facts.cold_region.is_some();
+    if !has_route_modal(plan) || cold && !named {
+        return press;
     }
     let modal = pick(crate::events::modal_keys(plan), "e._keyModal||");
     let back = "turn(()=>{nav=routeMove('back',nav);})";
@@ -30,14 +37,14 @@ pub(crate) fn back_script(plan: &Plan) -> String {
         false => back.into(),
     };
     let pane = "r.querySelector('[data-route-modal]:not([inert])')";
-    let (test, unless) = match named {
-        true => (
-            format!("const page={pane};if(page)"),
-            "if(!routeBackPress(page))",
+    let take = match (cold, named) {
+        (true, _) => format!("const page={pane};if(page&&routeBackPress(page))e.preventDefault();"),
+        (_, true) => format!(
+            "const page={pane};if(page){{e.preventDefault();if(!routeBackPress(page)){back};}}"
         ),
-        false => (format!("if({pane})"), ""),
+        _ => format!("if({pane}){{e.preventDefault();{back};}}"),
     };
-    format!("{press}addEventListener('keydown',e=>{{if(e.key!=='Escape'||e.defaultPrevented||{modal}r.querySelector('dialog:modal,:popover-open'))return;{test}{{e.preventDefault();{unless}{back};}}}});")
+    format!("{press}addEventListener('keydown',e=>{{if(e.key!=='Escape'||e.defaultPrevented||{modal}r.querySelector('dialog:modal,:popover-open'))return;{take}}});")
 }
 
 /// Whether the runtime of declared sheets can present this page. A page that computes its
