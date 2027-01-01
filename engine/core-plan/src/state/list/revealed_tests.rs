@@ -1367,10 +1367,16 @@ fn fixed_views_surround_only_the_mounted_rows() {
             );
             assert_eq!(ends, [s.target("m17"), s.target("m23")]);
             let children = s.reader().child_order(id);
+            let reader = s.style_reader();
+            let (_, positions) = reader.indexed_rows(id).unwrap();
+            let positions: Vec<_> = positions.collect();
+            assert_eq!(positions.len(), children.len() as usize);
             if before > 0 {
+                assert_eq!(positions[0], None);
                 assert_eq!(children.get(0), ends[0]);
             }
             if after > 0 {
+                assert_eq!(positions.last(), Some(&None));
                 assert_eq!(children.get(children.len() - 1), ends[1]);
             }
             assert!(mounted_rows(&s, id).len() < 100);

@@ -539,7 +539,7 @@ impl crate::paint::Reader<'_> {
     }
 
     /// The index used for keyed reveals and the position of each displayed child.
-    /// A spacer occupies a child slot but has no row.
+    /// Spacers and fixed views occupy child slots but have no row.
     pub fn indexed_rows(
         &self,
         id: SlotId,
@@ -552,6 +552,16 @@ impl crate::paint::Reader<'_> {
             Child::Row(i) => Some(i),
             Child::Space(..) => None,
         });
+        let [head, foot] = if exact_core_regions::template::LIST_MARKS {
+            list.marks
+        } else {
+            [false; 2]
+        };
+        let children = head
+            .then_some(None)
+            .into_iter()
+            .chain(children)
+            .chain(foot.then_some(None));
         Some((list.index.borrow(), children))
     }
 }

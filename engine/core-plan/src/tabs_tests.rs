@@ -1142,3 +1142,32 @@ fn editing_one_label_keeps_the_other_tab_rows() {
     };
     assert_eq!(edits(128), edits(512));
 }
+
+#[test]
+fn fixed_views_survive_opening_a_panel_in_a_new_window() {
+    for head in ["", r#"view height=17 testId="head""#] {
+        let source = KEPT_GROUP_PANELS
+            .replace("groups = [1, 2]", "groups = [2]")
+            .replace("if i == 50", "if i == 0")
+            .replace(
+                r#"testId="first""#,
+                &format!("listStyle=\"none\" testId=\"first\"\n                {head}"),
+            )
+            .replace(
+                r#"testId="body-b""#,
+                "testId=\"body-b\"\n                view height=23 testId=\"foot\"",
+            );
+        let mut s = panel_windows(&contract::compile(&source).unwrap());
+        assert!(s.target("body-a").is_some());
+        s.action(exact_plan::ActionsId(0), &[]).unwrap();
+        let first = s.target("first").unwrap();
+        assert!(s.target("body-b").is_some());
+        let foot = s.target("foot").unwrap();
+        s.report_window(first, 1200.).unwrap();
+        let children = s.reader().child_order(first);
+        if !head.is_empty() {
+            assert_eq!(children.get(0), Some(s.target("head").unwrap()));
+        }
+        assert_eq!(children.get(children.len() - 1), Some(foot));
+    }
+}
