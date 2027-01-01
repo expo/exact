@@ -276,13 +276,16 @@ fn only_placeholder_choices_or_reload_link_fitting() {
         (r#""Search""#, false),
         (r#"["Search notes", "Search"]"#, true),
     ] {
-        std::fs::write(
+        let source = format!(
+            "component App:\n  view:\n    input aria-label=\"Notes\" placeholder={value}\n"
+        );
+        std::fs::write(&file, &source).unwrap();
+        let check = contract::CompileSession::new().check_path_source_for_target(
             &file,
-            format!(
-                "component App:\n  view:\n    input aria-label=\"Notes\" placeholder={value}\n"
-            ),
-        )
-        .unwrap();
+            &source,
+            Some("ios"),
+        );
+        assert!(check.ok, "{:?}", check.diagnostics);
         let contract::PortCompiled::Ordinary(plan, _) =
             contract::compile_path_ported_for_target(&file, "ios").unwrap()
         else {

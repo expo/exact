@@ -690,8 +690,6 @@ impl Lowerer<'_> {
         }
         if self.profile == crate::Profile::Terminal
             || !matches!(self.cx.named_host, None | Some("ios"))
-            || self.cx.web_target
-            || self.cx.android_target
         {
             return err("lower-attr-tag", "A list of `placeholder` alternatives needs iOS. Use one placeholder string on this host.", a.span);
         }
