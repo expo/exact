@@ -90,7 +90,7 @@ pub(crate) fn collection_product(
     let plan = collection.plan();
     reject_if!(exact_core_plan::native_tables::root_before_unload(plan) != Ok(false)
         || exact_core_plan::calls_command(plan, "cancelClose") =>
-        "Remove beforeunload and cancelClose() from the macOS collection. They require one standalone window.");
+        "Remove beforeunload and cancelClose() from the macOS collection. They require a standalone app.");
     let Some(account) = account_origin::select(dir, collection)? else {
         let name = &collection.declaration().name;
         let windows = exact_core_plan::native_tables::plan_uses_window_links(plan)
@@ -105,8 +105,13 @@ pub(crate) fn collection_product(
             .map_err(|failure| format!("On macOS, {}", failure.message()));
     };
     let config = MacosAppConfig::load(dir)?;
-    let selected =
+    let mut selected =
         crate::select::select_host(plan, &config, false, crate::select::Session::Account);
+    // The host shows a `:hover` look by itself. Only a handler is an event of the account's view.
+    selected.hover = plan
+        .handlers
+        .iter()
+        .any(|h| h.event == exact_plan::EventKind::Hover);
     let name = &collection.declaration().name;
     reject_if!(dir.join("app.ibc").is_file() =>
         "Remove bundled `app.ibc` from the macOS account collection `{name}`.");
@@ -1007,14 +1012,22 @@ fn macos_checker<'a>(
                     format!("macOS {reason}. Put beforeunload on the outer column, row or box."),
                 )]
             })?;
+        if guarded && crate::select::embeds_routes(plan) {
+            return Err(vec![keyed(
+                "handlers.event.beforeunload",
+                "Remove beforeunload or open embedded routes such as route-panel in separate windows with openWindow(). macOS reviews only window sessions.",
+            )]);
+        }
+        if guarded && !config.documents.is_empty() {
+            return Err(vec![keyed("handlers.event.beforeunload", "Remove beforeunload from apps with host.macos.document so AppKit can review unsaved documents.")]);
+        }
         if guarded
             && (is_origin
                 || account
                 || config.workspace.is_some()
-                || select_for_plan(plan, config, release).multi_window
                 || exact_core_link::plan_restarts_session(plan))
         {
-            return Err(vec![keyed("handlers.event.beforeunload", "macOS needs one standalone window for beforeunload. Remove the handler from a workspace, collection, account or app that opens windows or restarts its session.")]);
+            return Err(vec![keyed("handlers.event.beforeunload", "macOS needs a standalone app for beforeunload. Remove the handler from a workspace, collection, account or app that restarts its session.")]);
         }
         if !guarded && exact_core_plan::calls_command(plan, "cancelClose") {
             return Err(vec![keyed("command.cancelClose", "macOS needs beforeunload on a permanent root view to use cancelClose(). Add the listener or remove cancelClose().")]);
