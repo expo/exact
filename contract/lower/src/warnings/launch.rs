@@ -243,7 +243,7 @@ pub(super) fn keep_gated_by_pending(
     }
     let mut scope = Scope::new(root, kept);
     let mut check = Kept {
-        components: &checked.file.components,
+        components: super::calls::Calls::new(checked.file, &checked.expanded),
         lists: crate::repeats::Known::new(repeats),
         calls: BTreeMap::new(),
         warned: BTreeSet::new(),
@@ -257,6 +257,7 @@ type Bindings<'a> = Vec<(&'a str, Value<'a>)>;
 
 #[derive(Clone, Default, PartialEq, Eq, PartialOrd, Ord)]
 struct Value<'a> {
+    constant: Option<bool>,
     reads: Reads<'a>,
     // The truth value that requires this request to have settled.
     tests: BTreeSet<(bool, &'a str, Span)>,
@@ -275,6 +276,7 @@ struct Scope<'a> {
     values: BTreeMap<&'a str, Value<'a>>,
     derives: BTreeMap<&'a str, &'a Expr>,
     locals: Bindings<'a>,
+    fill: Reads<'a>,
 }
 
 impl<'a> Scope<'a> {
@@ -284,18 +286,18 @@ impl<'a> Scope<'a> {
             derives: c
                 .derives
                 .iter()
-                .chain(&c.provides)
                 .map(|d| (d.name.as_str(), &d.expr))
                 .collect(),
             locals: Vec::new(),
+            fill: Reads::new(),
         }
     }
 }
 
 struct Kept<'a, 'b> {
-    components: &'a [Component],
+    components: super::calls::Calls<'a>,
     lists: crate::repeats::Known<'b, Bindings<'a>, Reads<'a>>,
-    calls: BTreeMap<(&'a str, Bindings<'a>), Reads<'a>>,
+    calls: BTreeMap<(&'a str, Bindings<'a>, Reads<'a>), Reads<'a>>,
     warned: BTreeSet<(String, u32)>,
     out: &'b mut Vec<LowerError>,
 }
@@ -322,6 +324,10 @@ impl<'a> Kept<'a, '_> {
                     ..
                 } => {
                     let test = self.value(cond, scope);
+                    if let Some(show) = test.constant {
+                        reads.extend(self.view(if show { then } else { otherwise }, scope));
+                        continue;
+                    }
                     let yes = self.view(then, scope);
                     let no = self.view(otherwise, scope);
                     self.condition(test, &yes, &no);
@@ -343,6 +349,45 @@ impl<'a> Kept<'a, '_> {
                     ));
                     continue;
                 }
+                Node::Match {
+                    subject,
+                    some,
+                    none,
+                    ..
+                } => {
+                    // A resource's .ok normalizes to ready ? some(answer) : none.
+                    let (test, payload) = match subject {
+                        Expr::Ternary(cond, yes, no, _)
+                            if matches!(**no, Expr::None(_)) && matches!(**yes, Expr::Some(..)) =>
+                        {
+                            (self.value(cond, scope), self.value(yes, scope))
+                        }
+                        _ => (Value::default(), self.value(subject, scope)),
+                    };
+                    scope.locals.push((&some.0, payload));
+                    let yes = self.view(&some.1, scope);
+                    scope.locals.pop();
+                    let no = self.view(none, scope);
+                    self.condition(test, &yes, &no);
+                    reads.extend(yes);
+                    reads.extend(no);
+                    continue;
+                }
+                Node::MatchArms { subject, arms, .. } => {
+                    let payload = self.value(subject, scope);
+                    for arm in arms {
+                        let depth = scope.locals.len();
+                        scope.locals.extend(
+                            arm.pattern
+                                .bindings()
+                                .iter()
+                                .map(|n| (n.as_str(), payload.clone())),
+                        );
+                        reads.extend(self.view(&arm.body, scope));
+                        scope.locals.truncate(depth);
+                    }
+                    continue;
+                }
                 Node::Let {
                     name, value, body, ..
                 } => {
@@ -353,20 +398,23 @@ impl<'a> Kept<'a, '_> {
                     continue;
                 }
                 Node::Use { name, args, .. } => {
-                    if let Some(child) = self.components.iter().find(|c| c.name == *name) {
+                    if let Some((child, fill)) = self.components.read(node) {
                         let props: Bindings = args
                             .iter()
                             .map(|a| (a.name.as_str(), self.value(&a.value, scope)))
                             .collect();
-                        let call = (name.as_str(), props);
+                        let call = (name.as_str(), props, self.view(fill, scope));
                         if !self.calls.contains_key(&call) {
                             let mut inner = Scope::new(child, call.1.clone());
+                            inner.fill = call.2.clone();
                             let rendered = self.view(&child.view, &mut inner);
                             self.calls.insert(call.clone(), rendered);
                         }
                         reads.extend(&self.calls[&call]);
+                        continue;
                     }
                 }
+                Node::Children { .. } => reads.extend(&scope.fill),
                 Node::Each { list, .. } => reads.extend(self.value(list, scope).reads),
                 Node::Element {
                     positional, attrs, ..
@@ -427,9 +475,11 @@ impl<'a> Kept<'a, '_> {
                 scope.locals.pop();
                 return result;
             }
+            Expr::Bool(b, _) => value.constant = Some(*b),
             Expr::Typed(inner, ..) => return self.value(inner, scope),
             Expr::Unary(UnOp::Not, inner, _) => {
                 value = self.value(inner, scope);
+                value.constant = value.constant.map(|b| !b);
                 value.tests = value
                     .tests
                     .into_iter()
@@ -457,11 +507,31 @@ impl<'a> Kept<'a, '_> {
             Expr::Call(f, ..) if matches!(f.as_str(), "current" | "failed" | "failure") => {}
             Expr::Ternary(cond, yes, no, _) => {
                 let test = self.value(cond, scope);
-                let yes = self.value(yes, scope).reads;
-                let no = self.value(no, scope).reads;
-                self.condition(test, &yes, &no);
-                value.reads.extend(yes);
-                value.reads.extend(no);
+                if let Some(show) = test.constant {
+                    return self.value(if show { yes } else { no }, scope);
+                }
+                let yes = self.value(yes, scope);
+                let no = self.value(no, scope);
+                // A result requires settlement only if every arm that can
+                // produce it requires settlement of the same resource.
+                for (arm, other) in [(&yes, &no), (&no, &yes)] {
+                    for &(truth, name, span) in &arm.tests {
+                        if other.constant == Some(!truth)
+                            || other.tests.iter().any(|&(t, n, _)| t == truth && n == name)
+                        {
+                            value.tests.insert((truth, name, span));
+                        }
+                    }
+                }
+                for &(branch, name, span) in &test.tests {
+                    let other = if branch { &no } else { &yes };
+                    if let Some(b) = other.constant {
+                        value.tests.insert((!b, name, span));
+                    }
+                }
+                self.condition(test, &yes.reads, &no.reads);
+                value.reads.extend(yes.reads);
+                value.reads.extend(no.reads);
             }
             Expr::EnumMatch {
                 outcome: Some(o),

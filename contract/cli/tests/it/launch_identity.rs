@@ -100,7 +100,7 @@ fn an_identifying_argument_of_the_launch_is_named_with_with() {
 
 #[test]
 fn keep_resource_gated_by_is_ok_or_not_pending_warns_1240_002() {
-    let app = r#"type Reply = { title: string }
+    let app = r#"type Reply = { title: string, subtitle: string? }
 source item() -> Reply:
   url "https://example.org/item"
 
@@ -109,13 +109,32 @@ component App:
   derive ready = !pending(product)
   derive title = product.title
   derive caption = ready ? title : "…"
+  state flag: bool = true
+  derive show = flag ? !pending(product) : false
+  derive exported = !pending(product)
+  provide:
+    exported
+    title
   state saved: string = ""
   action save(s: string):
     saved = s
   view:
     column:
 "#;
+    let count = |source: &str| {
+        warned(source)
+            .iter()
+            .filter(|(id, _)| id == "lower-keep-gated-by-pending")
+            .count()
+    };
     for (view, expected) in [
+        ("text title\n      match product.ok:\n        case some(_):\n          text \"Ready\"\n        case none:\n          text \"Waiting\"", 0),
+        ("match product.ok:\n        case some(p):\n          text p.title\n        case none:\n          text \"Waiting\"", 1),
+        ("if exported:\n        text title", 1),
+        ("if show:\n        text product.title", 1),
+        ("if (flag ? ready : true):\n        text title", 0),
+        ("if ready:\n        text title\n      else:\n        match product.subtitle:\n          case some(s):\n            text \"Waiting\"\n          case none:\n            text \"…\"", 1),
+        ("if ready:\n        text title\n      else:\n        match product.subtitle:\n          case some(s):\n            text s\n          case none:\n            text \"…\"", 0),
         ("text product.title\n      text (ready ? \"Ready\" : \"Refreshing\")", 0),
         ("text product.title\n      text (!pending(product) ? \"Ready\" : \"Refreshing\")", 0),
         ("let label = product.title\n      if !pending(product):\n        text label", 1),
@@ -143,12 +162,25 @@ component Title(value: string):
   view:
     text value
 ");
-        let warnings = warned(&source);
-        let count = warnings
-            .iter()
-            .filter(|(id, _)| id == "lower-keep-gated-by-pending")
-            .count();
-        assert_eq!(count, expected, "{view}: {warnings:?}");
+        assert_eq!(count(&source), expected, "{view}");
+    }
+
+    let cards = "      Card(show=true):\n        text \"Other\"\n".repeat(7);
+    for last in [
+        "Card(show=ready):\n        text product.title",
+        "if ready:\n        text title\n      else:\n        Card(show=false):\n          text title",
+    ] {
+        let source = format!(
+            "{app}{cards}      {last}
+component Card(show: bool):
+  slot
+  view:
+    column:
+      if show:
+        children
+"
+        );
+        assert_eq!(count(&source), 1, "{last}");
     }
 
     let calls = "      Title(show=true, value=\"Other\")\n".repeat(7);
@@ -161,13 +193,7 @@ component Title(show: bool, value: string):
         text value
 "
     );
-    assert_eq!(
-        warned(&source)
-            .iter()
-            .filter(|(id, _)| id == "lower-keep-gated-by-pending")
-            .count(),
-        1
-    );
+    assert_eq!(count(&source), 1);
 }
 
 #[test]
