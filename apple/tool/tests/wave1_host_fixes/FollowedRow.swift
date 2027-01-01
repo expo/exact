@@ -27,7 +27,8 @@ import UIKit
       return scroll.contentOffset.y - before
     }
     func arrive(at y: CGFloat) {
-      for _ in 0..<90 { frame() }
+      let frames = Int(ceil(abs(y - scroll.contentOffset.y) / (scroll.bounds.height / 2)))
+      for _ in 0..<(frames + 90) where endRevealActive(scroll) { frame() }
       precondition(scroll.contentOffset.y == y, "ended at \(scroll.contentOffset.y), not \(y)")
       let reported = Double(y + scroll.contentInset.top)
       precondition(!endRevealActive(scroll) && host.ends == [reported], "ended \(host.ends)")
@@ -41,6 +42,15 @@ import UIKit
     precondition(frame() == 2_000)
     arrive(at: 4_400)
     UserDefaults.standard.removeObject(forKey: "still")
+
+    // Each frame must overlap the last mounted window.
+    reveal(estimate: 18_000)
+    for _ in 0..<90 {
+      let step = frame()
+      precondition(
+        step >= 0 && step <= scroll.bounds.height / 2 + scroll.pixel, "skipped a window by \(step)")
+    }
+    arrive(at: 18_000)
 
     // The rows on the way turn out taller than their estimate.
     reveal()

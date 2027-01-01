@@ -1177,7 +1177,12 @@ final class SceneScrollView: NSScrollView, MacAccessibilityLeaf {
   func mainAxis() -> (offset: Double, maximum: Double, across: Bool, position: CGPoint, valid: Bool)
   {
     let m = contentView.scrollMetrics()
-    let (position, range) = (m.position, m.range)
+    let position = m.position
+    var range = m.range
+    // Only the native resize waits for rest. Core already published the new extent.
+    if let heldExtent {
+      range.size.height += heldExtent.height - flippedDoc.frame.height
+    }
     // Safe edges can make an otherwise fitting strip scroll. A keyed list declares its axis.
     var across = reportAxis == 1
     if reportAxis == 0, listAnchor == nil, range.width > 0 {

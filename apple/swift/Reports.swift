@@ -27,6 +27,10 @@ class CompletionScroll: ReportingScroll {
   }
 }
 
+@MainActor func listAnimating(_ scroll: UIScrollView) -> Bool {
+  (scroll as? CompletionScroll)?.animatingOffset == true
+}
+
 // Coalesce offsets per scroller before each run-loop wait (LLP 1172.005 E6).
 // The core posts offsets. The companion drains pending input before applying the latest one.
 // UIKit owns motion. The engine selects rows and edges.

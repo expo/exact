@@ -43,7 +43,7 @@ private final class UIKitPlacement: AppliedPlacement {
   var moved = false
   var revealingStart = false
   var coast: (revision: UInt64, range: ClosedRange<Double>?)?
-  private var shifted: [(layer: CALayer, position: CGPoint)] = []
+  private var shifted: [(layer: CALayer, position: CGPoint, shown: CGPoint)] = []
 
   // Keep the layer positions and the scroll offset in the same frame.
   private func withoutRowActions(_ move: () -> Void) {
@@ -55,7 +55,8 @@ private final class UIKitPlacement: AppliedPlacement {
 
   // Move only the mounted content. UIKit positions the scroll indicator separately.
   func shiftRows(_ scroll: UIScrollView, _ host: SessionView, by shift: CGFloat) {
-    guard shift != 0, shifted.isEmpty else { return }
+    guard shift != 0 || translation != 0 else { return }
+    restoreRows()
     #if APPEARANCE
       guard let layers = (scroll as? SceneScroll)?.sceneContentLayers() else { return }
     #else
@@ -66,17 +67,19 @@ private final class UIKitPlacement: AppliedPlacement {
     translation = -shift
     // UIKit owns deceleration and bounce. Give it the end expressed in
     // gesture coordinates so the translated end has the same rubber band.
-    if gesture {
+    if gesture || listAnimating(scroll) {
       let height = pendingExtent ?? scroll.listSize
       pendingExtent = height
       let limit = max(0, height - translation)
       if scroll.listSize != limit { scroll.listSize = limit }
     }
+    guard shift != 0 else { return }
     let across = listAcross(scroll)
     withoutRowActions {
       for layer in layers {
-        shifted.append((layer, layer.position))
+        let position = layer.position
         if across { layer.position.x += shift } else { layer.position.y += shift }
+        shifted.append((layer, position, layer.position))
       }
     }
   }
@@ -91,7 +94,10 @@ private final class UIKitPlacement: AppliedPlacement {
     translation = 0
     guard !shifted.isEmpty else { return }
     withoutRowActions {
-      for (layer, position) in shifted { layer.position = position }
+      // Layout may have placed a surviving layer again since staging.
+      for (layer, position, shown) in shifted where layer.position == shown {
+        layer.position = position
+      }
     }
     shifted.removeAll(keepingCapacity: true)
   }
@@ -222,15 +228,20 @@ extension SessionView {
     guard let snapshot, let state = ListPlacementHost.existing(on: snapshot)?.existingState(id)
     else { return size }
     state.pendingExtent = nil
-    let extent = listAcross(scroll) ? size.width : size.height
-    guard extent < scroll.listSize,
-      let row: ExactSceneScrollPlacement = snapshot.row(id, .scrollplacement),
-      row.sequence > state.sequence, !state.placesEnd(row), state.shift(row) != 0
+    guard let row: ListPlacementRow = snapshot.row(id, .scrollplacement),
+      row.sequence > state.sequence, !state.placesEnd(row)
     else { return size }
+    let shift = CGFloat(state.shift(row))
+    guard shift != 0 else { return size }
+    let across = listAcross(scroll)
+    let extent = across ? size.width : size.height
+    let live = state.gesture || listAnimating(scroll)
+    let limit = max(scroll.listSize, live ? extent - shift : extent)
+    guard limit > extent else { return size }
     state.pendingExtent = extent
-    return listAcross(scroll)
-      ? CGSize(width: scroll.listSize, height: size.height)
-      : CGSize(width: size.width, height: scroll.listSize)
+    return across
+      ? CGSize(width: limit, height: size.height)
+      : CGSize(width: size.width, height: limit)
   }
 
   /// A final native tick can arrive after UIKit clears isDragging and before
@@ -410,7 +421,7 @@ extension SessionView {
           row,
           live: revealing == nil && !state.revealingStart
             && (state.gesture || scroll.isDragging
-              || scroll.isDecelerating || host.resting.contains(id)),
+              || scroll.isDecelerating || listAnimating(scroll) || host.resting.contains(id)),
           leavingEnd: revealing != nil, superseded: state.revealingStart)
       else {
         if row == nil { state.settle(scroll) }
@@ -465,6 +476,7 @@ extension SessionView {
   }
 }
 
+private func listAnimating(_: some UIScrollView) -> Bool { false }
 private func carryReveal(_: some UIScrollView, _: CGPoint) -> Bool { false }
 
 private func finishListSnap<T>(_: T, _: UIScrollView, _: CGFloat) {}

@@ -1,3 +1,20 @@
+@MainActor func checkHeldExtent() {
+  let host = SessionView()
+  host.rowCount = 100
+  let list = SceneScrollView(nodeId: 8, frame: NSMakeRect(0, 0, 320, 200))
+  list.setScrollerStyle(overlay: true, launch: nil)
+  list.host = host
+  host.views[8] = list
+  list.updateExtent(CGSize(width: 320, height: 4000))
+  list.beginScrollGesture()
+  list.updateExtent(CGSize(width: 320, height: 4040))
+  precondition(list.flippedDoc.frame.height == 4000)
+  let maximum = list.mainAxis().maximum
+  precondition(maximum == 3840, "reported the old maximum \(maximum) during a gesture")
+  list.isLiveScrolling = false
+  precondition(list.flippedDoc.frame.height == 4040 && list.mainAxis().maximum == maximum)
+}
+
 // One AppKit scroll view under the publications and gesture steps of a replay.
 @MainActor func replay() {
   let id: UInt32 = 8
@@ -95,4 +112,7 @@
     fflush(nil)
   }
 }
-MainActor.assumeIsolated { replay() }
+MainActor.assumeIsolated {
+  checkHeldExtent()
+  replay()
+}
