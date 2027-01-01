@@ -1240,7 +1240,7 @@ export function decodeWorkBatch(records, views, decodeExtra) {
  * Bridges a compiled stream (`STREAM_LATEST` or `STREAM_EVERY`) into a standard `ReadableStream`
  * consumed by `web/src/source-stream.js`.
  */
-export function createWebStream(isLatest, capacity, onDemand, onCancel) {
+export function createWebStream(isLatest, capacity, onDemand, onCancel, recent = false) {
   let controller = null;
   let closed = false;
   let ended = false;
@@ -1250,6 +1250,7 @@ export function createWebStream(isLatest, capacity, onDemand, onCancel) {
   let timerId = null;
   let microScheduled = false;
   const queue = [];
+  let waiting = false;
   let pendingCredits = 0;
   const demandThreshold = Math.max(1, Math.floor((capacity || 64) / 2));
 
@@ -1323,9 +1324,13 @@ export function createWebStream(isLatest, capacity, onDemand, onCancel) {
     },
     pull(c) {
       if (closed || isLatest) return;
+      if (recent && queue.length === 0 && !ended) {
+        waiting = true;
+        return;
+      }
       if (queue.length > 0) {
         const sample = queue.shift();
-        pendingCredits += 1;
+        if (!recent) pendingCredits += 1;
         c.enqueue(sample);
         if (pendingCredits >= demandThreshold || queue.length === 0) flushDemand();
       } else if (ended) {
@@ -1344,7 +1349,7 @@ export function createWebStream(isLatest, capacity, onDemand, onCancel) {
       hasLatest = false;
       onCancel();
     },
-  });
+  }, {highWaterMark: recent ? 0 : 1});
 
   return {
     handle: { __exactStream: true, isLatest, readable },
@@ -1354,6 +1359,17 @@ export function createWebStream(isLatest, capacity, onDemand, onCancel) {
         latest = sample;
         hasLatest = true;
         scheduleLatestFlush();
+        return;
+      }
+      if (recent) {
+        if (waiting) {
+          waiting = false;
+          controller.enqueue(sample);
+        } else {
+          if (queue.length === capacity) queue.shift();
+          queue.push(sample);
+        }
+        onDemand(1);
         return;
       }
       if (controller && controller.desiredSize > 0 && queue.length === 0) {

@@ -330,7 +330,12 @@ impl Answered {
                             state.latest = Some(sample);
                             inbox.mark_latest(ticket)
                         }
-                        StreamKind::Every { .. } => {
+                        StreamKind::Every { .. } | StreamKind::Recent { .. } => {
+                            if let StreamKind::Recent { capacity } = state.kind {
+                                if state.every.len() == capacity as usize {
+                                    state.every.pop_front();
+                                }
+                            }
                             state.every.push_back(sample);
                             inbox.mark_immediate(ticket)
                         }
@@ -768,7 +773,7 @@ impl<Cap> Libraries<Cap> {
                             }
                         }
                     }
-                    StreamKind::Every { .. } => {
+                    StreamKind::Every { .. } | StreamKind::Recent { .. } => {
                         let count = state.every.len();
                         while let Some(sample) = state.every.pop_front() {
                             state.sequence += 1;
@@ -778,7 +783,7 @@ impl<Cap> Libraries<Cap> {
                                 sample: convert_sample(sample),
                             });
                         }
-                        if count > 0 {
+                        if count > 0 && matches!(state.kind, StreamKind::Every { .. }) {
                             demand_grants.push((ticket, u32::try_from(count).unwrap_or(u32::MAX)));
                         }
                     }
@@ -999,6 +1004,29 @@ impl Services for NoNetwork {
 mod tests {
     use super::*;
     use std::ffi::c_void;
+
+    #[test]
+    fn a_recent_subscription_evicts_the_oldest_queued_sample() {
+        let mut libs = Libraries::<()>::new(|| {});
+        libs.asked.insert(1, (0, 1, ()));
+        let kind = StreamKind::Latest.declared("recent/2");
+        libs.answered.give_stream(1, StreamEvent::Opened { kind });
+        for n in 1..=4 {
+            libs.answered
+                .give_stream(1, StreamEvent::Sample(StreamSample::Bytes(vec![n])));
+        }
+        let mut seen = Vec::new();
+        libs.drain_streams(true, |event| {
+            if let StreamNotice::Sample {
+                sample: StreamSampleData::Bytes(b),
+                ..
+            } = event
+            {
+                seen.extend(b);
+            }
+        });
+        assert_eq!(seen, [3, 4]);
+    }
 
     #[test]
     fn a_live_subscription_is_idle_between_deliveries() {

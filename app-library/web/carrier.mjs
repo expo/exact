@@ -1039,9 +1039,11 @@ export function start(module, services) {
           );
           break;
         }
+        const policy = libraryExports.find(e => !e.function && e.name === call?.source)?.digest;
+        const bounded = /^(every|recent)\/([1-9][0-9]*)$/.exec(policy);
         const stream = createWebStream(
-          item.streamKind === STREAM_LATEST,
-          item.capacity,
+          policy === 'latest' || (!bounded && item.streamKind === STREAM_LATEST),
+          bounded ? Number(bounded[2]) : item.capacity,
           (credits) => {
             inbox.push({ type: 'stream_demand', opening: openingNum, call: callId, credits });
             scheduleMicrotask();
@@ -1052,6 +1054,7 @@ export function start(module, services) {
               scheduleMicrotask();
             }
           },
+          bounded?.[1] === 'recent',
         );
         state.streams.set(callId, stream);
         if (call) {
