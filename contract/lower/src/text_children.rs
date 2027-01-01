@@ -166,12 +166,15 @@ impl Lowerer<'_> {
             }
         }
         let mut role = false;
-        let mut has_text = false;
+        // Without words of its own, a flex or grid box keeps every row.
+        let has_words = !items
+            || bindings
+                .iter()
+                .any(|b| b.kind == BindingKind::Prop && b.id == PropId::Text as u16);
         for i in (0..bindings.len()).rev() {
             let b = &bindings[i];
             let on_words = if b.kind == BindingKind::Prop {
                 role |= b.id == PropId::AccessibilityRole as u16;
-                has_text |= b.id == PropId::Text as u16;
                 b.id == PropId::Text as u16 || b.id == PropId::TextReservation as u16
             } else {
                 matches!(
@@ -183,15 +186,28 @@ impl Lowerer<'_> {
                             | StyleId::LineClamp
                             | StyleId::UserSelect
                             | StyleId::TextBoxTrim
+                            | StyleId::Fit
                             | StyleId::AllowsTightening
                             | StyleId::ContentTransition
                     )
                 )
             };
-            if on_words {
+            if on_words && has_words {
                 words.rows.push(bindings.remove(i));
                 if let Some(all) = origins {
                     words.origins.push(all.remove(i));
+                }
+            }
+        }
+        // A host reads on the text itself that a line which shrinks never wraps.
+        let style = |row: StyleId| {
+            move |b: &&BindingsRow| b.kind == BindingKind::Style && b.id == row as u16
+        };
+        if words.rows.iter().any(|b| style(StyleId::Fit)(&b)) {
+            if let Some(wrap) = bindings.iter().find(style(StyleId::WhiteSpace)) {
+                words.rows.push(*wrap);
+                if origins.is_some() {
+                    words.origins.push(Origin::Tag);
                 }
             }
         }
@@ -207,7 +223,7 @@ impl Lowerer<'_> {
                 all.push(Origin::Tag);
             }
         }
-        (!items || has_text).then_some(words)
+        has_words.then_some(words)
     }
 
     #[allow(clippy::too_many_arguments)]

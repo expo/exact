@@ -603,6 +603,10 @@ fn text_containers_give_the_words_every_style_that_draws_them() {
     use exact_kernel_style::StyleId;
     for container in [r#"display="flex""#, r#"overflow-x="auto""#] {
         for (style, id) in [
+            (
+                r#"white-space="nowrap" text-fit="shrink 50%""#,
+                StyleId::Fit,
+            ),
             ("-exact-allows-tightening=true", StyleId::AllowsTightening),
             (
                 r#"-exact-content-transition="numeric""#,

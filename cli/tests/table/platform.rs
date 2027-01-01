@@ -829,6 +829,17 @@ fn a_native_host_names_the_overflow_that_a_state_cannot_choose() {
 }
 
 #[test]
+fn a_flex_grid_or_scrolling_text_can_shrink_its_line() {
+    for host in ["ios", "macos", "android", "linux", "windows"] {
+        for container in [r#"overflow-x="auto""#, r#"display="flex""#] {
+            let source = format!("component App:\n  view:\n    text \"Milk\" width=20 white-space=\"nowrap\" text-fit=\"shrink 50%\" {container}\n");
+            let out = run_app(&format!("exact check {host}"), &source);
+            assert_eq!(out.exit_code, 0, "{host} {container}: {:?}", out.findings);
+        }
+    }
+}
+
+#[test]
 fn a_native_host_names_a_grid_template_that_changes_and_what_to_write() {
     let wide = "type Page = { width: number }\n\ncomponent App:\n  resource page = exactViewport() as shape Page\n  derive wide = page.width > 700\n  view:\n    column:\n";
     let grid = |tracks: &str| {
