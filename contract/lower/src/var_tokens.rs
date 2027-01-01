@@ -512,16 +512,17 @@ pub(crate) fn fallback_warnings(
     fallbacks: &[(Span, String)],
     shared: &contract_syntax::inline::Shared,
 ) -> Vec<LowerError> {
-    let standing = fallbacks.iter().filter(|(at, _)| shared.stands(*at));
-    let standing: Vec<_> = standing
-        .map(|(span, _)| LowerError {
-            id: "forma-var-fallback",
-            message: "The fallbacks at this place count at each call".into(),
-            span: *span,
-        })
-        .collect();
+    let Some(warning) = fallback_warning(fallbacks) else {
+        return Vec::new();
+    };
+    let at = |span| LowerError {
+        span,
+        ..warning.clone()
+    };
+    let spans = fallbacks.iter().map(|(span, _)| *span);
+    let standing: Vec<_> = spans.filter(|s| shared.stands(*s)).map(at).collect();
     if standing.is_empty() {
-        return fallback_warning(fallbacks).into_iter().collect();
+        return vec![warning];
     }
     standing
 }

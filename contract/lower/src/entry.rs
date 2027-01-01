@@ -674,6 +674,8 @@ fn lower_expanded<'a>(
     // its own expansion.
     let places = selective.is_none() && full_ex.for_checks();
     let readmit = expands.len() > apart.len() || labelled || used_fallback && !apart.is_empty();
+    let shared = full_ex.shared_calls();
+    let shares_fallback = carried_fallbacks.iter().any(|(at, _)| shared.stands(*at));
     let mut fallback = None;
     let (checked, full_ex) = if used_fallback || places {
         let inline = if let Some(whole) = whole {
@@ -698,8 +700,7 @@ fn lower_expanded<'a>(
         if !var_tokens.carried_rows().is_empty() {
             let fallbacks = crate::var_tokens::carry_view(view, var_tokens);
             // The warnings read this view, where no call stands for others.
-            let shared = full_ex.shared_calls();
-            if carried_fallbacks.iter().any(|(at, _)| shared.stands(*at)) {
+            if shares_fallback {
                 *carried_fallbacks = fallbacks;
             }
         }
