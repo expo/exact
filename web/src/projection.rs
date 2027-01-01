@@ -94,6 +94,7 @@ pub(crate) struct Page {
     /// The page holds a script that needs nothing from the app (`run_fixed`).
     pub(crate) fixed_script: bool,
     pub(crate) uniform_paint: bool,
+    pub(crate) initial_uniform_owner: bool,
     pub(crate) bound_scroll: bool,
     pub(crate) press_haptic: bool,
     pub(crate) file_symbol: Option<props::artwork::Retry>,
@@ -573,11 +574,10 @@ pub(crate) fn project_plan<'p>(
             crate::control::activate(plan, &mut page).map_err(unsupported)?;
             crate::markup::row::finish(context.census, &mut page);
             crate::mutation::listen_before_start(plan, &mut page);
-            if crate::texts::base_file(plan, context.census) {
+            if crate::texts::separate(plan, context.census) {
                 // Hide stale view elements until the texts arrive. A route refusal replaces
                 // them with a text node directly under the body, which must remain visible.
-                page.host_head
-                    .push_str("<style data-exact-texts>body>*{visibility:hidden}</style>");
+                page.host_head.push_str(crate::texts::HIDE);
                 if !page.activation_module {
                     // The split shell loads the table with its modules. An inline script awaits it.
                     std::sync::Arc::make_mut(&mut page.activation)
