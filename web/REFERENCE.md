@@ -211,11 +211,14 @@ returns `{ destroy, navigate, url }`. It accepts these options:
   opens the page's own address and ignores this option.
 - `shadow` is `true` by default and mounts in an open ShadowRoot. With `false`,
   the app mounts in the page's own DOM, with styles under `@scope` and a prefix
-  on each ID. Several apps, or versions of one app, can share a page this way: each
-  keeps its own IDs, styles, `keyframes` and `anchor-name`s. The prefix is another
-  one at each visit, so the page should find an element by its `data-testid` or
-  text. The name of an animation in the page, as in `event.animationName`, has a
-  digest after the name that the app wrote, such as `fade-56cbb83a`.
+  on each ID. Write SVG references such as `fill="url(#ink)"` and `use href="#mark"`
+  with the IDs from your drawing. Each mount resolves them to its own gradient
+  and shape, even when the app changes them. An ID that the app does not have means
+  an element of the page around it. Each mount also keeps its own
+  styles, `keyframes` and `anchor-name`s. The prefix changes with each mount,
+  so the page should find an element by its `data-testid` or text. The name of
+  an animation in the page, as in `event.animationName`, has a digest after the
+  name that the app wrote, such as `fade-56cbb83a`.
 - `storageKey` separates the saved column widths of a `split` from those of
   other mounts of the same app.
 - `signal` is an `AbortSignal` that ends the mount.
@@ -225,8 +228,10 @@ An embedded app, or one built with `--fragment`, cannot call
 `openURL(url)` or a link.
 
 The app loads its own files from the folder of `index.js`: the pictures, videos,
-sounds, icons and fonts of `assets/`, its app code, and its modules with their
-WebAssembly, workers and
+sounds, icons and fonts of `assets/`, the [texts](../docs/site/pages/contract.md#translated-text)
+of each language in `exact-texts/`, the shaders and
+[games](AUTHORING.md#mount-a-built-game) in `worlds/`, its app code, and its modules
+with their WebAssembly, workers and
 [picture decoders](../modules/AUTHORING.md#decode-pictures-on-the-web). That can be
 another folder than the page's, such as one for each version, or another origin:
 
@@ -243,12 +248,22 @@ In this example, `image "assets/hero.png"` loads from
 as `https://photos.example/hero.png`, stays as it is, and a path such as
 `/photos/hero.png` starts at the root of the page's origin. Copy the whole output
 folder, and keep `index.js` in it. If a bundler puts `index.js` into a script in
-another folder, copy the other files there. A game in `worlds` loads from the root
-of the page's origin, or from below its [`url_prefix`](AUTHORING.md).
+another folder, copy the other files there. An embedded app ignores the
+[`url_prefix`](AUTHORING.md#mount-a-built-game) of a game.
 
 Another origin has to send `Access-Control-Allow-Origin` with these files. A
 module that starts a worker with `new Worker` needs one that the page's own origin
 serves, because browsers refuse a worker script from another origin.
+
+A [game](AUTHORING.md#mount-a-built-game) on another origin than the page gets a
+function `startWorker(url)` in the options of its `mount`, which starts a worker from
+there. A built game calls it. If a build is older than this option, build the game
+again. An `embed.mjs` of your own starts its worker like this:
+
+```js
+const url = new URL("./worker.mjs", import.meta.url).href;
+const worker = options.startWorker?.(url) ?? new Worker(url, { type: "module" });
+```
 
 An embedded app declares its [fonts](../docs/site/pages/styles.md#bundled-fonts) as any
 other app does:
@@ -289,8 +304,12 @@ img-src https://cdn.example
 `mount()` writes `<style>` elements and `style` attributes, which need
 `'unsafe-inline'`. Without `font-src` the text falls back to the next family. Add
 `media-src` for videos and sounds, `connect-src` for the addresses that the app
-reads, and `'wasm-unsafe-eval'` in `script-src` for an app that loads WebAssembly,
-such as one with a `gesture`.
+reads and the origin of `index.js` if the app has several languages, a shader or a
+game, and `'wasm-unsafe-eval'` in `script-src` for an app that loads WebAssembly,
+such as one with a `gesture` or a game with sound. On another origin than the page,
+every game needs `'wasm-unsafe-eval'` and `worker-src blob: https://cdn.example`,
+because its worker has the policy of the page. If the game loads a `.glb` file that
+a person chooses, add `blob:` to `connect-src`.
 
 A click on a link to a path of the app first dispatches `exact-navigate` on
 `host`, with the path in `detail.url`. Call `preventDefault()` on that event to
@@ -512,7 +531,7 @@ no entries. If no modules qualify, the table is empty.
 | `web.input-invalid` (local image) | An `image` element’s local `assets/` URL in the initial HTML must reach a published asset, directly or through a redirect. [Choose among complete literal paths](ELEMENTS-AND-STYLES.md#text-dates-images-and-lists) so the publisher can include every file. |
 | `web.input-invalid` (image alternative) | Describe the image with `alt` or `aria-label`. Both can read state. Whitespace alone does not count. To use a caption, set `aria-labelledby` to its fixed `id`. The caption text can change. For decoration, use `alt=""` or `aria-hidden=true`. An image in a named control needs none, unless it has a `role`, `tabindex`, `title` or `aria-hidden` (other than `aria-hidden=true`) of its own. An empty `alt` or `aria-label` conflicts with `role="img"`, `aria-hidden=false` or `tabindex`. |
 | `web.input-invalid` (unnamed dialog) | Give each `dialog` element and each element with a literal `dialog` or `alertdialog` role a nonblank `aria-labelledby`, `aria-label` or `title`. You can bind `aria-label` or `title` to state. To use a heading, reference its fixed `id` with `aria-labelledby`. A `dialog role="alertdialog"` with just `text "Discard changes?"` followed by `button "Cancel"` takes its name from the literal title. A blank `aria-label`, a `gap` on the dialog, a margin or size on one of its rows, or a message after the button disables that fallback. |
-| `web.app-code` | Fix the app's [compiled app code](../docs/site/pages/compiled-app-code.md) file as the message says. The web supports `app.rs`, `app.c`, `app.cpp`, `app.zig`, `app.lsr`, `app.blood`, `app.kt` and `app.aln`, and refuses `app.swift`. An app can combine multiple compiled files beside `app.ts` with at most one large-runtime language (`app.kt` or `app.aln`). Each file must compile when the Contract uses one of its sources, and each source or direct function belongs to one file. |
+| `web.app-code` | Fix the app's [compiled app code](../docs/site/pages/compiled-app-code.md) file as the message says. The web runs every compiled language. An app can combine multiple compiled files beside `app.ts`. Each file must compile when the Contract uses one of its sources, and each source or direct function belongs to one file. |
 | `web.url-continuity` | Restore the removed page, or declare `redirect "<url>" -> <route>` for it in `routes`. A build with `--previous DIRECTORY` refuses a `pages=` URL the earlier build published unless this build publishes it, a literal route matches it or a declared redirect covers it. |
 | `web.environment`: inputs | Supply an existing readable app, manifest and source inputs. |
 | `web.environment`: output | Move or delete the existing output, or choose a new destination; restore parent-directory write access or disk space for staging, artifact writes and publication. Correct a system clock before the Unix epoch. |

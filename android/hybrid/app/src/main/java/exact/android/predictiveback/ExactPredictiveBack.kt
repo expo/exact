@@ -100,6 +100,9 @@ internal object ExactPredictiveBack {
         val over: Boolean = false,
     ) : PageTurn()
 
+    /** The upper page in its place, over the other. */
+    val STILL = StackFrame(0f, 0f, 1f, 0f, 0f, 0f, 0f, 0f, 0f, 1f, incomingAlpha = 0f, slides = true)
+
     /** Clamp raw progress to `[0, 1]`, treating `NaN` or non-finite inputs as `0`. */
     fun clampProgress(rawProgress: Float): Float =
         if (rawProgress.isFinite()) rawProgress.coerceIn(0f, 1f) else 0f
@@ -692,6 +695,14 @@ internal class PredictiveBackController : RouteZoom() {
 
     fun isIncomingNode(nodeId: Int): Boolean =
         isActive && (target?.containsIncoming(nodeId) == true)
+
+    /** Whether Back began and no page has moved, as for a Back key. */
+    val holdsStill
+        get() = progress == 0f && !slide.holdsPage &&
+            (phase == ExactPredictiveBack.Phase.SCRUBBING || phase == ExactPredictiveBack.Phase.COMMITTING)
+
+    /** Whether it is one of the two pages that move now. */
+    fun moves(nodeId: Int): Boolean = isIncomingNode(nodeId) || nodeId == outgoingNodeId
 
     fun anyIncomingMatches(predicate: (Int) -> Boolean): Boolean {
         if (isActive && target != null) {
@@ -1325,4 +1336,59 @@ internal object Api34PredictiveBack {
             }
         }
     }
+}
+
+/** Whether a page is on the screen from edge to edge. What is not would be missing when it gets smaller. */
+private fun ExactCanvasView.showsAllOf(page: Int): Boolean {
+    val node = scene.nodes[page] ?: return true
+    val at = ExactPredictiveBack.absOriginPx(scene, page, density)
+    val (x, y) = ExactPredictiveBack.unpackOriginX(at) to ExactPredictiveBack.unpackOriginY(at)
+    val clip = floatArrayOf(0f, 0f, width.toFloat(), height.toFloat())
+    ExactPredictiveBack.computeAncestorClipRect(scene, page, density, clip)
+    return x > maxOf(0f, clip[0]) - 1f && x + node.shownWidth * density < minOf(width.toFloat(), clip[2]) + 1f &&
+        y > maxOf(0f, clip[1]) - 1f && y + node.shownHeight * density < minOf(height.toFloat(), clip[3]) + 1f
+}
+
+/**
+ * How both pages of a Back that a finger began show in whole frames, or null if those cannot show it: for each, first the one
+ * beneath, its node and the colour behind it. Then the bits of how large it is around a place in it, that place, how far it is
+ * moved, how opaque it is, the radius of its corners, the width, grey and opacity of the line inside its edge, and how dark it
+ * is. A page that has left the scene goes on from where it was [held].
+ */
+internal fun ExactCanvasView.backCards(held: IntArray?): IntArray? {
+    val back = predictiveBack?.takeIf { it.isActive && !it.sliding && !it.zooming && !it.holdsStill } ?: return null
+    val beneath = scene.nodes[back.incomingNodeId]
+    val page = scene.nodes[back.outgoingNodeId]
+    val frame = currentPredictiveBackFrame()?.takeIf { !it.plays && !it.slides } ?: return null
+    val both = back.incomingNodeIds + back.outgoingNodeId
+    if (both.size > 2 || page == null && (held == null || beneath == null) ||
+        both.any { (scene.columnOf(it)?.colW ?: 0f) > 0f || !showsAllOf(it) } || ExactPredictiveBack.anyHasEditableDescendant(scene, both)
+    ) return null
+    val cards = held?.copyOf() ?: IntArray(26)
+    fun put(at: Int, node: SceneNode, vararg rest: Float) {
+        cards[at] = node.id
+        cards[at + 1] = ExactPredictiveBack.resolveCardSurfaceColor(scene, node.id, isDarkMode)
+        for (i in rest.indices) cards[at + 2 + i] = rest[i].toRawBits()
+    }
+    if (beneath != null) put(
+        0, beneath, frame.incomingScale, beneath.shownWidth * density / 2f, beneath.shownHeight * density / 2f,
+        frame.incomingTxPx, 0f, 1f, 0f, 0f, 0f, 0f, frame.scrimAlpha,
+    )
+    if (page != null) {
+        put(
+            13, page, frame.outgoingScale, frame.pivotXPx, frame.pivotYPx, frame.outgoingTxPx, frame.outgoingTyPx,
+            frame.outgoingAlpha, frame.cornerRadiusPx, density, if (isDarkMode) 1f else 0f, frame.borderAlpha, 0f,
+        )
+        return cards
+    }
+    // As the renderer's `drawCommitExitOverlay` has it.
+    val way = ExactPredictiveBack.easeProgress(back.commitExitProgress)
+    val edge = if (back.swipeEdge == ExactPredictiveBack.EDGE_RIGHT) -1f else 1f
+    fun change(at: Int, to: (Float) -> Float) {
+        cards[at] = to(Float.fromBits(cards[at])).toRawBits()
+    }
+    change(15) { it * (1f - 0.04f * way) }
+    change(18) { it + edge * 36f * density * way }
+    change(20) { it * (1f - way) }
+    return cards
 }

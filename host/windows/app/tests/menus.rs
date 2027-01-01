@@ -76,6 +76,60 @@ fn said(display: &Display<Standard>) -> String {
 }
 
 #[test]
+fn a_shared_header_opens_its_own_menu_with_or_without_show() {
+    let source = r#"routes nav:
+  tab events "/"
+  tab more "/more"
+
+component App:
+  action selectTab(name: string):
+    nav = select(nav, name)
+  view:
+    column height="100%":
+      row role="tablist":
+        for t in nav.tabs key=t.name:
+          button t.name role="tab" aria-controls=`panel-${t.name}` aria-selected=(nav.tab == t.name) press=selectTab(t.name) testId=t.name
+      column flex=1 position="relative":
+        for t in nav.tabs key=t.name:
+          column role="tabpanel" id=`panel-${t.name}` position="absolute" inset=0:
+            EventDetail(tab=t.name)
+
+component EventDetail(tab: string):
+  state result = "ready"
+  action pick:
+    result = "shared"
+  view:
+    column:
+      header:
+        text "Training" role="heading" aria-level=1
+        row role="group":
+          button popovertarget="actions" aria-label="More" testId=`open-${tab}`:
+            text "…"
+      column id="actions" popover="auto" role="menu" aria-label="Event actions":
+        button role="menuitem" press=pick popovertarget="actions" popovertargetaction="hide":
+          text "Share"
+      text result testId=`said-${tab}`
+"#;
+    let show = source.replace(
+        "aria-label=\"More\"",
+        r#"aria-label="More" popovertargetaction="show""#,
+    );
+    for page in [source, &show] {
+        let mut display = open(page);
+        for tab in ["events", "more"] {
+            click(&mut display, tab);
+            let result = format!("said-{tab}");
+            assert_eq!(display.host.text(&result).as_deref(), Some("ready"));
+            click(&mut display, &format!("open-{tab}"));
+            let menu = display.popover().expect("an open menu");
+            assert_eq!(rows(&menu), ["Share"]);
+            close(&mut display, &menu, Some(0));
+            assert_eq!(display.host.text(&result).as_deref(), Some("shared"));
+        }
+    }
+}
+
+#[test]
 fn seeded_a_menu_shows_its_rows_and_a_choice_acts_once() {
     let mut display = open(PAGE);
     assert_eq!(display.popover(), None);
@@ -965,4 +1019,58 @@ fn a_submenu_choice_can_close_the_panel_that_opened_the_menu() {
     assert_eq!(said(&d), "Count 1");
     assert!(!visible(&d, "order"));
     assert_eq!(d.host.focus(), d.host.find("pick"));
+}
+
+#[test]
+fn checked_command_keeps_its_symbol_and_name() {
+    let page = PAGE.replace(
+        r#"button "Pin" press=pin aria-checked=low"#,
+        r#"button press=pin aria-checked=low:
+          row:
+            image (locked ? "symbol:star" : "symbol:add") alt="" aria-hidden=true
+          text "Pin""#,
+    );
+    #[cfg(windows)]
+    let mut display = painted(&page, 192);
+    #[cfg(not(windows))]
+    let mut display = open(&page);
+    let activate = |d: &mut Display<Standard>, name| {
+        d.host.press(d.host.find(name).unwrap()).unwrap();
+        show(d);
+    };
+    activate(&mut display, "open");
+    let menu = display.popover().unwrap();
+    assert_eq!(rows(&menu), ["Save", "-", "*Pin"]);
+    let row = menu.menu.rows[2].as_ref().unwrap();
+    #[cfg(windows)]
+    assert_eq!(menu.icons[&row.node].width, 32);
+    assert!(menu.icons[&row.node].pixels.iter().any(|&p| p as u8 != 0));
+    close(&mut display, &menu, None);
+    activate(&mut display, "lock");
+    activate(&mut display, "open");
+    activate(&mut display, "open");
+    let next = display.popover().unwrap();
+    assert_ne!(menu.icons[&row.node], next.icons[&row.node]);
+}
+
+#[cfg(windows)]
+#[test]
+fn a_default_panel_blocks_selection() {
+    let mut d = painted(&overlap(r#"text "Private" user-select="text""#), 96);
+    click(&mut d, "open");
+    d.host.on_copy(|_| panic!("copied through panel"));
+    let [x, y, _, _] = bounds(&d, "behind");
+    send(&mut d, Input::MouseDown(x + 1, y + 12, Held::default()));
+    send(&mut d, Input::MouseUp(x + 160, y + 12, Held::default()));
+    send(
+        &mut d,
+        Input::Stroke(
+            "c",
+            Held {
+                control: true,
+                ..Default::default()
+            },
+            false,
+        ),
+    );
 }

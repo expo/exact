@@ -593,3 +593,249 @@ fn seeded_typescript_tools_that_cannot_install_or_start_are_no_fault_of_the_app(
     }));
     refused("absent", "toolchain.archive-unavailable");
 }
+
+#[test]
+fn dev_reports_publication_after_lowering_only_on_request() {
+    let app = tempfile::tempdir().unwrap();
+    std::fs::write(
+        app.path().join("app.json"),
+        r#"{"app":{"id":"test.gallery","name":"Gallery"},"web_routes":{"client_shell":true}}"#,
+    )
+    .unwrap();
+    std::fs::write(
+        app.path().join("app.contract"),
+        r#"routes nav:
+  home "/" Home
+  story "/story" Story
+component App:
+  view:
+    main:
+      outlet
+component Home:
+  view:
+    link "Gallery" href="/story"
+component Story:
+  state n = 0
+  action add:
+    n = n + 1
+  view:
+    button n.toString() press=add
+"#,
+    )
+    .unwrap();
+    let build = |setting| {
+        let output = Command::new(env!("CARGO_BIN_EXE_exact"))
+            .current_dir(app.path())
+            .args(["dev", "web", "--once", "--no-interactive"])
+            .env("EXACT_FRAMING_CENSUS", setting)
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{output:?}");
+        String::from_utf8(output.stderr).unwrap()
+    };
+    assert!(!build("1").contains("EXACT_FRAMING_PROGRESS"));
+    let log = build("progress");
+    let mut events = vec![];
+    for line in log.lines() {
+        let Some(json) = line.strip_prefix("EXACT_FRAMING_PROGRESS ") else {
+            continue;
+        };
+        let row: serde_json::Value = serde_json::from_str(json).unwrap();
+        let end = row["ended"].is_string();
+        let name = row[if end { "ended" } else { "phase" }]
+            .as_str()
+            .unwrap_or("");
+        if !name.starts_with("web_") {
+            continue;
+        }
+        assert_eq!(row["provisional"], true);
+        if cfg!(any(target_os = "macos", target_os = "linux")) {
+            let rss = row["rss_mib"].as_u64().unwrap();
+            assert!(
+                rss > 0 && row["peak_rss_mib"].as_u64().unwrap() >= rss,
+                "{row}"
+            );
+        }
+        if end {
+            assert!(row["ms"].is_u64());
+            let key = match name {
+                "web_prepare" => "routes",
+                "web_views" => "views",
+                "web_regions" => "files",
+                "web_documents" => "documents",
+                "web_assets" => "bytes",
+                _ => panic!("{row}"),
+            };
+            assert!(row[key].as_u64() > Some(0), "{row}");
+        }
+        events.push((name.to_owned(), end));
+    }
+    let expected = [
+        "web_prepare",
+        "web_views",
+        "web_regions",
+        "web_documents",
+        "web_assets",
+    ];
+    assert_eq!(
+        events,
+        expected
+            .into_iter()
+            .flat_map(|name| [(name.to_owned(), false), (name.to_owned(), true)])
+            .collect::<Vec<_>>(),
+        "{log}"
+    );
+}
+
+#[test]
+fn dev_writes_contract_costs_beside_the_app() {
+    let app = tempfile::tempdir().unwrap();
+    std::fs::write(
+        app.path().join("app.json"),
+        r#"{"app":{"id":"dev.example.costs","name":"Costs"}}"#,
+    )
+    .unwrap();
+    std::fs::write(
+        app.path().join("app.contract"),
+        "component App:\n  view:\n    text \"ok\"\n",
+    )
+    .unwrap();
+    let output = Command::new(env!("CARGO_BIN_EXE_exact"))
+        .current_dir(app.path())
+        .args(["dev", "web", "--once", "--json", "--costs", "costs.jsonl"])
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+    let report: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(report["result"]["rebuilds"], 1);
+    let text = std::fs::read_to_string(app.path().join("costs.jsonl")).unwrap();
+    let total: serde_json::Value = serde_json::from_str(text.lines().last().unwrap()).unwrap();
+    assert_eq!(total["kind"], "total");
+    assert_eq!(total["nodes"], 1);
+}
+
+/// A native host stores the repeated bodies of a large plan once. The costs are those of what it
+/// stores.
+#[test]
+fn contract_costs_measure_the_plan_that_a_native_host_stores() {
+    let app = tempfile::tempdir().unwrap();
+    std::fs::write(
+        app.path().join("app.json"),
+        r#"{"app":{"id":"dev.example.costs","name":"Costs"}}"#,
+    )
+    .unwrap();
+    let mut source = String::from("component App:\n  state kind = \"k1\"\n  view:\n    column:\n");
+    for i in 0..40 {
+        let arms: Vec<_> = (0..40)
+            .map(|arm| {
+                format!(
+                    "(kind.toLowerCase() == \"k{arm}\" && kind != \"card-{i}\" ? {i} * 7 : {arm})"
+                )
+            })
+            .collect();
+        source += &format!("      Meter(level=({}))\n", arms.join(" + "));
+    }
+    source += "component Meter(level: number):\n  view:\n    text `${level}`\n";
+    let entry = app.path().join("app.contract");
+    std::fs::write(&entry, source).unwrap();
+    let output = Command::new(env!("CARGO_BIN_EXE_exact"))
+        .current_dir(app.path())
+        .args(["check", "ios", "--json"])
+        .env("EXACT_COMPONENT_COSTS", app.path().join("costs.jsonl"))
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+    let compiled = contract::compile_path_ported_for_target(&entry, "ios").unwrap();
+    let contract::PortCompiled::Ordinary(plan, _) = compiled else {
+        panic!("no collection was declared");
+    };
+    assert!(plan.shares_code_shapes());
+    let text = std::fs::read_to_string(app.path().join("costs.jsonl")).unwrap();
+    let total: serde_json::Value = serde_json::from_str(text.lines().last().unwrap()).unwrap();
+    assert_eq!(total["bytes"], plan.encode().len());
+}
+
+#[cfg(any(target_os = "macos", all(target_os = "linux", target_env = "gnu")))]
+#[test]
+fn publication_holds_only_the_selected_plan_and_its_sources() {
+    #[cfg(target_os = "linux")]
+    if exact_op::memory::usage().is_none() {
+        eprintln!("The host lacks mallinfo2 or process memory totals");
+        return;
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let app = dir.path();
+    std::fs::write(
+        app.join("app.json"),
+        r#"{"app":{"id":"test.publish","name":"Publish"}}"#,
+    )
+    .unwrap();
+    let measure = |calls| {
+        let source = format!(
+            r#"component App:
+  state count = 0
+  action add:
+    count = count + 1
+  view:
+    column:
+      text count.toString()
+{}component Control(loading: bool, pressIt: action):
+  provide:
+    busy = loading
+  view:
+    button press=pressIt:
+      if loading:
+        column:
+{}      else:
+        text "Open"
+"#,
+            "      Control(loading=false, pressIt=add)\n".repeat(calls),
+            "          text \"Loading\"\n".repeat(32),
+        );
+        std::fs::write(app.join("app.contract"), &source).unwrap();
+        let plan = app.join("output.plan");
+        let output = Command::new(env!("CARGO_BIN_EXE_exact"))
+            .current_dir(app)
+            .args(["dev", "web", "--once", "--no-interactive"])
+            .env("EXACT_FRAMING_CENSUS", "progress")
+            .env("EXACT_EMIT_PLAN", &plan)
+            .output()
+            .unwrap();
+        let log = String::from_utf8(output.stderr).unwrap();
+        assert!(output.status.success(), "{log}");
+        let rows: Vec<serde_json::Value> = log
+            .lines()
+            .filter_map(|line| line.strip_prefix("EXACT_FRAMING_PROGRESS "))
+            .map(|line| serde_json::from_str(line).unwrap())
+            .collect();
+        let boundaries: Vec<_> = rows
+            .iter()
+            .filter(|r| r["boundary"] == "web_publish")
+            .collect();
+        assert_eq!(boundaries.len(), 1, "{log}");
+        let row = boundaries[0];
+        let kept = row["kept"].as_u64().unwrap();
+        assert!(kept >= calls as u64 && kept <= 16_384, "{row}");
+        let nodes = row["nodes"].as_u64().unwrap();
+        assert!(nodes <= 3 * calls as u64 + 2, "{row}");
+        assert!(rows
+            .iter()
+            .any(|r| r["ended"] == "lower" && r["nodes"].as_u64().unwrap() > 10 * nodes));
+        assert!(row["footprint_bytes"].as_u64().unwrap() > 0);
+        let bytes = plan.metadata().unwrap().len()
+            + source.len() as u64
+            + nodes * std::mem::size_of::<contract_lower::NodeSite>() as u64;
+        (row["live_bytes"].as_u64().unwrap(), bytes)
+    };
+    // Allow for the decoded plan, instance records and cached parses above
+    // the fixed process cost. The omitted arm alone has ten times as
+    // many nodes as the final plan.
+    let (base, _) = measure(2);
+    for calls in [64, 128] {
+        let (live, bytes) = measure(calls);
+        assert!(
+            live > base && live <= base + 6 * bytes,
+            "{calls} calls, {live} live, {base} fixed, {bytes} plan and source records"
+        );
+    }
+}

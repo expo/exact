@@ -1849,15 +1849,14 @@ component App:
 }
 ```
 
-- Set `account` to the name of a string state on the root component. Supply the signed-in account's stable, unique ID at launch. The example uses `"one"`. An empty ID clears all saved pictures, even at launch. On sign-out clear the ID, the token and the list together, as in `leave`.
+- Set `account` to the name of a string state on the root component. Supply the signed-in account's stable, unique ID at launch. The example uses `"one"`. On Android, iOS, macOS, Linux, Windows and the web, an empty ID clears all saved pictures, even at launch. If your app learns the ID after launch, keep it between visits with `state userId = "" persist`. On sign-out clear the ID, the token and the list together, as in `leave`.
 - List only sources that answer `Image` and send the token in `Authorization` as above. A fixed `Accept` is the only other header allowed. Use a new URL when a picture changes. The key includes the account, source name and full URL. It leaves out the bearer header.
 - Use this only for pictures the account may read offline. The app saves the encoded pictures without encryption. A hit needs no server check. A `refresh` discards the saved copy and asks again. The app skips replies marked `no-store`, `no-cache` or `max-age=0`, and those that vary on anything except `Accept-Encoding`.
 - The app keeps up to 4,096 pictures or 128 MiB across accounts, whichever comes first. The oldest pictures go first.
-- On Android, pass the token as a parameter. The app stores pictures in its private cache folder. Android can reclaim that space, in which case the app downloads the picture again.
+- On Android, pass the token as a parameter. Build the app from an Exact checkout on macOS or Linux without `--host-pack`. The app stores pictures in its private cache folder. Android can reclaim that space, in which case the app downloads the picture again.
 - On iOS and macOS, use a standalone app with an account partition or without a collection. Its windows share the app's caches directory. Signing out in one window clears the saved pictures for all of them. The system may reclaim this space. Run `exact check ios` or `exact check macos` to check your settings.
 - On Linux and Windows, development and installed apps have separate stores. On Linux only the first open copy of the app uses the store. Another copy asks the server for its pictures, and signing out in either copy empties the store.
 - On the web, tabs with the same origin and `app.id` share the [browser's store](https://developer.mozilla.org/en-US/docs/Web/API/CacheStorage), including development and release builds. Signing out in one tab empties it. Serve the page over HTTPS. `localhost` works too. The browser needs [Web Locks](https://developer.mozilla.org/en-US/docs/Web/API/Web_Locks_API) to save pictures.
-- On the web a page that starts with an empty ID also clears the pictures. If your app learns the ID only after it starts, declare the state with `persist`, as in `state userId = "" persist`.
 - A browser can delete what a site stores, for example when the disk is full. Safari does so for a site that [nobody has used in seven days of browsing](https://webkit.org/blog/10218/full-third-party-cookie-blocking-and-more/), and a private window there forgets the pictures on a reload. The page then asks the server again.
 - On the web a reply may also vary on `Origin`. A page reads the `Vary` of another origin only if the server names it in `Access-Control-Expose-Headers`.
 - On Linux the app can also send with POST and use `contextmenu`, `transition`, `openURL` and `exactViewport()`. [Install the presenters](platforms/linux.md#keep-pictures-between-launches) with the store. On Windows, see [which apps need the picture cache runner](platforms/windows.md#keep-pictures-that-need-a-token). Run `exact check android`, `exact check web`, `exact check linux` or `exact check windows` to check the sources and the window.
@@ -2107,7 +2106,9 @@ component App:
 
 The value of `feed` is a list of pages, empty until the first one arrives. `feed.map(page => page.items).flat()` joins their rows.
 
-In an action, `more feed` asks for the next page. It does nothing while a page is already on its way, after a failure, at the end of the list or at the limit. During a `refresh`, the request for the next page waits and follows the new first page. If the refresh fails, that request is dropped. `retry feed` repeats the request that failed and keeps the pages already loaded. `refresh feed` asks for the first page again and shows the old pages until it arrives.
+An [async generator in `app.ts`](../../@main/modules/AUTHORING.md#follow-a-stream-in-each-row) can keep each loaded page live. Each `yield` replaces that page. If its next token stays the same, later pages keep their streams. If it changes, Exact asks for those pages again in order and keeps each old page visible until its replacement arrives. A token of `none` removes all later pages and closes their streams. An error keeps the last value. Once a stream opens, failure messages name the page, counting from 1. If several pages fail, `retry feed` retries the first failed page.
+
+In an action, `more feed` asks for the next page. It does nothing while a page is already on its way, after a failure, at the end of the list or at the limit. During a `refresh` or a retry of the first page, the request for the next page waits until the first page and any replacements arrive. If the refresh fails, that request is dropped. `retry feed` repeats the request that failed and keeps the pages already loaded. `refresh feed` asks for the first page again and shows the old pages until it arrives.
 
 | Function | Result |
 | --- | --- |
