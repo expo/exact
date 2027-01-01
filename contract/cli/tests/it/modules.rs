@@ -545,7 +545,7 @@ component App:
             .iter()
             .any(|e| e.id == "contract-module-target-unsupported"
                 && e.message.contains("observeDeck")
-                && e.message.contains("modules/meter/linux/lib.rs")),
+                && e.message.contains("modules/meter/linux/app.rs")),
         "{errors:?}"
     );
     for (args, id, repair) in [

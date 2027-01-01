@@ -8,7 +8,24 @@ impl Loader<'_, '_> {
     /// first, then depth-first `use` order) has it in that namespace, else
     /// `{name}__{file stem}`, numbered until unique. One file's two
     /// declarations of a name keep it, so the passes that refuse that refuse it.
-    pub(super) fn unique_names(&self) -> Vec<HashMap<(Kind, String), String>> {
+    pub(super) fn unique_names(&mut self) -> Vec<HashMap<(Kind, String), String>> {
+        if let Some(manifest) = &self.sources.manifest {
+            let providers = exact_library_build::provider_roots_in(
+                self.app_root,
+                exact_library_build::Host::for_target(self.cx.page_target.as_deref()),
+                &manifest.json,
+            );
+            if !providers.is_empty() {
+                for member in self
+                    .units
+                    .iter_mut()
+                    .flat_map(|unit| &mut unit.file.modules)
+                {
+                    member.compiled_provider =
+                        providers.iter().any(|(pkg, _)| pkg == &member.package);
+                }
+            }
+        }
         // Note: `self.vars()` may rewrite `var(...)` in place before `unique_names()`, so
         // use the cached raw summary when no var/motion rewrites occurred, otherwise compute
         // directly from `&unit.file` (single read-only pass, zero File clones).
@@ -56,10 +73,6 @@ impl Loader<'_, '_> {
             by
         };
         let (bound_by, in_blocks_by) = (by_name(&bound), by_name(&in_blocks));
-        let providers = exact_library_build::provider_roots_for(
-            self.app_root,
-            exact_library_build::Host::for_target(self.cx.page_target.as_deref()),
-        );
         let called: Vec<&HashSet<String>> = owned_summaries.iter().map(|s| &s.called).collect();
         self.units
             .iter()
@@ -79,9 +92,12 @@ impl Loader<'_, '_> {
                         continue;
                     }
                     if kind == Kind::Call {
-                        if let Some(m) = unit.file.modules.iter().find(|m| {
-                            m.name == name && providers.iter().any(|(pkg, _)| pkg == &m.package)
-                        }) {
+                        if let Some(m) = unit
+                            .file
+                            .modules
+                            .iter()
+                            .find(|m| m.compiled_provider && m.name == name)
+                        {
                             own.insert(
                                 key,
                                 exact_library_build::qualified_source(&m.package, &m.declared),

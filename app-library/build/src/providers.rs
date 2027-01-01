@@ -81,43 +81,55 @@ pub fn provider_roots_for(app: &Path, host: Host) -> Vec<(String, PathBuf)> {
     else {
         return Vec::new();
     };
-    let mut roots = Vec::new();
-    for name in manifest["packages"]
+    provider_roots_in(app, host, &manifest)
+}
+
+/// Reuse the manifest already read by the compiler, including unsaved edits.
+pub fn provider_roots_in(
+    app: &Path,
+    host: Host,
+    manifest: &serde_json::Value,
+) -> Vec<(String, PathBuf)> {
+    manifest["packages"]
         .as_array()
         .into_iter()
         .flatten()
-        .filter_map(|p| p.as_str())
+        .filter_map(|p| {
+            let name = p.as_str()?;
+            Some((name.to_owned(), provider_root(app, host, name)?))
+        })
+        .collect()
+}
+
+pub fn provider_root(app: &Path, host: Host, name: &str) -> Option<PathBuf> {
+    let (scope, slug) = name.split_once('/')?;
+    if slug.is_empty()
+        || !slug
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
     {
-        let Some((scope, slug)) = name.split_once('/') else {
-            continue;
-        };
-        if slug.is_empty()
-            || !slug
-                .bytes()
-                .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
-        {
-            continue;
-        }
-        let root = match scope {
-            "local" => app.join("modules").join(slug),
-            "@exact" => sdk_root().join("modules/packages").join(slug),
-            _ => continue,
-        };
-        if !root.join("module.contract").is_file() {
-            continue;
-        }
-        let has_code = |p: &Path| {
-            Language::ALL
-                .iter()
-                .any(|lang| p.join(lang.file_name()).is_file())
-        };
-        if has_code(&root) {
-            roots.push((name.to_owned(), root));
-        } else if matches!(host, Host::Linux | Host::Windows) && has_code(&root.join(host.id())) {
-            roots.push((name.to_owned(), root.join(host.id())));
-        }
+        return None;
     }
-    roots
+    let root = match scope {
+        "local" => app.join("modules").join(slug),
+        "@exact" => sdk_root().join("modules/packages").join(slug),
+        _ => return None,
+    };
+    if !root.join("module.contract").is_file() {
+        return None;
+    }
+    let has_code = |p: &Path| {
+        Language::ALL
+            .iter()
+            .any(|lang| p.join(lang.file_name()).is_file())
+    };
+    if has_code(&root) {
+        Some(root)
+    } else if matches!(host, Host::Linux | Host::Windows) && has_code(&root.join(host.id())) {
+        Some(root.join(host.id()))
+    } else {
+        None
+    }
 }
 
 /// An adapter and a compiled entry would both own the same operations.

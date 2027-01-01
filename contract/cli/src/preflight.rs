@@ -826,19 +826,17 @@ impl ModuleRequirements {
         // host restriction such as the inability to launch child processes.
         let missing = |target: &str, reason: &str| {
             reason.starts_with(&format!("{name} needs a {target} implementation under "))
-                && exact_library_build::provider_roots_for(
+                && exact_library_build::provider_root(
                     app,
                     exact_library_build::Host::for_target(Some(target)),
+                    name,
                 )
-                .iter()
-                .any(|(package, _)| package == name)
+                .is_some()
         };
         for target in targets {
             let host = exact_library_build::Host::for_target(Some(target));
-            if let Some(reason) = exact_library_build::provider_roots_for(app, host)
-                .iter()
-                .find(|(package, _)| package == name)
-                .and_then(|(_, dir)| exact_library_build::provider_conflict(dir, host))
+            if let Some(reason) = exact_library_build::provider_root(app, host, name)
+                .and_then(|dir| exact_library_build::provider_conflict(&dir, host))
             {
                 issues.diagnostics.push(PreflightDiagnostic {
                     code: "contract-module-target-unsupported".into(),

@@ -425,13 +425,6 @@ impl Loader<'_, '_> {
                 let dial_words = crate::dials::named(&self.sources.texts);
                 let json = manifest.map(|m| &m.json);
                 let target = self.cx.page_target.as_deref();
-                let providers = exact_library_build::provider_roots_for(
-                    self.app_root,
-                    exact_library_build::Host::for_target(target),
-                );
-                for m in &mut file.modules {
-                    m.compiled_provider = providers.iter().any(|(pkg, _)| pkg == &m.package);
-                }
                 let clipboard_target = target.filter(|_| !self.cx.authored_test);
                 let finish =
                     |file: &mut File, normalized: Result<(), contract_syntax::SyntaxError>| {
