@@ -139,8 +139,16 @@ impl Parents {
         })
     }
 
+    fn allows_scroll(self, attrs: &[Attr]) -> bool {
+        self.each()
+            .all(|(bounded, stacks)| !stacks || shrinking_scroll(attrs, bounded, true))
+    }
+
     fn sizes_scroll(self, attrs: &[Attr]) -> bool {
-        self == Self::VERTICAL
+        // A keyed call can draw the same fill in several places. Its panel must
+        // not hide an unbounded scroll in another placement.
+        self.0 & Self::VERTICAL.0 != 0
+            && Self(self.0 & !Self::VERTICAL.0).allows_scroll(attrs)
             && !attrs
                 .iter()
                 .any(|a| matches!(a.name.as_str(), "height" | "max-height"))
@@ -301,9 +309,7 @@ pub(crate) fn check(
         || flex_bounds(attrs)
         || insets_bound(attrs, false)
         || aspect_bounds(attrs)
-        || parents
-            .each()
-            .all(|(bounded, stacks)| !stacks || shrinking_scroll(attrs, bounded, true))
+        || parents.allows_scroll(attrs)
     {
         return Ok(());
     }

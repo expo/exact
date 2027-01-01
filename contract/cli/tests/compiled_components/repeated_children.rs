@@ -495,10 +495,10 @@ fn a_keyed_panel_gives_its_height_to_the_scroll_in_its_slot() {
   view:
     column:
       Panel(tall=60) key="a":
-        scroll:
+        scroll testId="first":
           view height=500
       Panel(tall=80) key="b":
-        scroll:
+        scroll testId="second":
           view height=500
 component Panel(tall: number):
   slot
@@ -508,13 +508,19 @@ component Panel(tall: number):
 "#;
     let plan = contract::compile(source).unwrap();
     assert_eq!(plan.component_uses.len(), 2);
-    let explicit = source.replace("scroll:", "scroll height=\"100%\":");
-    let expected = boot(contract::compile(&explicit).unwrap()).unwrap();
-    assert_eq!(snap_tree(&boot(plan).unwrap()), snap_tree(&expected));
+    let runner = boot(plan).unwrap();
+    for id in ["first", "second"] {
+        let view = super::find_by_test_id(&runner, id).unwrap();
+        let node = runner.kernel().node(view).unwrap();
+        assert_eq!(
+            node.style.height,
+            exact_kernel_style::Dimension::Percent(100.)
+        );
+    }
 }
 
 #[test]
-fn a_scroll_gets_the_panel_height_only_where_it_is_a_version() {
+fn a_scroll_drawn_twice_needs_a_bound_at_each_placement() {
     let source = r#"component App:
   view:
     column:
@@ -535,4 +541,15 @@ component Panel:
     let inline = boot(contract::compile_inline(source).unwrap()).unwrap();
     let shared = boot(contract::compile(source).unwrap()).unwrap();
     assert_eq!(snap_tree(&shared), snap_tree(&inline));
+
+    // A keyed call keeps one fill. Its other placement must still bound the scroll.
+    let keyed = source
+        .replacen("Panel():", "Panel() key=\"a\":", 1)
+        .replacen("Panel():", "Panel() key=\"b\":", 1);
+    assert_eq!(contract::compile(&keyed).unwrap().component_uses.len(), 2);
+    let unbounded = keyed.replace("column height=300:", "column:");
+    assert_eq!(
+        contract::compile(&unbounded).unwrap_err().id,
+        "lower-scroll-unbounded"
+    );
 }
