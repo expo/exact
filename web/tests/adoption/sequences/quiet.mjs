@@ -61,10 +61,11 @@ export function quietFailures(frame,reference){
         if(['recorder handoff','restoration sample','capture before adoption','pageshow write guard'].includes(cause))most=1;
         if(['history wake','history repair','publish'].includes(cause))most=2;
       }
-      // The read that finds such a value takes the place of its write.
+      // The read that finds such a value takes the place of its write to the same property.
       if(cause==='publish'){
-        const i=Number(field.slice(1).split('/')[0]);
-        most=Math.max(most,reference.writePhases[i].length-due[i].length);
+        const [i,key]=field.slice(1).split('/');
+        const made=writes=>writes.filter(write=>write[1]===key).length;
+        most=Math.max(most,made(reference.writePhases[i])-made(due[i]));
       }
       if(delta<least||delta>most)failures.push({law:'L4 '+cause+' reads',field,expected:[least,most],actual:delta});
     }

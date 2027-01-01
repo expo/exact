@@ -390,8 +390,8 @@ fn places(sites: &BTreeSet<usize>) -> String {
 }
 
 /// The places of `chosen`, or as an error those of `all` that are not chosen, if these take less
-/// space or at most a quarter more. Buttons written out row by row then add nothing to the script
-/// for each row, and a page of a few rows gets the same script as one of many.
+/// space or at most a quarter more. Buttons written out row by row then add no entry for each
+/// row. A button left out after the rows is named by its place, whose digits grow with them.
 fn brief(chosen: &BTreeSet<usize>, all: impl IntoIterator<Item = usize>) -> Result<String, String> {
     let rest = all.into_iter().filter(|site| !chosen.contains(site));
     let (chosen, rest) = (places(chosen), places(&rest.collect()));

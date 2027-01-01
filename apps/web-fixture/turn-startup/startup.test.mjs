@@ -209,12 +209,12 @@ function exposureFailures(readings) {
 test('release activation bounds total lexical span on both row counts and routed pages', () => {
   const readings = sizes.map(size => exposureReading(size, executableScript(pages.get(`/${size}/release/`))));
   readings.push(exposureReading('paint-navigate', executableScript(guardedPage('release'))));
-  for (const fixture of ['turn', 'tabs', 'routes', 'turn-startup/slots']) {
+  // A large page keeps early presses in a script of its own, before the one that activates it.
+  for (const [fixture, count] of [['turn', 2], ['tabs', 1], ['routes', 1], ['turn-startup/slots', 2]]) {
     const out = join(temp, `exposure-${fixture.replaceAll('/', '-')}`);
     const html = publish(join(import.meta.dir, '..', fixture), 'release', out);
-    // A large page keeps early presses in a script of its own, before the one that activates it.
     const scripts = classicScripts(html);
-    expect(scripts.length).toBeGreaterThan(0);
+    expect(scripts, fixture).toHaveLength(count);
     for (const [i, [, , source]] of scripts.entries())
       readings.push(exposureReading(`${fixture}/script ${i}`, source));
     if (fixture === 'tabs' || fixture === 'routes') {

@@ -1,4 +1,4 @@
-# The sparse table grows by rehashing every existing word.
+# One table holds every marked word and grows by rehashing each of them.
 # run: cargo test --release -p exact-core-layout --test growth -- --ignored --test-threads=1 --nocapture sparse_turn_marks_do_not_rehash_at_the_product_edge
 --- a/layout/api/src/pages.rs
 +++ b/layout/api/src/pages.rs
@@ -10,6 +10,15 @@
      chunks: Vec<Vec<Mark>>,
      entries: usize,
      count: usize,
+@@ -698,7 +699,7 @@ impl NodeMarks {
+     #[inline]
+     fn insert_spilled(&mut self, key: NodeKey) -> bool {
+         let p = (key.index >> 8) as usize;
+-        if p < DENSE_MARK_PAGES {
++        if false && p < DENSE_MARK_PAGES {
+             if p >= self.dense.len() {
+                 self.dense.resize_with(p + 1, || None);
+             }
 @@ -731,6 +732,14 @@ impl NodeMarks {
      fn insert_sparse(&mut self, key: NodeKey) -> bool {
          let slot = key.slot() as u64;
