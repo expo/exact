@@ -317,3 +317,54 @@ fn a_check_and_a_plan_refuse_the_same_input_types() {
         }
     }
 }
+
+#[test]
+fn ios_bundle_settings_name_the_invalid_value() {
+    let app = TempDir::new().unwrap();
+    let root = app.path();
+    fs::write(
+        root.join("app.contract"),
+        "component App\n  view\n    text \"Gallery\"\n",
+    )
+    .unwrap();
+    for (setting, key, line) in [
+        (r#""gameMode":"yes""#, "gameMode", 3),
+        (
+            r#""resources":{
+              "Gallery/colors.json":"missing.json"}"#,
+            "resources",
+            4,
+        ),
+        (
+            r#""resources":{"Info.plist":"app.contract"}"#,
+            "resources",
+            3,
+        ),
+        (
+            r#""resources":[{"from":"app.contract","to":"Colors/list"},
+            {"from":"app.contract","to":"colors/List"}]"#,
+            "resources",
+            4,
+        ),
+        (
+            r#""resources":[
+            {"from":"app.contract","to":"../outside"}]"#,
+            "resources",
+            4,
+        ),
+    ] {
+        let manifest = format!(
+            r#"{{
+  "app":{{"id":"org.example.gallery","name":"Palette"}},"host":{{"ios":{{
+  {setting}
+}}}}}}"#
+        );
+        fs::write(root.join("app.json"), manifest).unwrap();
+        let errors = findings(root, "ios");
+        assert_eq!(errors.len(), 1, "{setting}: {errors:?}");
+        let finding = &errors[0];
+        assert!(finding.message.contains(key), "{finding:?}");
+        let range = finding.range.as_ref().unwrap();
+        assert_eq!((range.file.as_str(), range.line), ("app.json", line));
+    }
+}
