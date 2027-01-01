@@ -899,6 +899,7 @@ impl SwiftHooks {
             document_head: resident,
             colour_scopes: resident,
             alerts: resident,
+            popover_toggle: resident,
             visual_effects: resident,
             snap: resident,
             scrolls_left: resident,

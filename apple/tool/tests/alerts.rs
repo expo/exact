@@ -1431,7 +1431,8 @@ fn panel_commands() -> Result<()> {
     // Only UIKit adapts a popover to a sheet in a compact window.
     let source = concat!(
         include_str!("alerts/panel-commands.contract"),
-        r#"      button "Adaptive" press=reset popovertarget="adaptive"
+        r#"        button "Show again" popovertarget="panel" popovertargetaction="show" testId="Show again"
+      button "Adaptive" press=reset popovertarget="adaptive"
       column id="adaptive" popover="auto" navigationDetent="medium" toggle=changed width="100%" height="100%":
         text "Panel content" height=44
 "#
@@ -1448,7 +1449,7 @@ fn panel_commands() -> Result<()> {
     )?;
     let test = include_str!("alerts/PanelCommands.swift").replace("BUNDLE_ID", &product.identifier);
     for create in [Simulator::named_for_automation, Simulator::pad] {
-        let mut device = create(&format!("f3-popover-toggle-phones-{}", std::process::id()))?;
+        let mut device = create(&format!("panel-commands-{}", std::process::id()))?;
         let result = device
             .install(&product)
             .and_then(|_| observer::observe(&device.id, out.path(), &test, "Test Case"));

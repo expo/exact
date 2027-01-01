@@ -1443,3 +1443,35 @@ fn a_batch_between_display_frames_keeps_the_next_rows_coming() {
         .success());
     assert!(std::process::Command::new(bin).status().unwrap().success());
 }
+
+#[test]
+fn popover_toggle_links_for_listeners_and_resident_hosts() {
+    let emits = |hooks| host_hooks(hooks).contains("func reportPopover(");
+    for listener in ["", "toggle=changed"] {
+        let plan = contract::compile(&format!(
+            r#"component App:
+  state opened = false
+  action changed(e: ToggleEvent):
+    opened = e.newState == "open"
+  view:
+    column:
+      button "Show" popovertarget="panel"
+      column id="panel" popover="auto" {listener}:
+        text "Panel"
+"#
+        ))
+        .unwrap();
+        let mut hooks = SwiftHooks {
+            alerts: true,
+            ..SwiftHooks::default()
+        };
+        hooks.configure_window_hosts(&plan, false, false, false, false, false);
+        assert_eq!(emits(hooks), !listener.is_empty());
+    }
+    for resident in [false, true] {
+        assert_eq!(
+            emits(SwiftHooks::without_a_plan(false, false, resident)),
+            resident
+        );
+    }
+}

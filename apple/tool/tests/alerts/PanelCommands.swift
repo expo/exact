@@ -25,6 +25,7 @@ final class Observe: XCTestCase {
         let close = app.buttons["Close"]
         XCTAssertTrue(close.waitForExistence(timeout: 5))
         if index == 0 {
+          if !sheet { app.buttons["Show again"].tap() }
           for ignored in sheet ? popover : modal {
             app.buttons[ignored].tap()
             XCTAssertTrue(close.isHittable, "\(ignored) dismissed \(opener)")

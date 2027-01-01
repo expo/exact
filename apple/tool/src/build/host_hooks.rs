@@ -837,13 +837,7 @@ func withTabHints(_ host: SessionView, _ scene: Snapshot, _ update: ((UInt32) ->
                 out.push_str("@MainActor func dialogMenuChanged(_: DialogHost) { if usesShortcutMenu { UIMenuSystem.main.setNeedsRebuild() } }\n");
             }
             if self.popover_toggle {
-                out.push_str(r#"@MainActor func reportPopover(_ host: SessionView, _ shown: NativeTarget, open: Bool) {
-  guard host.snapshot?.node(shown.target.node)?.generation == shown.target.generation,
-    let target = dialogTarget(shown, in: host)
-  else { return }
-  host.nativeInput(target, .toggle, value: open ? "closed,open" : "open,closed")
-}
-"#);
+                out.push_str(include_str!("../../../controls/PopoverToggle.swift"));
             }
             out.push_str("extension DialogHost {\n");
             methods! { out, "@inline(__always) ";

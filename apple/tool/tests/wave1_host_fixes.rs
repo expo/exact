@@ -573,7 +573,11 @@ fn dialogs_update_disabled_in_place_and_retry_show_mid_transition() {
         let bin_path = dir.join(name);
         fs::write(&anim_path, &anim_helpers).unwrap();
         fs::write(&dialogs_path, src).unwrap();
-        fs::write(&harness_path, DIALOGS_HARNESS_SWIFT).unwrap();
+        fs::write(
+            &harness_path,
+            DIALOGS_HARNESS_SWIFT.to_owned() + include_str!("../../controls/PopoverToggle.swift"),
+        )
+        .unwrap();
         let out = Command::new("xcrun")
             .args([
                 "swiftc",
