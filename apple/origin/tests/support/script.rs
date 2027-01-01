@@ -46,6 +46,12 @@ unsafe extern "C" fn release(context: *mut c_void) {
     drop(Box::from_raw(context.cast::<mpsc::Sender<()>>()));
 }
 
+#[derive(Default, Debug)]
+struct Notices {
+    calls: Vec<(u64, String)>,
+    cancelled: Vec<u64>,
+}
+
 unsafe extern "C" fn receive(
     calls: *mut c_void,
     ticket: u64,
@@ -61,14 +67,16 @@ unsafe extern "C" fn receive(
     len: usize,
 ) {
     let args = std::str::from_utf8(slice::from_raw_parts(args, len)).unwrap();
-    (*calls.cast::<Vec<(u64, String)>>()).push((ticket, args.into()));
+    (*calls.cast::<Notices>()).calls.push((ticket, args.into()));
 }
 
 extern "C" fn now() -> f64 {
     0.
 }
 
-unsafe extern "C" fn cancel(_: *mut c_void, _: u64) {}
+unsafe extern "C" fn cancel(owner: *mut c_void, ticket: u64) {
+    (*owner.cast::<Notices>()).cancelled.push(ticket);
+}
 
 fn collection(source: &str) -> contract::CompiledCollection {
     let dir = tempfile::tempdir().unwrap();
@@ -150,21 +158,21 @@ fn a_collection_answers_typescript_that_awaits_a_swift_module() {
     let (raw, _directory, store) = mounted_with_wakes(&app);
     unsafe {
         let (worker, woken) = start(raw, &code, &store);
-        let mut calls = Vec::<(u64, String)>::new();
+        let mut notices = Notices::default();
         let mut answered = false;
         loop {
             // `pumpMacCalls` makes two rounds, since the first pump only collects the nested call.
             for _ in 0..2 {
                 modules::exact_origin_modules_take(
                     raw,
-                    ptr::from_mut(&mut calls).cast(),
+                    ptr::from_mut(&mut notices).cast(),
                     false,
                     receive,
                     cancel,
                 );
                 assert!(exact_origin_app_calls_pump(worker, raw));
             }
-            if let (false, Some((ticket, args))) = (answered, calls.first()) {
+            if let (false, Some((ticket, args))) = (answered, notices.calls.first()) {
                 assert!(args.contains("general"), "{args}");
                 let reply = b"\"recorded\"";
                 modules::exact_origin_modules_reply(
@@ -187,7 +195,7 @@ fn a_collection_answers_typescript_that_awaits_a_swift_module() {
             }
             woken
                 .recv_timeout(Duration::from_secs(10))
-                .unwrap_or_else(|_| panic!("name is {name:?} after {calls:?}"));
+                .unwrap_or_else(|_| panic!("name is {name:?} after {notices:?}"));
         }
         exact_apple_session::mac_calls::exact_mac_calls_close(worker);
         exact_origin_view_free(raw);
@@ -241,10 +249,10 @@ fn cancelled_answer_cannot_consume_the_next_handlers_write() {
             assert_eq!(e.run(), Verdict::Accepted);
         };
         press("send");
-        let mut calls = Vec::<(u64, String)>::new();
+        let mut notices = Notices::default();
         modules::exact_origin_modules_take(
             raw,
-            ptr::from_mut(&mut calls).cast(),
+            ptr::from_mut(&mut notices).cast(),
             false,
             receive,
             cancel,
@@ -310,7 +318,8 @@ let finish;
 export function __exactLocalPump() {
   const reply = __exact_turn_host("poll", "");
   if (!reply) return false;
-  finish(JSON.parse(reply.slice(reply.indexOf(":+") + 2))[0]);
+  const at = reply.indexOf(":+");
+  if (at >= 0) finish(JSON.parse(reply.slice(at + 2))[0]);
   return true;
 }
 export async function* titlesFor(room) {
@@ -326,46 +335,49 @@ export async function* titlesFor(room) {
     .bytes;
     let (first, _dir, store) = mounted_with_wakes(&app);
     unsafe {
-        let until = |raw: *mut c_void, worker, wakes: &mpsc::Receiver<()>, value: Option<&str>| {
-            let mut calls = Vec::<(u64, String)>::new();
+        let pump = |raw, worker, notices: &mut Notices| {
+            for _ in 0..2 {
+                modules::exact_origin_modules_take(
+                    raw,
+                    ptr::from_mut(notices).cast(),
+                    false,
+                    receive,
+                    cancel,
+                );
+                assert!(exact_origin_app_calls_pump(worker, raw));
+            }
+        };
+        let until = |raw: *mut c_void,
+                     worker,
+                     wakes: &mpsc::Receiver<()>,
+                     value: Option<&str>,
+                     retired: Option<u64>| {
+            let mut notices = Notices::default();
             loop {
-                for _ in 0..2 {
-                    modules::exact_origin_modules_take(
-                        raw,
-                        ptr::from_mut(&mut calls).cast(),
-                        false,
-                        receive,
-                        cancel,
-                    );
-                    assert!(exact_origin_app_calls_pump(worker, raw));
-                }
-                if let Some(text) = value {
-                    if (&*raw.cast::<Presentation>())
-                        .started
-                        .engine
-                        .0
-                        .resource("name")
-                        == Some(&Value::str(text))
-                    {
-                        return 0;
+                pump(raw, worker, &mut notices);
+                let engine = &(&*raw.cast::<Presentation>()).started.engine.0;
+                if let Some((id, _)) = notices.calls.first() {
+                    if value.is_none_or(|text| engine.resource("name") == Some(&Value::str(text))) {
+                        assert_eq!(notices.cancelled, retired.as_slice());
+                        return *id;
                     }
-                } else if let Some((id, _)) = calls.first() {
-                    return *id;
                 }
-                wakes.recv_timeout(Duration::from_secs(10)).unwrap();
+                wakes
+                    .recv_timeout(Duration::from_secs(10))
+                    .unwrap_or_else(|_| panic!("{value:?} after {notices:?}"));
             }
         };
         let publish = |raw, id, text: &[u8]| {
             modules::exact_origin_modules_publish(raw, id, text.as_ptr(), text.len(), &mut false)
         };
         let (a, wa) = start(first, &code, &store);
-        let x = until(first, a, &wa, None);
+        let x = until(first, a, &wa, None, None);
         let second = windows::exact_origin_view_join(first, 2, 400., 700., 1., measure);
         assert!(!second.is_null());
         let (b, wb) = start(second, &code, &store);
-        let y = until(second, b, &wb, None);
+        let y = until(second, b, &wb, None, None);
         assert!(publish(first, x, br#""one""#));
-        until(first, a, &wa, Some("one"));
+        assert_eq!(until(first, a, &wa, Some("one"), None), x);
         let press = |raw: *mut c_void, id: &str| {
             let engine = &mut (&mut *raw.cast::<Presentation>()).started.engine.0;
             let Ok(Answered::Node(Some(node))) = engine.sync(Question::Find { test_id: id.into() })
@@ -375,14 +387,42 @@ export async function* titlesFor(room) {
             assert_eq!(engine.post(Event::Press { node }), Verdict::Queued);
             assert_eq!(engine.run(), Verdict::Accepted);
         };
+        // A sample already handed to the worker can race navigation.
+        assert!(publish(first, x, br#""queued""#));
         press(first, "reset");
+        let next = until(first, a, &wa, None, Some(x));
+        assert_ne!(next, x);
         assert!(!publish(first, x, br#""late""#));
+        assert_ne!(
+            (&*first.cast::<Presentation>())
+                .started
+                .engine
+                .0
+                .resource("name"),
+            Some(&Value::str("queued"))
+        );
+
+        // The sibling asks again when it hears the reset (LLP 1212.000 D4).
+        (&mut *second.cast::<Presentation>())
+            .started
+            .engine
+            .0
+            .engine_mut()
+            .sync_auth_fence();
+        let current = until(second, b, &wb, None, Some(y));
+        assert_ne!(current, y);
+        assert!(!publish(second, y, br#""late""#));
         exact_apple_session::mac_calls::exact_mac_calls_close(a);
         exact_origin_view_free(first);
-        assert!(publish(second, y, br#""two""#));
-        until(second, b, &wb, Some("two"));
+        assert!(publish(second, current, br#""two""#));
+        assert_eq!(until(second, b, &wb, Some("two"), None), current);
         press(second, "leave");
-        assert!(!publish(second, y, br#""late""#));
+        let mut notices = Notices::default();
+        pump(second, b, &mut notices);
+        assert!(!publish(second, current, br#""late""#));
+        pump(second, b, &mut notices);
+        assert_eq!(notices.cancelled, [current]);
+        assert!(notices.calls.is_empty());
         exact_apple_session::mac_calls::exact_mac_calls_close(b);
         exact_origin_view_free(second);
     }

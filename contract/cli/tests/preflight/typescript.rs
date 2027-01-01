@@ -145,10 +145,16 @@ component App:
             "  order (id)\n  partition account keep-sealed",
         ),
     );
-    for host in ["ios", "macos"] {
+    for (host, remedy) in [
+        ("ios", "use a standalone app without collections"),
+        (
+            "macos",
+            "use a device collection or an app without collections",
+        ),
+    ] {
         let error = refusal(&app, host).expect(host);
         assert!(
-            error.contains("`frames`") && error.contains("without collections"),
+            error.contains("`frames`") && error.contains(remedy),
             "{error}"
         );
     }

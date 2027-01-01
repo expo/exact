@@ -648,23 +648,33 @@ component App:
 #[test]
 #[ignore = "builds a Mac collection app with TypeScript and an app-owned Swift module"]
 fn a_local_collection_receives_swift_and_typescript_replies() {
-    rooms(false);
+    rooms(false, false);
 }
 
 #[test]
 #[ignore = "opens an AppKit collection window with two TypeScript stream readers"]
 fn a_local_collection_keeps_reading_after_the_preview_returns() {
-    rooms(true);
+    rooms(true, false);
 }
 
-fn rooms(streams: bool) {
+#[test]
+#[ignore = "opens an AppKit collection window with an actor and an ordinary stream reader"]
+fn a_local_collection_keeps_reading_in_the_actor_after_the_preview_returns() {
+    rooms(true, true);
+}
+
+fn rooms(streams: bool, actor: bool) {
     let dir = tempfile::tempdir().unwrap();
     let app = dir.path();
     let module = app.join("modules/recorder");
     fs::create_dir_all(module.join("macos")).unwrap();
     fs::write(
         app.join("app.json"),
-        r#"{"app":{"id":"org.example.rooms","name":"Rooms"},"packages":["local/recorder"]}"#,
+        if actor {
+            r#"{"app":{"id":"org.example.rooms","name":"Rooms"},"packages":["local/recorder"],"dataActor":{"scope":"session-reset","sources":["heading"]}}"#
+        } else {
+            r#"{"app":{"id":"org.example.rooms","name":"Rooms"},"packages":["local/recorder"]}"#
+        },
     )
     .unwrap();
     fs::write(

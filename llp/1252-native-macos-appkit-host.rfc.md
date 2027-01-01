@@ -2570,13 +2570,13 @@ the plan already decoded for that window from the collection envelope.
 Route Swift calls to its module instances and ordinary calls to its
 worker. Settle each reply and its row writes through the collection engine
 before delivering the next reply. A cancelled turn discards only its own
-writes. A window without
-TypeScript needs no script carrier.
+writes. A window without TypeScript needs no script carrier.
 
-A TypeScript import of a module stream selects the stream adapter and
-iterator support for the collection archive. Send each pull and cancellation
-through the issuing window’s module inbox. A reset retires its readers
-without closing those of another window (LLP 1172.008.003 D3).
+Link the Swift stream adapter and Rust iterator support only when the
+window runs TypeScript that imports a module stream. Send each pull and
+cancellation through the issuing window’s module inbox (LLP 1172.008.003 D3).
+Closing a window leaves the other windows’ readers live. On reset, each
+window requests its resources again when it hears the reset (LLP 1212.000 D4).
 
 When the manifest names actor sources, give each local collection window
 its own session actor. A row commit preserves the actor and its sockets.
