@@ -1217,7 +1217,7 @@ pub fn services_need_for(
 
 /// Returns `(skip_secrets, skip_background)` for web builds when compiled app code uses
 /// `secrets` or `background` strictly inside `#[cfg(not(target_arch = "wasm32"))]` branches.
-pub fn web_skips_native_grants(app: &Path, _manifest: &serde_json::Value) -> (bool, bool) {
+pub fn web_skips_native_grants(app: &Path) -> (bool, bool) {
     let Some(native_code) = compiled_code_text_for(app, Some(Host::Hostless)) else {
         return (false, false);
     };

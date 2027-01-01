@@ -476,7 +476,7 @@ impl App {
     });
 
     assert_eq!(
-        web_skips_native_grants(dir.path(), &manifest),
+        web_skips_native_grants(dir.path()),
         (true, true),
         "cfg-guarded secrets and background should opt web out of native-only grants"
     );
@@ -501,10 +501,7 @@ impl App {
 "#,
     )
     .unwrap();
-    assert_eq!(
-        web_skips_native_grants(dir.path(), &manifest),
-        (false, false)
-    );
+    assert_eq!(web_skips_native_grants(dir.path()), (false, false));
     let err = check_service_grants(dir.path(), &manifest, Some(Host::Web)).unwrap_err();
     assert!(err.contains("secret store"), "{err}");
 }

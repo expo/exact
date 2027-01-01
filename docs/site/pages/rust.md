@@ -335,6 +335,18 @@ tx.close(1000, "done").await?;
 - **Refused handshakes and error kinds:** when a server refuses the upgrade (such as `401` or `503`), `socket::Error` carries `ErrorKind::HttpStatus`, `.status()`, and `.headers()` / `.header(name)` alongside the shared network `ErrorKind` variants.
 - **Browser limits on the web:** browser WebSockets refuse custom handshake headers (pass credentials via subprotocols, cookies, or query parameters), handle ping/pong frames internally without exposing application pings, and refuse `net.websocket local-network`.
 
+### Keep chat connected
+
+See `apps/chat-rust` for a complete client with a Contract and an `app.rs`. Run its local server from the repository root with `cargo run -p exact-library-session --features sockets --example chat_server`. Leave standard input open. Sign in with the demo values and search for `cobalt-harbor` to find message 42,000.
+
+The session owns the socket so that typing in the search field cannot restart it. When the app returns to the foreground, it reconnects and asks for messages after the last uninterrupted sequence. A later live message never hides a gap. The app saves a client ID before it sends a message and uses that same ID to look up the receipt after a lost reply.
+
+To receive alerts, choose **More** and then **Alerts**. The press lets the host request notification permission before a live message arrives.
+
+Type `hold` in the server terminal before sending to see the pending row, then `release`. Try `drop` to lose a reply after the server saves the message, `repeat` for repeated frames, or `flap` for successive disconnects. Type `quit` to stop the server.
+
+The demo uses loopback. Use HTTPS and WSS for a remote service. Guard native secret and background calls with `#[cfg(not(target_arch = "wasm32"))]`. On the web the app keeps the token in memory, sends it in the first socket frame and asks you to sign in again on reload.
+
 ## TCP, UDP, and your own async runtime
 
 On macOS, iOS, Android, Linux, and Windows, `app.rs` can open raw TCP and UDP clients and servers through `std::net` or an async runtime such as `tokio` in `Cargo.toml`, bridging results into turns with `exact_app::blocking`, `exact_app::channel`, `wake`, and `exact_app::life()` to close or reopen sockets across background transitions. Raw TCP and UDP sockets are refused on the web.

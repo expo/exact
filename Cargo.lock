@@ -3426,6 +3426,7 @@ dependencies = [
  "exact-slab",
  "libc",
  "libloading",
+ "serde_json",
 ]
 
 [[package]]

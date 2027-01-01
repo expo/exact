@@ -142,6 +142,7 @@ pub(crate) fn read_all_app_code(app: &Path) -> Result<Vec<(Language, Vec<u8>)>, 
 /// Parses `net.fetch` lines from `app.json` `"grants"` using `exact_grants`, and refuses
 /// native-only grants (`secret.keep`, `background.sync`, `background_tasks`) on the web using the
 /// table's refusal sentences (P15).
+#[cfg(test)]
 pub(crate) fn parse_fetch_grants(manifest: &serde_json::Value) -> Result<FetchGrants, String> {
     parse_fetch_grants_with_skips(manifest, false, false)
 }
@@ -152,8 +153,7 @@ pub(crate) fn parse_fetch_grants_for_app(
     app: &Path,
     manifest: &serde_json::Value,
 ) -> Result<FetchGrants, String> {
-    let (skip_secrets, skip_background) =
-        exact_library_build::web_skips_native_grants(app, manifest);
+    let (skip_secrets, skip_background) = exact_library_build::web_skips_native_grants(app);
     parse_fetch_grants_with_skips(manifest, skip_secrets, skip_background)
 }
 
