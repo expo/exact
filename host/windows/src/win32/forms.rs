@@ -110,8 +110,8 @@ const ANSWER: u32 = WM_APP + 70;
 pub(super) struct Editor {
     /// The key that waits until the page has heard it. The keys after it stay in the queue.
     waits: Cell<Option<super::MSG>>,
-    /// The key being handled is one that the page has heard.
-    heard: Cell<bool>,
+    /// The answer to the key being handled, if that key waited. It is not offered again.
+    answer: Cell<Option<Offered>>,
     /// The fonts that the app packs.
     fonts: Option<Arc<Fonts>>,
     open: RefCell<Option<Rc<Open>>>,
@@ -420,7 +420,11 @@ impl Editor {
             let face = &open.active.borrow().face;
             face.multiline && !face.submit
         };
-        if down && !composing && !self.heard.get() && self.offer(port, &open, msg, sample)? {
+        if down
+            && !composing
+            && self.answer.get().is_none()
+            && self.offer(port, &open, msg, sample)?
+        {
             return Ok(true);
         }
         let at = control.store().caret_offset();
@@ -445,9 +449,9 @@ impl Editor {
         control.finish_input(&window)?;
         let repeat = msg.lParam & (1 << 30) != 0;
         #[cfg_attr(not(feature = "copy-text"), allow(unused_mut))]
-        let mut message = match self.heard.get() {
-            true => port.targets.field_left(control.id, name, sample, repeat),
-            false => port.targets.field_key(control.id, name, sample, repeat),
+        let mut message = match self.answer.get() {
+            Some(Offered::Heard) => port.targets.field_left(control.id, name, sample, repeat),
+            _ => port.targets.field_key(control.id, name, sample, repeat),
         };
         // A shortcut presses its button, which can save a file or copy text.
         #[cfg(feature = "copy-text")]
@@ -514,9 +518,15 @@ impl Editor {
         if offered == Offered::Taken as usize || !here || GetFocus().0 != msg.hwnd {
             return Ok(());
         }
-        self.heard.set(offered == Offered::Heard as usize);
+        let heard = offered == Offered::Heard as usize;
+        let answer = if heard {
+            Offered::Heard
+        } else {
+            Offered::Unheard
+        };
+        self.answer.set(Some(answer));
         let taken = self.key(port, &msg);
-        self.heard.set(false);
+        self.answer.set(None);
         if !taken? {
             super::TranslateMessage(&msg);
             super::DispatchMessageW(&msg);

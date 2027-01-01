@@ -60,8 +60,11 @@ fn seeded_a_capture_takes_a_key_before_the_field_and_keeps_their_order() -> Resu
       preventDefault()
   action rename(v: string):
     name = v
+  action done:
+    log = `${log}done `
   view:
     column align-items="start":
+      button "Done" aria-keyshortcuts="Escape" press=done
       column keycapture=hear:
         input value=name input=rename aria-label="Name"
       text `Heard ${log}.`
@@ -80,11 +83,12 @@ fn seeded_a_capture_takes_a_key_before_the_field_and_keeps_their_order() -> Resu
             let child = FindWindowExW(Some(window.hwnd), None, None, None).ok()?;
             IsWindowVisible(child).as_bool().then_some(child)
         });
-        // The keys wait in the queue while the page hears the ones before them.
+        // The keys wait in the queue while the page hears the ones before them. The capture does
+        // not hear the shortcut, which presses its button once.
         for stroke in [A, B, C, A, BACKSPACE, ESCAPE] {
             key(editor, stroke)?;
         }
-        window.shows("Heard a b c a Backspace Escape .");
+        window.shows("Heard a b c a Backspace done .");
         window.shows("Typed ac.");
         window.close()
     }
