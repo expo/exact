@@ -95,14 +95,14 @@ impl Graph {
                 for item in import.specifiers.iter().flatten() {
                     let (id, name) = match item {
                         ImportDeclarationSpecifier::ImportSpecifier(row) => {
-                            (&row.local, row.imported.name().to_string())
+                            (row.local.name.to_string(), row.imported.name().to_string())
                         }
                         ImportDeclarationSpecifier::ImportDefaultSpecifier(row) => {
-                            (&row.local, "default".into())
+                            (row.local.name.to_string(), "default".into())
                         }
                         ImportDeclarationSpecifier::ImportNamespaceSpecifier(_) => return None,
                     };
-                    let binding = (i, id.name.to_string());
+                    let binding = (i, id);
                     if let Some((_, target)) = local {
                         let j = files.iter().position(|w| &w.file == target)?;
                         self.reads.entry(binding).or_default().push((j, name));
