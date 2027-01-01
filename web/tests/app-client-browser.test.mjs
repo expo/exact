@@ -1395,11 +1395,12 @@ component App:
   });
 }, 15000);
 
-test('a prerendered landing page leaves the session actor to the feed', async () => {
-  const manifest = { modules: ['app-sources'], dataActor: { scope: 'session-reset', sources: ['loadFeed'] } };
-  const result = build(app('static-landing', manifest, {
-    'app.ts': 'let calls = 0; export async function loadFeed(n: number): Promise<string> { calls++; return "actor reply " + calls + "/" + n }',
-    'app.contract': `routes nav:
+for (const modules of [[], ['app-sources']]) {
+  test(`a prerendered landing page leaves the session actor to the feed (${modules[0] ?? 'ESM'})`, async () => {
+    const manifest = { modules, dataActor: { scope: 'session-reset', sources: ['loadFeed'] } };
+    const result = build(app('static-landing-' + modules.length, manifest, {
+      'app.ts': 'let calls = 0; export async function loadFeed(n: number): Promise<string> { calls++; return "actor reply " + calls + "/" + n }',
+      'app.contract': `routes nav:
   tab home "/" render=build Landing
   tab feed "/feed" render=client Feed
 
@@ -1417,32 +1418,36 @@ component Landing():
     text "Static landing"
 
 component Feed():
-  resource feed = loadFeed(1 + 1) as shape string
+  resource feed = loadFeed(1 + 1) with 1 as shape string
   view:
-    text (pending(feed) ? "loading" : feed)
+    text (pending(feed) ? "loading" : current(feed) ? feed : "waiting")
 `,
-  }), '--json');
-  expect(result.ok, result.text).toBe(true);
-  writeFileSync(result.site + '.json', result.text);
-  await withPublicationHost(result.site, async url => {
-    const page = await browser.newPage();
-    const requests = [];
-    page.on('request', request => requests.push(request.url()));
-    try {
-      const home = await page.goto(url, { waitUntil: 'networkidle' });
-      expect(await home.text()).toContain('Static landing');
-      const actorRequests = () => requests.filter(path => path.startsWith(url + 'exact-app-modules/'));
-      expect(actorRequests()).toEqual([]);
-      const select = name => page.getByRole('button', { name }).dispatchEvent('click', {}, { timeout: 5000 });
-      await select('Feed');
-      await page.getByText('actor reply 1/2', { exact: true }).waitFor({ timeout: 5000 });
-      expect(actorRequests().length).toBeGreaterThan(0);
-      await select('Home');
-      await page.getByText('Static landing').waitFor({ timeout: 5000 });
-      await select('Feed');
-      await page.getByText('actor reply 1/2', { exact: true }).waitFor({ timeout: 5000 });
-    } finally {
-      await page.close();
-    }
-  });
-}, 15000);
+    }), '--json');
+    expect(result.ok, result.text).toBe(true);
+    writeFileSync(result.site + '.json', result.text);
+    await withPublicationHost(result.site, async url => {
+      const page = await browser.newPage();
+      const errors = [];
+      page.on('pageerror', error => errors.push(error.message));
+      const requests = [];
+      page.on('request', request => requests.push(request.url()));
+      try {
+        const home = await page.goto(url, { waitUntil: 'networkidle' });
+        expect(await home.text()).toContain('Static landing');
+        const actorRequests = () => requests.filter(path => path.startsWith(url + 'exact-app-modules/') || path.startsWith(url + 'assets/app.'));
+        expect(errors).toEqual([]);
+        expect(actorRequests()).toEqual([]);
+        const select = name => page.getByRole('button', { name }).dispatchEvent('click', {}, { timeout: 5000 });
+        await select('Feed');
+        await page.getByText('actor reply 1/2', { exact: true }).waitFor({ timeout: 5000 });
+        expect(actorRequests().length).toBeGreaterThan(0);
+        await select('Home');
+        await page.getByText('Static landing').waitFor({ timeout: 5000 });
+        await select('Feed');
+        await page.getByText('actor reply 1/2', { exact: true }).waitFor({ timeout: 5000 });
+      } finally {
+        await page.close();
+      }
+    });
+  }, 15000);
+}

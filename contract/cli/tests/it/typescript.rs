@@ -506,13 +506,19 @@ component Items():
             assert!(error.message.contains(word), "{error:?}");
         }
     };
-    refuse(
-        source.replace(
-            "  tab home \"/\" render=build Landing\n  tab feed \"/feed\" render=client Feed",
-            "  tab feed \"/\" render=client Feed\n    home \"/home\" render=build Landing",
-        ),
-        "home",
-    );
+    for (route, page) in [
+        ("home", "  home \"/home\""),
+        ("about", "about \"/about\""),
+        ("notfound", "notfound"),
+    ] {
+        refuse(
+            source.replace(
+                "  tab home \"/\" render=build Landing\n  tab feed \"/feed\" render=client Feed",
+                &format!("  tab feed \"/\" render=client Feed\n  {page} render=build Landing"),
+            ),
+            route,
+        );
+    }
     refuse(local.replace("render=client", "render=build"), "feed");
     refuse(source.replace("render=client", "render=build"), "feed");
     refuse(source.replace("text \"Landing\"", "Items()"), "home");

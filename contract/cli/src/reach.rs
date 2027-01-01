@@ -52,6 +52,9 @@ fn check_prerender(
         .map(|c| (c.name.as_str(), c))
         .collect();
     let app: BTreeSet<_> = exact_core_plan::app_source_names(plan).collect();
+    // Opening a top-level page or the fallback puts it above the first
+    // stack root. Each tab starts its own stack.
+    let first = routes.rows.iter().position(|r| r.tab).unwrap_or(0);
     let mut checked = BTreeSet::new();
     for (index, route) in built {
         let name = plan.str(route.name);
@@ -68,7 +71,10 @@ fn check_prerender(
         while let Some(screen) = row {
             pending.extend(screen.component.as_deref());
             pending.extend(layouts(&screen.fields));
-            row = screen.parent.map(|i| &routes.rows[i]);
+            row = screen.parent.map(|i| &routes.rows[i]).or_else(|| {
+                let root = &routes.rows[first];
+                (!screen.tab && !root.notfound && screen.name != root.name).then_some(root)
+            });
         }
         while let Some(next) = pending.pop() {
             if !checked.insert(next) {
