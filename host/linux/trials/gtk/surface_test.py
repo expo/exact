@@ -298,6 +298,11 @@ def built(cli, folder):
     return answer["result"]["product_path"]
 
 
+def plays_sound(program):
+    """Whether the library beside `program` links ALSA."""
+    return b"libasound.so" in Path(program).with_name("surface.so").read_bytes()
+
+
 def probe(cli, folder, columns, rows, size, pace):
     folder = Path(folder)
     (folder / "src").mkdir()
@@ -716,6 +721,7 @@ def game(cli):
             "host": {"linux": {}}, "worlds": {"arena": "exact-game-starter-2d"}}))
         program = built(cli, folder)
         refuses_another_build(program)
+        assert not plays_sound(program)
         with Shown(program, "Arena", (560, 420), {"XDG_DATA_HOME": str(folder / "data")}) as shown:
             def puck():
                 """The left edge of the orange marker on the middle line of the canvas."""
@@ -1002,6 +1008,7 @@ pcm.!default {{
 }}
 """)
         program = built(cli, folder)
+        assert plays_sound(program)
         env = {"XDG_DATA_HOME": str(folder / "data"), "ALSA_CONFIG_PATH": str(settings)}
         with Shown(program, "Kept", (560, 480), env) as shown:
             shown.get("At 0, art 7")
