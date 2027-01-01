@@ -409,12 +409,11 @@ test('a full store loses its oldest pictures, by number and by size',async()=>{
 },60000);
 
 test('a cancelled request cannot read, discard or replace a saved picture',async()=>{
-  const run=new Function('caches','fetch','location','resources','PICTURE_STORE',storeScript+`
+  const run=new Function('caches','fetch','location','PICTURE_STORE',storeScript+`
     return (signal,fresh)=>{
       pictureAccount='one';
-      if(fresh)pictureFresh=new Set([0]);
       const request={url:'https://photos.example/a',kept:'thumb'};
-      askStore({request,resource:0});
+      askStore({request,fresh});
       return request.ask({signal});
     };
   `);
@@ -426,7 +425,7 @@ test('a cancelled request cannot read, discard or replace a saved picture',async
       delete(){calls.push('discard');},
     };
     const caches={open(){if(fresh)controller.abort();return store;}};
-    const ask=run(caches,()=>calls.push('fetch'),{origin:'https://app.example'},[{}],'test');
+    const ask=run(caches,()=>calls.push('fetch'),{origin:'https://app.example'},'test');
     await ask(controller.signal,fresh).then(()=>calls.push('hit'),error=>calls.push(error.name));
   }
   expect(calls).toEqual(['AbortError','AbortError']);
@@ -463,4 +462,94 @@ test('a routed picture with token context needs no refresh action',async()=>{
     await keptCount(page,1);
     expect(asked).toEqual([[1000,'Bearer demo']]);
   },routed.url);
+},60000);
+
+test('a refresh survives the blur of a field on the route being left',async()=>{
+  const routed=variant('refresh-blur',{
+    'app.json':kept['app.json'],
+    'app.contract':text=>`routes nav
+  tab home "/"
+  tab other "/other"
+
+`+text.split('component App')[0]+`component App
+  state userId = "one"
+  state message = "editing"
+  resource large = thumb(1000, "demo")
+  action leave()
+    message = "blurred"
+  action next()
+    refresh large
+    nav = select(nav, "other")
+  view
+    column
+      input value=message blur=leave aria-label="Field" testId="field"
+      button "Other" press=next retainFocus=true testId="next"
+      text message testId="message"
+      image large.src alt="Large" testId="large"
+`,
+  });
+  await visit(()=>picture,async(page,asked)=>{
+    await shown(page,'large');
+    await keptCount(page,1);
+    await page.getByTestId('field').focus();
+    await press(page,'next');
+    await reads(page,'message','blurred');
+    await page.waitForFunction(()=>made===2&&live.size===1);
+    expect(asked.length).toBe(2);
+  },routed.url);
+},60000);
+
+test('a refresh discards a picture even while the store is saving it',async()=>{
+  let keep=true;
+  await keeping(()=>keep?picture:{body:png,headers:{...picture.headers,'Cache-Control':'no-store'}},async page=>{
+    await keptCount(page,13);
+    await page.evaluate(()=>{
+      const {put}=Cache.prototype,open=new Promise(done=>globalThis.release=done);
+      Cache.prototype.put=async function(...args){
+        globalThis.saving=true;
+        await open;
+        return put.apply(this,args);
+      };
+    });
+    await press(page,'again');
+    await page.waitForFunction(()=>globalThis.saving);
+    keep=false;
+    await press(page,'again');
+    // The refresh either queued behind the write or has already shown the new picture.
+    await page.waitForFunction(async()=>made===15||(await navigator.locks.query()).pending.length>0);
+    await page.evaluate(()=>release());
+    await page.waitForFunction(()=>made===15&&live.size===13);
+    await page.evaluate(()=>navigator.locks.request('exact:pictures:v1:dev.exact.pictures',()=>{}));
+    expect(await keptPictures(page)).toBe(12);
+  });
+},60000);
+
+test('a refused view still refreshes the picture named by the write',async()=>{
+  const app=variant('refresh-recovery',{
+    'app.json':kept['app.json'],
+    'app.contract':text=>text.split('component App')[0]+`source save() -> number
+  url "http://photos.example/api/900/save"
+  method "POST"
+
+component App
+  state userId = "one"
+  resource large = thumb(1000, "demo")
+  mutation answer as shape number refreshes large
+  action submit()
+    send answer = save()
+  view
+    column
+      button "Save" press=submit testId="save"
+      text "Result" width=(100 / (1 - (answer ?? 0)))
+      text (failed(answer) ? "failed" : "ok") testId="status"
+      image large.src alt="Large" testId="large"
+`,
+  });
+  await visit(id=>id===900?{body:'1',headers:cors}:picture,async(page,asked)=>{
+    await keptCount(page,1);
+    await press(page,'save');
+    await reads(page,'status','failed');
+    await page.waitForFunction(()=>made===2&&live.size===1);
+    expect(asked.map(([id])=>id)).toEqual([1000,900,1000]);
+  },app.url);
 },60000);

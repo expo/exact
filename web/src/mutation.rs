@@ -287,6 +287,8 @@ pub(crate) fn script(
     let tabpanel = crate::output::plan_has_tabpanel(plan);
     let panes =
         crate::routes::joined(plan) && (tabpanel || crate::resource::outlet_key(plan).is_some());
+    let picture_refresh =
+        plan.facts.kept_pictures.is_some() && crate::routes::requests::refreshable(plan);
     if routed {
         let split_active = crate::routes::split::active(plan, census);
         let cover = crate::output::covering_script_if(
@@ -327,7 +329,15 @@ pub(crate) fn script(
                 kept_windows: kept_windows.unwrap_or_default(),
                 hydrate: has_kept,
             };
-            crate::routes::session(plan, options)
+            let mut session = crate::routes::session(plan, options)?;
+            if picture_refresh && !deferred_local && !crate::tx_opt::no_resources(plan, development)
+            {
+                session.after(
+                    "function routeGates(){",
+                    "pictureGates(runRouteGates)}function runRouteGates(){",
+                )?;
+            }
+            Ok::<_, String>(session)
         };
         let full_session = build_session(local, false)?;
         let session = if defer_nav {
@@ -912,6 +922,12 @@ pub(crate) fn script(
     }
     if delivery && !plan.resource_pages.is_empty() {
         runtime = gates::order_page_gates(plan, routed.then_some(&mut head), runtime)?;
+    }
+    if picture_refresh && runtime.contains("function gates(){") {
+        runtime.after(
+            "function gates(){",
+            "pictureGates(runGates)}function runGates(){",
+        )?;
     }
     js.push_str(&crate::app_data::esm::runtime(plan));
     js.push_str(&crate::world::runtime(plan, development));

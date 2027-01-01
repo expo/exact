@@ -53,7 +53,12 @@ impl KeptPictures {
             "exact:pictures:v1:{}",
             plan.facts.app_id.as_deref().unwrap_or_default()
         );
-        let script = crate::events::compact_script(include_str!("kept-pictures.js"));
+        let script = crate::control_emission::select_template(
+            include_str!("kept-pictures.js"),
+            "refresh",
+            crate::routes::requests::refreshable(plan),
+        );
+        let script = crate::events::compact_script(&script);
         let script = script.replace("/*account*/", &account.to_string());
         turn.before(
             "function release(){",
@@ -61,10 +66,6 @@ impl KeptPictures {
         )?;
         turn.after("function release(){", "observeAccount();")?;
         turn.before("/*request.send*/", "if(entry.request.kept)askStore(entry);")?;
-        // Scalar routes without a refresh omit the set that the gates consume.
-        if crate::routes::requests::refreshable(plan) {
-            turn.before("gates();", "pictureFresh=forced.size?new Set(forced):null;")?;
-        }
         Ok(())
     }
 }
