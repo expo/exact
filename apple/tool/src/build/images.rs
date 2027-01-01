@@ -58,6 +58,20 @@ pub struct PictureCache {
 }
 
 impl PictureCache {
+    pub(crate) const LOCAL_IOS: &str = "Remove host.ios.pictureCache from this collection. It needs an account partition or an app without a collection.";
+
+    pub(crate) fn check_ios(
+        &self,
+        plan: &exact_plan::Plan,
+        is_origin: bool,
+        account: bool,
+    ) -> std::result::Result<(), String> {
+        if is_origin && !account {
+            return Err(Self::LOCAL_IOS.into());
+        }
+        self.check(plan, account)
+    }
+
     pub fn read(
         manifest: &serde_json::Value,
         host: &str,

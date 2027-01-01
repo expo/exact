@@ -72,7 +72,7 @@ pub fn check_ios_bundles(
     let manifest = manifest.for_ios();
     let mut refusals = Vec::new();
     if let Err(message) = build::images::PictureCache::read(&manifest.json, "ios")
-        .and_then(|cache| cache.map_or(Ok(()), |c| c.check(plan, account)))
+        .and_then(|cache| cache.map_or(Ok(()), |c| c.check_ios(plan, is_origin, account)))
     {
         refusals.push(app_error(
             Some("host.ios.pictureCache".into()),

@@ -113,8 +113,9 @@ pub(super) fn admit(
             reject_if!(own.embedded =>
                 Failure::check("Remove host.ios.pictureCache or build a standalone app. An embedded session supplies its own transport."));
             cache
-                .check(
+                .check_ios(
                     &compiled.0,
+                    origin.is_some(),
                     origin.as_ref().is_some_and(|o| o.account.is_some()),
                 )
                 .map_err(Failure::check)?;

@@ -447,3 +447,40 @@ component App:
     let signed = contract::compile(&app.replace("{token}", "{secret:auth.access_token}")).unwrap();
     cache.check(&signed, true).unwrap();
 }
+
+#[test]
+fn local_origin_refuses_picture_cache_by_name_before_checking_sources() {
+    let dir = tempfile::tempdir().unwrap();
+    let source = dir.path().join("app.contract");
+    fs::write(
+        dir.path().join("app.json"),
+        r#"{"app":{"id":"org.example.notes","name":"Notes"},
+            "host":{"ios":{"pictureCache":{"account":"user","sources":["thumb"]}}}}"#,
+    )
+    .unwrap();
+    fs::write(
+        &source,
+        r#"type Note = { id: string }
+collection notes: Note key id origin:
+  order (id)
+component App:
+  state user = "one"
+  view:
+    list virtualized=true height=384 estimated-item-height=48:
+      for n in notes:
+        row height=48:
+          text n.id
+"#,
+    )
+    .unwrap();
+    let compiled = contract::compile_path_collection_mapped(&source).unwrap();
+    let expected = "Remove host.ios.pictureCache from this collection. It needs an account partition or an app without a collection.";
+    let errors =
+        crate::admit::check_ios_product(compiled.plan.plan(), dir.path(), true, false, true, true)
+            .unwrap_err();
+    assert!(errors.iter().any(|e| e.message == expected), "{errors:?}");
+    let error = origin::admit_ios_collection(&source, compiled)
+        .err()
+        .unwrap();
+    assert!(error.to_string().contains(expected), "{error}");
+}
