@@ -1,8 +1,8 @@
 //! The functions through which the Swift code of both hosts reads the language and line colours of a text.
 
-pub const AUTO_UNDERLINE: &str = r#"struct UnderlinePosition: Hashable {
-  init() {}
-  init(_: ExactTextLineInk) {}
+pub const AUTO_UNDERLINE: &str = r#"struct DecorationMetrics: Hashable {
+  var width: Float = 0
+  @inline(__always) func read(_: ExactTextLineInk) {}
   @inline(__always) func mark(_: inout [NSAttributedString.Key: Any]) {}
 }
 "#;

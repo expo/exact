@@ -8,12 +8,11 @@
 
 private let underlineDistance = NSAttributedString.Key("ExactUnderlineDistance")
 
-struct UnderlinePosition: Hashable {
+struct DecorationMetrics: Hashable {
+  var width: Float = 0
   private var distance: CGFloat?
 
-  init() {}
-
-  init(_ row: ExactTextLineInk) {
+  mutating func read(_ row: ExactTextLineInk) {
     if row.lines & 4 != 0 { distance = CGFloat(row.underline_offset) }
   }
 

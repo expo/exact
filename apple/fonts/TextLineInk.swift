@@ -9,21 +9,21 @@ struct TextLineInk: Hashable {
     let light, dark: UInt32
   }
 
-  private var position = UnderlinePosition()
   private var underline: Pair?
   private var through: Pair?
   fileprivate var outline: Pair?
-  fileprivate var width: Float = 0
+  private var metrics = DecorationMetrics()
+  fileprivate var width: Float { metrics.width }
 
   init() {}
 
   init(_ scene: Snapshot, _ id: UInt32) {
     if let row = exact_snapshot_text_stroke(scene.raw, id)?.pointee {
       outline = Pair(light: row.light, dark: row.dark)
-      width = row.width
+      metrics.width = row.width
     }
     guard let row = exact_snapshot_text_line_ink(scene.raw, id)?.pointee else { return }
-    position = UnderlinePosition(row)
+    metrics.read(row)
     if row.lines & 1 != 0 { underline = Pair(light: row.underline_light, dark: row.underline_dark) }
     if row.lines & 2 != 0 { through = Pair(light: row.through_light, dark: row.through_dark) }
   }
@@ -31,7 +31,7 @@ struct TextLineInk: Hashable {
   fileprivate func mark(
     _ attrs: inout [NSAttributedString.Key: Any], colour: (UInt32, UInt32) -> Any
   ) {
-    position.mark(&attrs)
+    metrics.mark(&attrs)
     if let underline { attrs[.underlineColor] = colour(underline.light, underline.dark) }
     if let through { attrs[.strikethroughColor] = colour(through.light, through.dark) }
   }
