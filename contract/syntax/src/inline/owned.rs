@@ -122,7 +122,7 @@ pub(super) fn inline_each(
         index,
         list,
         key,
-        body,
+        body: body.into(),
         span: *span,
     };
     local_ids::bind_source(&mut each, source);
@@ -288,6 +288,26 @@ pub fn or_shared<T, E: Refusal>(
     compile(&shared)
 }
 
+/// Whether a virtualized list takes its rows directly from the caller.
+pub fn draws_window_rows(c: &Component) -> bool {
+    Node::walk(&c.view).any(|node| {
+        let Node::Element {
+            tag,
+            attrs,
+            children,
+            ..
+        } = node
+        else {
+            return false;
+        };
+        tag == "list"
+            && matches!(children.as_slice(), [Node::Children { .. }])
+            && attrs
+                .iter()
+                .any(|a| a.name == "virtualized" && matches!(a.value, Expr::Bool(true, _)))
+    })
+}
+
 /// Whether [`or_shared`] can compile `file` twice.
 pub fn inlines_shared_calls(file: &File) -> bool {
     !parted_slots(file).is_empty()
@@ -339,7 +359,7 @@ const MAX_COPIES: usize = 4_096;
 pub(super) struct Copies {
     drawn: std::collections::HashSet<(u32, crate::Span)>,
     copies: HashMap<crate::Span, usize>,
-    over: bool,
+    pub(super) over: bool,
 }
 
 impl Copies {
@@ -350,13 +370,32 @@ impl Copies {
 
     /// Count a draw, in the scope of `instance`, of the fill that begins at `span`. Whether
     /// that is one copy too many.
-    pub(super) fn draw(&mut self, instance: u32, span: crate::Span) -> bool {
-        if self.drawn.insert((instance, span)) {
+    pub(super) fn draw(
+        &mut self,
+        instance: u32,
+        span: crate::Span,
+        drawing: &mut [repeats::Drawing],
+    ) -> bool {
+        let first = self.drawn.insert((instance, span));
+        repeats::count(drawing, instance, span, first);
+        if first {
             return false;
         }
         let copies = self.copies.entry(span).or_default();
         *copies += 1;
         *copies >= MAX_COPIES
+    }
+
+    /// Whether these copies reach the limit.
+    pub(super) fn passes(&self, more: &BTreeMap<crate::Span, usize>) -> bool {
+        let so_far = |span| self.copies.get(span).copied().unwrap_or(0);
+        (more.iter()).any(|(span, copies)| so_far(span) + copies >= MAX_COPIES)
+    }
+
+    pub(super) fn add(&mut self, more: &BTreeMap<crate::Span, usize>) {
+        for (&span, copies) in more {
+            *self.copies.entry(span).or_default() += copies;
+        }
     }
 }
 
@@ -386,7 +425,7 @@ impl Ctx<'_> {
         let Some(span) = fill.first().map(Node::span) else {
             return false;
         };
-        let over = self.copies.draw(instance, span);
+        let over = self.copies.draw(instance, span, &mut self.drawing);
         if over {
             self.refuse_copies(span);
         }
@@ -455,9 +494,21 @@ impl Ctx<'_> {
         }
     }
 
+    // A loop supplied to one unconditional window owns the same row state
+    // whether the list around it is expanded or shared.
+    pub(super) fn window_rows(&self, name: &str, children: &[Node]) -> bool {
+        self.app_root
+            && matches!(children, [Node::Each { .. }])
+            && !self.parts_fill(name)
+            && self
+                .component_index
+                .get(name)
+                .is_some_and(|&i| draws_window_rows(&self.file.components[i]))
+    }
+
     // Lift an inlined child's state and mutations under the arms around
     // `children`, where each instance mounts (LLP 1191 S4b).
-    pub(super) fn lifts_state(&self, children: &[Node]) -> bool {
+    pub(super) fn lifts_state(&self, children: &[Node], rows: bool) -> bool {
         if children.is_empty() {
             return false;
         }
@@ -479,7 +530,7 @@ impl Ctx<'_> {
                         };
                         if seen.insert((index, popover)) {
                             let c = &self.file.components[index];
-                            if !c.states.is_empty()
+                            if !c.states.is_empty() && !rows
                                 || !c.mutations.is_empty()
                                 || (!c.tasks.is_empty() && keyed_mount(self))
                             {

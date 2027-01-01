@@ -186,6 +186,17 @@ pub(crate) fn copyable(
     ok && (!scrolls || crate::scroll_bounds::bounded_anywhere(c, styles))
 }
 
+/// A shared body and its caller lower separately. Only the keyed retry carries
+/// these defaults between them.
+pub(crate) fn sets_inherited_style(
+    tag: &str,
+    attrs: &[Attr],
+    styles: &BTreeMap<&str, &[Attr]>,
+) -> bool {
+    crate::attrs::sizing::sets_size(tag, attrs, styles)
+        || crate::system_spacing::declaration(attrs).is_some()
+}
+
 /// Return whether the body needs a frame, and what each retained use must bind its bare
 /// `action` props to. `ids` names components that declare an id directly or through a call,
 /// `scrolled` that a scroller of the body can hold its `children`, and `placed` that the host can
@@ -284,7 +295,7 @@ pub(crate) fn framed_candidate<'a>(
                 if tag == "text" && holds() {
                     return Err("paragraph-children");
                 }
-                if strict && crate::attrs::sizing::sets_size(tag, attrs, styles) && holds() {
+                if strict && sets_inherited_style(tag, attrs, styles) && holds() {
                     return Err("styled-children");
                 }
                 // Call-sized boxes around `children` only affect `scroll` bounds; per-call-site
@@ -294,11 +305,8 @@ pub(crate) fn framed_candidate<'a>(
                 saw_framed_feature |= matches!(tag.as_str(), "button" | "link" | "input");
                 if is_scroller(tag) && !in_svg {
                     framed_scroller(attrs, styles, grouped)?;
-                    if crate::collection::is_virtual_list(tag, attrs)
-                        && holds()
-                        && !crate::components_slots::holds_window(c, attrs, children)
-                    {
-                        return Err("placed-scroller");
+                    if crate::collection::is_virtual_list(tag, attrs) && holds() {
+                        crate::components_slots::check_window(c, attrs, children)?;
                     }
                     if holds() && !(scrolled && plain_scroller(attrs)) {
                         return Err("scrolled-children");
@@ -990,6 +998,8 @@ pub(crate) fn reachable_component_uses(
 /// Link each selectively inlined use to the same child of the same checked
 /// instance. Retaining a use can remove a whole subtree from the traversal. With `pruned`, a
 /// slot's fill can lose a use in one of its copies only, so each one left can be any of them.
+/// Places that share an instance in `full` ([`Expanded::repeats`]) each have their own in
+/// `selected`, which can be any of those that stand there.
 fn checked_instances(full: &Expanded, selected: &Expanded, pruned: bool) -> Vec<Vec<usize>> {
     fn children(ex: &Expanded) -> Vec<BTreeMap<(&str, Span), Vec<usize>>> {
         let mut children = vec![BTreeMap::<(&str, Span), Vec<usize>>::new(); ex.instances.len()];
@@ -1013,11 +1023,19 @@ fn checked_instances(full: &Expanded, selected: &Expanded, pruned: bool) -> Vec<
             let parents = &corresponding[parent];
             let same = parents.iter().filter_map(|&at| checked[at].get(component));
             let originals: Vec<usize> = same.flatten().copied().collect();
-            let paired = parents.len() == 1 && siblings.len() == originals.len();
+            // At each parent, the call stands as often as the children selected for it.
+            let complete = !parents.is_empty()
+                && parents.iter().all(|&at| {
+                    let places = checked[at].get(component).into_iter().flatten();
+                    let places: usize = places.map(|&child| full.times(child)).sum();
+                    places == siblings.len() * full.times(at)
+                });
+            let paired = complete && parents.len() == 1 && siblings.len() == originals.len();
+            let any = pruned || complete && full.repeats;
             for (i, &child) in siblings.iter().enumerate() {
                 if paired {
                     corresponding[child].push(originals[i]);
-                } else if pruned {
+                } else if any {
                     corresponding[child].clone_from(&originals);
                 }
             }
@@ -1041,10 +1059,20 @@ pub(crate) fn project_types(
     selected: &Expanded,
     pruned: bool,
 ) -> Result<Option<contract_types::Types>, ()> {
-    if !has_lifted(full) && !has_lifted(selected) {
+    let lifted = has_lifted(full) || has_lifted(selected);
+    let surfaces = types.components[0].has_surfaces();
+    if !lifted && !surfaces {
         return Ok(None);
     }
     let instances = checked_instances(full, selected, pruned);
+    let placed = surfaces.then(|| {
+        let mut types = types.clone();
+        types.components[0].place_surfaces(&instances);
+        types
+    });
+    if !lifted {
+        return Ok(placed);
+    }
     type Row<'a> = (&'a str, Span, u32);
     fn key((name, span, _): Row<'_>, owner: usize) -> (&str, Span, usize) {
         let name = name
@@ -1143,9 +1171,9 @@ pub(crate) fn project_types(
         && kept_order(&request_ids, root.resources.len())
         && kept_order(&mutation_ids, root.mutations.len())
     {
-        return Ok(None);
+        return Ok(placed);
     }
-    let mut projected = types.clone();
+    let mut projected = placed.unwrap_or_else(|| types.clone());
     let target = &mut projected.components[0];
     target.slots = pick(&root.slots, &slots);
     target.actions = action_ids
