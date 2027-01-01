@@ -83,7 +83,7 @@ fn start_review_server(
             let _ =
                 s.write_all(b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n5\r\nhello\r\n");
             let _ = s.flush();
-            thread::sleep(Duration::from_secs(2));
+            thread::sleep(Duration::from_secs(10));
         } else if head.contains("/echo-order") {
             if let Some(body) = drain_body(&mut s, rest, cl) {
                 write_ok(&mut s, &body);
@@ -218,28 +218,32 @@ fn review_1_2_10_13_19_drop_cancel_races_and_no_fd_leak() {
 /// Findings #3 & #15: Idle timeout fires after chunk 1 stall AND stays alive across slow TLS PUT.
 #[test]
 fn review_3_15_idle_timeout_rearms_after_chunk1_and_during_small_upload() {
+    // Each pause is well under the limit, for a busy computer. Both together are over it.
+    const LIMIT_MS: u64 = 1_600;
+    const PAUSE: Duration = Duration::from_millis(900);
     let srv = plain_srv();
     let tls_cfg = tls_server_config(&[]);
     let tls_srv = TestServer::start(move |tcp| {
-        thread::sleep(Duration::from_millis(220));
+        thread::sleep(PAUSE);
         let Ok(conn) = rustls::ServerConnection::new(tls_cfg.clone()) else {
             return;
         };
         let mut tls = rustls::StreamOwned::new(conn, tcp);
         let (_, cl, rest) = read_head(&mut tls);
         if drain_body(&mut tls, rest, cl).is_some() {
-            thread::sleep(Duration::from_millis(220));
+            thread::sleep(PAUSE);
             write_ok(&mut tls, b"ok");
         }
     });
 
-    let client: Arc<dyn AsyncHttpClient> = open_with_options(Some(&ca_pem_path()), 400).unwrap();
+    let client: Arc<dyn AsyncHttpClient> =
+        open_with_options(Some(&ca_pem_path()), LIMIT_MS).unwrap();
     let t0 = Instant::now();
     assert_eq!(
         recv_err(run_stream(&client, 1, get(srv.port, "/stall-chunk2"))).kind,
         NetErrorKind::Timeout
     );
-    assert!(t0.elapsed() < Duration::from_secs(2));
+    assert!(t0.elapsed() < Duration::from_secs(5));
 
     let mut r = req(HttpMethod::Put, "https", tls_srv.port, "/slow-small-put");
     r.body = HopBody::Bytes(Arc::from(vec![b'P'; 16 * 1024]));
