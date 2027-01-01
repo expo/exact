@@ -9,6 +9,7 @@ impl SwiftHooks {
         self.focus_pairs = reloadable || plan.reads_focus_pairs();
         self.custom_controls = reloadable || selection::custom_controls(plan);
         self.control_focus = reloadable || selection::keyboard_controls(plan, false);
+        self.tab_lists = reloadable || selection::may_have_role(plan, &["tablist"]);
         self.grid_keys =
             self.control_focus && (reloadable || selection::may_have_role(plan, &["grid"]));
         self.press_activation =
