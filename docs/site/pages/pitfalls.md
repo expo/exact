@@ -444,7 +444,7 @@ If no Swift file is in `modules/apple/`, or if `updateHatch` skips `name`, the a
 
 The `exact dev ios` of an installed toolchain reports `dev.refused` because the prebuilt development host can't load Swift files from `modules/apple/`. Install the CLI from an Exact checkout on a Mac with Xcode, and `exact dev ios` [links the whole app](platforms/ios.md#link-the-whole-app-from-a-checkout) with your hatch. In the app folder, `exact build ios --sdk simulator` (or `exact build ios --sdk device --unsigned` to sign separately) also [links the whole app](platforms/ios.md#build-the-app) when you leave out `--host-pack` and `--profile app-drop`.
 
-No build accepts a hatch with Swift in `modules/apple/` in an app that uses a collection, draws a canvas or declares `surfaces` or `worlds`.
+No iOS build accepts a hatch with Swift in `modules/apple/` in an app that uses a collection, draws a canvas from its `data/` crate or declares `worlds`.
 
 ### A change to the view stays after the hatch ends
 
@@ -569,5 +569,7 @@ EXACT_FRAMING_PROGRESS {"provisional":true,"expanded":"App","sites":78,"held":15
 ```
 
 `sites` counts the places on the page and `held` those with nodes of their own. `components` has the components with the most places, and `fills` the lines that were drawn most often. If `sites` is far more than your source has, later phases can need that many copies. A line with `site_product`, before `check`, names the nested calls that multiply. When two branches differ only in style, draw `children` once and put the condition on the attribute, as in `column padding=(wide ? 24 : 12):`.
+
+For example, if a call passes `Choice(on=true)` and its view branches on `if on:`, the compiler checks both arms. At `prune` it releases the full view and action bodies before expanding the chosen arm. A second `lower` after `prune` builds the smaller candidate. An error in the other arm still stops the build.
 
 A build for one platform compiles the app twice if the app has conditions on `exactPage().platform`: the whole app, and the app for that platform. The two run at the same time while the view is small, and the lines of the second then have `"program":"selected"`. When the view has more than 16,384 nodes, with `children` counted in every branch that draws them, the second waits until the first has given its memory back. The `nodes` after `check` can be far fewer, because they count such `children` once. Its lines then stand between the `phase` and the `ended` of `selected`.
