@@ -192,6 +192,8 @@ pub(super) fn admit(
             .map_err(|why| Failure::finding(why, &fix))?;
         }
         if let Some(account) = origin.as_mut().filter(|o| o.account_sources) {
+            account.actor_http =
+                !account.account_actor.is_empty() && super::app_http(app_bytecode.as_deref());
             account.account_secrets = super::app_secrets(app_bytecode.as_deref());
         }
         if !compile_only {
@@ -233,9 +235,6 @@ pub(super) fn admit(
         }
         let mut refusals = crate::admit::canvas_refusals(&compiled.0, has_canvas);
         if manifest.json["renderer"] == "uniform" && resident.is_none() && !reference {
-            if let Some(message) = crate::admit::uniform_stroke_refusal(&compiled.0) {
-                refusals.push(message.into());
-            }
             // The engine of a collection and that of a canvas have an archive of their own.
             if origin.is_none() && !has_canvas {
                 own.promote_tier2();
