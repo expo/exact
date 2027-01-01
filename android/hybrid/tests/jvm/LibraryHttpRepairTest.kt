@@ -16,6 +16,7 @@ import java.util.Base64
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CountDownLatch
+import java.util.concurrent.FutureTask
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
@@ -219,6 +220,7 @@ object LibraryHttpRepairTest {
             "item10_transfer_forget_and_pruning" to ::testItem10ForgetAndPruning,
             "item11_upload_reply_and_404_download" to ::testItem11UploadReplyAnd404Download,
             "item13_transfer_stop_and_range_resume" to ::testItem13StopAndRangeResume,
+            "job_waits_for_the_run_of_the_app" to ::testJobWaitsForTheRunOfTheApp,
             "item14_monotonic_job_ids" to ::testItem14MonotonicJobIds,
             "item16_transfer_manual_redirect_strips_auth_and_enforces_grants" to ::testItem16TransferManualRedirect,
             "item18_ws_close_handshake_drains_5_msgs" to ::testItem18WsCloseHandshake,
@@ -1005,6 +1007,55 @@ object LibraryHttpRepairTest {
         }
     }
 
+    private fun testJobWaitsForTheRunOfTheApp() {
+        val dir = File(System.getProperty("java.io.tmpdir"), "exact-and-job-${System.nanoTime()}").apply { mkdirs() }
+        val server = ServerSocket(0)
+        val asked = CountDownLatch(1)
+        val answer = CountDownLatch(1)
+        val requests = AtomicInteger()
+        val t = thread(isDaemon = true) {
+            runCatching {
+                while (true) server.accept().use { s ->
+                    readReq(BufferedInputStream(s.getInputStream()))
+                    requests.incrementAndGet()
+                    asked.countDown()
+                    answer.await()
+                    s.getOutputStream().write(
+                        "HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok".toByteArray(),
+                    )
+                }
+            }
+        }
+        val dest = File(dir, "once.bin")
+        val mgr = LibraryTransferManager(dir, null, 131L, { _, _ -> }, {})
+        try {
+            val url = "http://127.0.0.1:${server.localPort}/file"
+            val started = mgr.start(encodeTransferSpec("once", "download", "GET", url, dest.absolutePath))
+            check(started[0] == 1.toByte())
+            check(asked.await(5, TimeUnit.SECONDS))
+            val run = LibraryTransferManager.RunningTask("once", byJob = true)
+            val again = FutureTask { mgr.executeTransferSync("once", run) }
+            val job = thread(isDaemon = true) { again.run() }
+            while (job.state == Thread.State.NEW || job.state == Thread.State.RUNNABLE) {
+                check(requests.get() == 1) { "the job asked a second time" }
+                Thread.sleep(1)
+            }
+            // The system stops the job. The app goes on with its own run, also when its window closes.
+            mgr.stopForReschedule("once", run)
+            mgr.close()
+            answer.countDown()
+            check(!again.get(5, TimeUnit.SECONDS)) { "a finished transfer needs no other job" }
+            check(requests.get() == 1) { "the job asked a second time" }
+            check(dest.readText() == "ok")
+        } finally {
+            answer.countDown()
+            mgr.close()
+            server.close()
+            t.join(2000)
+            dir.deleteRecursively()
+        }
+    }
+
     private fun testItem14MonotonicJobIds() {
         val dir = File(System.getProperty("java.io.tmpdir"), "exact-and-i14-${System.nanoTime()}").apply { mkdirs() }
         val mgr = LibraryTransferManager(dir, null, 140L, { _, _ -> }, {})
@@ -1309,7 +1360,7 @@ object LibraryHttpRepairTest {
                 }
             }
             check(gotDirect) { "fg missed direct completion event" }
-            val active = LibraryTransferManager.firstActiveManager(storePath)
+            val active = LibraryTransferManager.managerFor(storePath, "any")
             check(active === fg) { "closing sibling manager evicted active foreground manager for $storePath" }
             // Verify headless JobService execution also fans out completion to live managers.
             val headless = LibraryTransferManager(dir, null, 0L)
