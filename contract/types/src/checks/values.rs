@@ -71,14 +71,47 @@ pub fn style_value(e: &Expr, scope: &Scope, shapes: &Shapes) -> Result<Ty, TypeE
         inner.push(vec![(name.clone(), Ref::Local(0), t)]);
         return style_value(body, &inner, shapes);
     }
+    if let Expr::EnumMatch {
+        subject,
+        outcome,
+        arms,
+        span,
+    } = e
+    {
+        let mut result = Ty::Unknown;
+        let mut mixed = false;
+        crate::match_arms::each_arm(
+            subject,
+            outcome.as_deref(),
+            arms,
+            *span,
+            scope,
+            shapes,
+            |body, inner| {
+                let ty = style_value(body, inner, shapes)?;
+                let joined = join_style(e, &result, &ty)?;
+                if joined == Ty::Unknown && result != Ty::Unknown {
+                    mixed = true;
+                } else {
+                    result = joined;
+                }
+                Ok(())
+            },
+        )?;
+        return Ok(if mixed { Ty::Unknown } else { result });
+    }
     if !matches!(e, Expr::Ternary(..) | Expr::Match { .. }) {
         return infer(e, scope, shapes);
     }
     let (ta, tb) = arms(e, scope, shapes, style_value)?;
+    join_style(e, &ta, &tb)
+}
+
+fn join_style(e: &Expr, ta: &Ty, tb: &Ty) -> Result<Ty, TypeError> {
     let dimension = |t: &Ty| t == &Ty::Number || t.is_string();
-    match ta.unify(&tb) {
+    match ta.unify(tb) {
         Some(t) => Ok(t),
-        None if dimension(&ta) && dimension(&tb) => Ok(Ty::Unknown),
-        None => Err(disagree(e, &ta, &tb)),
+        None if dimension(ta) && dimension(tb) => Ok(Ty::Unknown),
+        None => Err(disagree(e, ta, tb)),
     }
 }

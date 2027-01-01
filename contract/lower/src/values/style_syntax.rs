@@ -1,5 +1,5 @@
 //! Style syntax interpreted before a binding is emitted.
-use super::{four_sided, tags, Attr, Expr, StyleId};
+use super::{four_sided, tags, Attr, Expr, Span, StyleId};
 
 /// Compose the outgoing adjustment and the incoming waiver in one policy row.
 /// Both are literal choices, so no string parsing is needed during layout.
@@ -274,4 +274,61 @@ pub(crate) fn grid_tokens(cx: &crate::cx::LowerCx, a: &Attr) -> Option<Attr> {
     let mut changed = false;
     write(cx, &mut out.value, &mut changed);
     changed.then_some(out)
+}
+
+/// A template stores each percentage, including those in repeat and minmax,
+/// as a signed count of hundredths. A web page keeps the CSS.
+pub(super) fn check_grid_percentages(
+    name: &str,
+    text: &str,
+    span: Span,
+) -> Result<(), super::LowerError> {
+    use crate::cx::PERCENT_END;
+    use cssparser::{Parser, ParserInput, Token};
+    fn read<'i>(
+        p: &mut Parser<'i, '_>,
+        depth: usize,
+    ) -> Result<(), cssparser::ParseError<'i, f64>> {
+        if depth > 8 {
+            return Ok(());
+        }
+        while !p.is_exhausted() {
+            p.skip_whitespace();
+            let start = p.position();
+            match p.next()? {
+                Token::Percentage { .. } => {
+                    if let Some(n) = p
+                        .slice_from(start)
+                        .strip_suffix('%')
+                        .and_then(exact_num::css_f64)
+                    {
+                        if n > PERCENT_END || (n * 100.).round() / 100. != n {
+                            return Err(p.new_custom_error(n));
+                        }
+                    }
+                }
+                Token::Function(_) | Token::ParenthesisBlock => {
+                    p.parse_nested_block(|p| read(p, depth + 1))?
+                }
+                _ => {}
+            }
+        }
+        Ok(())
+    }
+    let mut input = ParserInput::new(text);
+    if let Err(cssparser::ParseError {
+        kind: cssparser::ParseErrorKind::Custom(n),
+        ..
+    }) = read(&mut Parser::new(&mut input), 0)
+    {
+        let nearest = ((n * 100.).round() / 100.).min(PERCENT_END);
+        return super::err(
+            "lower-attr-value",
+            format!(
+                "`{name}` holds percentages up to 21,474,836.47% in hundredths of a percent. Write `{nearest}%` instead of `{n}%`."
+            ),
+            span,
+        );
+    }
+    Ok(())
 }
