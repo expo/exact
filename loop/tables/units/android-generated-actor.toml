@@ -7,7 +7,7 @@ mkdir -p "$tools/bin"
 cargo build --locked -p exact-js-ts-build --bin exact-ts-build
 ln -s "$root/lib" "$root/node_modules" "$tools"
 ln -s "$root/bin/esbuild" "${CARGO_TARGET_DIR:-$PWD/target}/debug/exact-ts-build" "$tools/bin"
-EXACT_TS_TOOLS_DIR="$tools" RUSTFLAGS='--cfg exact_local_calls' cargo test -p exact-android --features data-actor --test all -- --ignored data_actor::modules::
+EXACT_TS_TOOLS_DIR="$tools" RUSTFLAGS='--cfg exact_native --cfg exact_local_calls' cargo test -p exact-android --features data-actor --test all -- --ignored data_actor::modules::
 '''
 
 builds = "Build the TypeScript compiler of this checkout and the Android session with native module calls."
