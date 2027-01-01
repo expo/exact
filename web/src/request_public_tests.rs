@@ -996,16 +996,76 @@ fn request_export_leaves_editors_on_the_client_route() {
       else:"#,
         ),
     ]);
-    let app = app_of(MANIFEST, &source, &[("app.ts", APP)]);
+    let server = export_editor_app(MANIFEST, &source);
+    seven(&server);
+    assert!(render_public(&server, "/compose", LIMITS, no_get, |_| panic!()).is_none());
+}
+
+#[test]
+fn request_export_with_root_handles() {
+    let source = edit(&[
+        ("render=build", "render=client"),
+        ("component App:", "component App:\n  state draft = \"\""),
+        (
+            "      else:",
+            r#"      else:
+        textarea aria-label="Draft" bind=draft markup="markdown" -exact-block-handles=true"#,
+        ),
+    ]);
+    let mut manifest: serde_json::Value = serde_json::from_str(MANIFEST).unwrap();
+    manifest["web_routes"] = json!({"client_shell":true});
+    seven(&export_editor_app(&manifest.to_string(), &source));
+}
+
+fn export_editor_app(manifest: &str, source: &str) -> Server {
+    let app = app_of(manifest, source, &[("app.ts", APP)]);
     let site = release_at(app.path(), app.path().join("site"));
     let built = build_public(&site, None, &["lookup"]);
     assert_eq!(built.exit_code, 0, "{:?}", built.findings);
     let archive = &built.result["request_server"];
     let file = Path::new(archive["path"].as_str().unwrap());
     let pin = archive["sha256"].as_str().unwrap();
-    let server = load_public(&site.out, file, pin, &["lookup"]).unwrap();
-    seven(&server);
-    assert!(render_public(&server, "/compose", LIMITS, no_get, |_| panic!()).is_none());
+    load_public(&site.out, file, pin, &["lookup"]).unwrap()
+}
+
+#[test]
+fn request_export_guarded_editor() {
+    let source = edit(&[
+        ("render=request", "render=request\n    compose \"/compose\" render=request:\n      when allowed else redirect list"),
+        ("component App:", "component App:\n  state draft = \"\"\n  resource allowed = access() as shape bool else empty()"),
+        ("      else:", r#"      elif route.name == "compose":
+        textarea aria-label="Draft" bind=draft markup="markdown" -exact-block-handles=true
+      else:"#),
+    ]);
+    let code =
+        format!("{APP}export async function access(): Promise<boolean> {{ return true; }}\n");
+    let app = app_of(MANIFEST, &source, &[("app.ts", &code)]);
+    let site = release_at(app.path(), app.path().join("site"));
+    let built = build_public(&site, None, &["lookup"]);
+    assert_ne!(built.exit_code, 0);
+    assert_eq!(
+        built.findings[0].message,
+        "--request-server cannot export live Markdown"
+    );
+}
+
+#[test]
+fn request_export_no_data_editor() {
+    let source = r#"routes nav:
+  list "/" render=build:
+    compose "/compose" render=request
+component App:
+  state draft = ""
+  view:
+    textarea aria-label="Draft" bind=draft markup="markdown"
+"#;
+    let app = app_of(MANIFEST, source, &[]);
+    let site = release_at(app.path(), app.path().join("site"));
+    let built = build_public(&site, None, &[]);
+    assert_eq!(
+        built.findings[0].message,
+        "--request-server cannot export live Markdown"
+    );
 }
 
 #[test]
@@ -1026,7 +1086,8 @@ fn request_export_names_unsupported_features_before_publishing() {
         (
             "live Markdown",
             json!({}),
-            r#"textarea bind=draft markup="markdown" aria-label="Draft""#,
+            r#"if item.name == "Seven":
+          textarea bind=draft markup="markdown" aria-label="Draft""#,
         ),
         (
             "server-driven surfaces",
@@ -1050,7 +1111,7 @@ fn request_export_names_unsupported_features_before_publishing() {
             "        SaveButton()",
             &format!("        {view}\n        SaveButton()"),
         );
-        let source = if view.starts_with("textarea") {
+        let source = if view.contains("textarea") {
             source.replace(
                 "component App:",
                 "atom mention prefix=\"@\"\ncomponent App:\n  state draft = \"\"",
