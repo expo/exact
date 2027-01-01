@@ -338,6 +338,14 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                     return true;
                 }
             }
+            #[cfg(feature = "popover-show")]
+            if prev
+                .popover
+                .as_ref()
+                .is_some_and(|p| [p.show, p.toggle] != shows_or_toggles(columns))
+            {
+                return true;
+            }
             if carried_int(columns, PropId::TabIndex) != prev.tab_index
                 || carried_bool(columns, PropId::RetainFocus) != prev.retain_focus
                 || text(columns, PropId::Dataset) != prev.dataset
@@ -516,6 +524,8 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                     | Reveal(..) => continue,
                     FocusWindow => ("focus", Vec::new()),
                     HideWindow => ("hideWindow", Vec::new()),
+                    #[cfg(exact_mac_relaunch)]
+                    Relaunch => (exact_core_plan::MAC_RELAUNCH, Vec::new()),
                     CloseWindow => ("close", Vec::new()),
                     CancelClose => ("cancelClose", Vec::new()),
                     Fullscreen(true) => ("requestFullscreen", Vec::new()),
