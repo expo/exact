@@ -485,7 +485,7 @@ mod modules {
 }
 
 // The collection envelope has already been decoded when the view mounts.
-#[cfg(feature = "script")]
+#[cfg(any(exact_app_library, feature = "script"))]
 #[no_mangle]
 pub unsafe extern "C" fn exact_origin_calls_start(
     raw: *mut c_void,
@@ -516,7 +516,7 @@ pub unsafe extern "C" fn exact_origin_app_calls_pump(
     let Some(s) = raw.cast::<Presentation>().as_mut() else {
         return false;
     };
-    #[cfg(all(feature = "app-modules", feature = "script"))]
+    #[cfg(feature = "app-modules")]
     exact_apple_session::mac_calls::take_worker_modules(worker, |take| {
         let mut inbox = exact_apple_session::app_modules::Inbox::default();
         take(&mut inbox);
@@ -847,3 +847,12 @@ mod identifier_tests;
 #[cfg(all(test, not(feature = "startup-probe")))]
 #[path = "../tests/support/timer.rs"]
 mod timer_tests;
+
+#[cfg(all(
+    test,
+    feature = "script",
+    feature = "app-modules",
+    not(feature = "startup-probe")
+))]
+#[path = "../tests/support/script.rs"]
+mod script_tests;

@@ -113,9 +113,13 @@ pub(super) fn target_flags(plan: &CoreArchivePlan) -> Vec<&'static str> {
             plan.app_http && (plan.app_code || plan.ibex_carrier),
             "exact_app_http",
         ),
-        (plan.app_direct, "exact_app_direct"),
-        (plan.app_upload, "exact_app_upload"),
-        (plan.app_download, "exact_app_download"),
+        (
+            plan.app_direct && plan.app_code && plan.ibex_carrier,
+            "exact_app_direct",
+        ),
+        (plan.app_upload && plan.ibex_carrier, "exact_app_upload"),
+        (plan.app_download && plan.ibex_carrier, "exact_app_download"),
+        // An account app keeps secrets too, and its door owns the carrier.
         (plan.app_secrets, "exact_app_secrets"),
     ]));
     flags

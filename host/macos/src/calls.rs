@@ -312,14 +312,14 @@ pub(crate) fn emit(selected: &SelectedPlan, header: &mut String, swift: &mut Str
     let store = archive.mac_store.is_some();
     let calls = !account_calls
         && (archive.ibex_carrier || store || archive.app_code || archive.queries.is_some());
-    let origin_script = calls && selected.origin && archive.ibex_carrier;
+    let origin_calls = calls && selected.origin;
     let presses = selected.worker_engine && selected.test_identifiers;
     writeln!(swift, "let macOpensStore = {store}").unwrap();
     swift_sources! { header;
         selected.worker_engine => ["bool exact_worker_settled(void *, bool);\n"];
         presses => ["uint32_t exact_worker_take_dropped_presses(void *, bool);\n"];
         calls => [r#"bool exact_mac_calls_idle(void *);
-void *"#, if origin_script { "exact_origin_calls_start" } else { "exact_mac_calls_start_in_app" }, r#"(void *, const uint8_t *, size_t, const uint8_t *, size_t, const char *, void *, void (*)(void *, bool), void (*)(void *));
+void *"#, if origin_calls { "exact_origin_calls_start" } else { "exact_mac_calls_start_in_app" }, r#"(void *, const uint8_t *, size_t, const uint8_t *, size_t, const char *, void *, void (*)(void *, bool), void (*)(void *));
 void exact_mac_calls_close(void *);
 "#];
     }
@@ -576,7 +576,7 @@ void exact_mac_calls_close(void *);
         true, "bool", pump_name, "void *, void *" => "let pumpMacSessionCalls";
     }
     swift_sources! { swift;
-        origin_script => ["let exact_mac_calls_start_in_app = exact_origin_calls_start\n"];
+        origin_calls => ["let exact_mac_calls_start_in_app = exact_origin_calls_start\n"];
         true => [r#"func startMacCalls(_ host: SessionView, _ plan: Data) -> Bool {
   if host.callsStorage is MacCalls { return true }
 "#];
