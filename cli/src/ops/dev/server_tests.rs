@@ -1497,3 +1497,25 @@ fn seeded_a_save_during_a_requested_build_is_a_save() {
     assert_eq!(revisions[1], revisions[2]);
     assert_ne!(revisions[2], revisions[3]);
 }
+
+#[test]
+fn a_gallery_refuses_an_address_that_its_frame_policy_cannot_name() {
+    for (host, names) in [
+        ("my_app.example", "`_`"),
+        ("[::1]", "IPv6"),
+        ("[2001:db8::2]", "IPv6"),
+    ] {
+        let url = format!("http://{host}:8080/");
+        for (public, preview, name) in [
+            (Some(url.as_str()), None, "EXACT_DEV_PUBLIC_URL"),
+            (None, Some(url.as_str()), "EXACT_DEV_PREVIEW_URL"),
+        ] {
+            let why = origins::check_policy_hosts(public, preview).unwrap_err();
+            for part in [host, name, names] {
+                assert!(why.contains(part), "{why}");
+            }
+        }
+    }
+    let taken = ["http://127.0.0.1:8081/", "https://a-b.example.com/"];
+    origins::check_policy_hosts(Some(taken[0]), Some(taken[1])).unwrap();
+}

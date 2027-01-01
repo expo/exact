@@ -562,8 +562,15 @@ test('a new editor replaces the framing policy of a story stored offline', async
       }));
     });
     await page.close();
-    const reopened = await (await context.newPage()).goto(url);
-    expect(reopened.fromServiceWorker()).toBe(true);
+    // The next worker takes over some time after the last page of the old one has closed.
+    let reopened;
+    for (const end = Date.now() + 10_000; ;) {
+      const next = await context.newPage();
+      reopened = await next.goto(url);
+      expect(reopened.fromServiceWorker()).toBe(true);
+      if (reopened.headers()['content-security-policy'].includes(stranger) || Date.now() > end) break;
+      await next.close();
+    }
     expect(reopened.headers()['content-security-policy']).toContain('frame-ancestors ' + stranger);
   } finally {
     await browser?.close();

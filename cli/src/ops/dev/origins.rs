@@ -14,9 +14,14 @@ pub(super) fn check_policy_hosts(
         let Some(value) = value else { continue };
         let url = url::Url::parse(value).map_err(|e| format!("Invalid {name}: {e}"))?;
         let host = url.host_str().unwrap_or_default();
+        if matches!(url.host(), Some(url::Host::Ipv6(_))) {
+            return Err(format!(
+                "Change the address `{host}` in {name} to a hostname or an IPv4 address because Content Security Policy cannot match an IPv6 address."
+            ));
+        }
         if let Some(ch) = host
             .chars()
-            .find(|c| !c.is_ascii_alphanumeric() && !".-:[]".contains(*c))
+            .find(|c| !c.is_ascii_alphanumeric() && !".-".contains(*c))
         {
             return Err(format!(
                 "Change the hostname `{host}` in {name} because Content Security Policy cannot match a hostname containing `{ch}`."
