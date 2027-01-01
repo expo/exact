@@ -364,6 +364,12 @@ fn filled_row_template(
                             && crate::literal_value(p, &b).is_some())
                 })
                 || has_style(p, port)
+                || bindings(p, port).any(|b| {
+                    b.written
+                        && (b.is_style(StyleId::Direction)
+                            || b.is_style(StyleId::Display)
+                            || b.is_prop(PropId::KeepMounted))
+                })
                 || runs_across(p, port)
                 || !style(p, port, StyleId::Appearance)
                     .and_then(|b| unthemed_literal(p, &b))
@@ -1165,4 +1171,57 @@ fn fixed_views_are_empty_and_unique_on_each_side() {
     p.nodes.to_mut()[foot].parent = Some(port);
     p.regions[0].order = 3;
     assert_eq!(check(&p), Err("list.window-content"));
+}
+
+#[test]
+fn fixed_views_refuse_explicit_direction_and_kept_rows() {
+    for attr in ["", "keep-mounted=[some(1)]", "direction=\"ltr\""] {
+        let mut p = contract::compile(&format!(
+            r#"component App:
+  view:
+    column:
+      list listStyle="none" virtualized=true height=100 estimated-item-height=20 {attr}:
+        for i in range(100) key=i:
+          view height=20
+      view height=17
+"#
+        ))
+        .unwrap();
+        let port = NodesId(1);
+        let foot = p.nodes.to_mut().last_mut().unwrap();
+        foot.parent = Some(port);
+        foot.order = 1;
+        assert_eq!(
+            each_row::<false>(&p, port, |_| ()),
+            if attr.is_empty() {
+                Ok(())
+            } else {
+                Err("list.window-content")
+            },
+            "{attr}"
+        );
+    }
+}
+
+#[test]
+fn fixed_views_reject_bound_attributes() {
+    for (list, mark) in [
+        ("direction=value", ""),
+        ("keep-mounted=[some(n)]", ""),
+        ("", "testId=value"),
+        ("", "background-color=value"),
+    ] {
+        let source = format!(
+            r#"component App:
+  state value = "ltr"
+  state n = 1
+  view:
+    list listStyle="none" virtualized=true height=100 estimated-item-height=20 {list}:
+      view height=17 {mark}
+      for i in range(100) key=i:
+        view height=20
+"#
+        );
+        assert!(contract::compile(&source).is_err(), "{list} {mark}");
+    }
 }

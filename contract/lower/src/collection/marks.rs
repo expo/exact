@@ -28,32 +28,26 @@ impl Lowerer<'_> {
                 span,
             );
         }
-        if !self.cx.web_target {
-            if literal(attrs, "listStyle").and_then(string) != Some("none") {
-                return err("lower-collection-template", "Fixed views beside a virtualized loop need listStyle=\"none\". In a grouped list put the header or footer in its section.", span);
+        if literal(attrs, "listStyle").and_then(string) != Some("none") {
+            return err("lower-collection-template", "Fixed views beside a virtualized loop need listStyle=\"none\". In a grouped list put the header or footer in its section.", span);
+        }
+        for (name, reason) in [
+            ("display", "horizontal strips"),
+            ("direction", "an explicit direction such as right to left"),
+            ("keep-mounted", "keep-mounted"),
+        ] {
+            if self.cx.web_target && name != "display" {
+                continue;
             }
-            for (name, reason) in [
-                ("display", "horizontal strips"),
-                ("direction", "an explicit direction such as right to left"),
-                ("keep-mounted", "keep-mounted"),
-            ] {
-                if let Some(a) = literal(attrs, name) {
-                    return err("lower-collection-template", format!("Fixed views beside a virtualized loop do not support {reason}. Remove `{name}` or move the view outside the list."), a.span);
-                }
+            if let Some(a) = literal(attrs, name) {
+                return err("lower-collection-template", format!("Fixed views beside a virtualized loop do not support {reason}. Remove `{name}` or move the view outside the list."), a.span);
             }
         }
-        if literal(attrs, "listStyle").and_then(string) != Some("none")
-            || literal(attrs, "height").is_none()
+        if literal(attrs, "height").is_none()
             || attrs.iter().any(|a| {
                 matches!(
                     a.name.as_str(),
-                    "class"
-                        | "display"
-                        | "scroll-snap-type"
-                        | "bind"
-                        | "refresh"
-                        | "reorderdrop"
-                        | "role"
+                    "class" | "scroll-snap-type" | "bind" | "refresh" | "reorderdrop" | "role"
                 )
             })
         {

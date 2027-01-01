@@ -1285,38 +1285,73 @@ component App:
 }
 
 #[test]
-fn a_window_keeps_survivors_in_order_across_moves_and_insertions() {
-    let mut s = boot(
-        r#"component App
+fn fixed_views_and_surviving_rows_keep_their_order_across_edits() {
+    for (head, foot) in [(false, false), (true, false), (false, true), (true, true)] {
+        let mut s = boot(&format!(
+            r#"component App
   state values: number[] = []
   action replace(next: number[])
     values = next
   view
     list listStyle="none" virtualized=true estimated-item-height=1 height=100 width=120 testId="list"
+      {}
       for i in values key=i
-        view height=1
+        view height=1 testId=`row-${{i}}`
+      {}
 "#,
-    );
-    let list = s.target("list").unwrap();
-    let mut previous = BTreeMap::new();
-    for keys in [&[0, 1, 2, 3][..], &[2, 4, 0, 3], &[3, 0, 4, 2], &[]] {
-        let values = Value::list(keys.iter().map(|&i| Value::Number(i as f64)).collect());
-        crate::state::work_tests::allocations(|| {
-            s.action(exact_plan::ActionsId(0), &[values]).unwrap();
-        });
-        settle(&mut s, list, 0.);
-        let reader = s.reader();
-        let children = reader.child_order(list);
-        assert_eq!(children.len() as usize, keys.len());
-        let mut next = BTreeMap::new();
-        for (i, &key) in keys.iter().enumerate() {
-            let node = children.get(i as u32).unwrap();
-            if let Some(old) = previous.get(&key) {
-                assert_eq!(*old, node);
+            if head {
+                r#"view height=17 testId="head""#
+            } else {
+                ""
+            },
+            if foot {
+                r#"view height=23 testId="foot""#
+            } else {
+                ""
             }
-            next.insert(key, node);
+        ));
+        let list = s.target("list").unwrap();
+        let mut previous = BTreeMap::new();
+        for keys in [
+            &[0, 1, 2, 3][..],
+            &[4, 0, 1, 2, 3],
+            &[0, 4, 1, 2, 3],
+            &[4, 1, 2, 3],
+            &[2, 4, 0, 3],
+            &[3, 0, 4, 2],
+            &[],
+        ] {
+            let values = Value::list(keys.iter().map(|&i| Value::Number(i as f64)).collect());
+            crate::state::work_tests::allocations(|| {
+                s.action(exact_plan::ActionsId(0), &[values]).unwrap();
+            });
+            settle(&mut s, list, 0.);
+            let reader = s.reader();
+            let children = reader.child_order(list);
+            assert_eq!(
+                children.len() as usize,
+                keys.len() + head as usize + foot as usize
+            );
+            if head {
+                assert_eq!(children.get(0), s.target("head"));
+            }
+            if foot {
+                assert_eq!(children.get(children.len() - 1), s.target("foot"));
+            }
+            let mut next = BTreeMap::new();
+            for (i, &key) in keys.iter().enumerate() {
+                let node = children.get(i as u32 + head as u32).unwrap();
+                assert_eq!(
+                    reader.child_order(node).get(0),
+                    s.target(&format!("row-{key}"))
+                );
+                if let Some(old) = previous.get(&key) {
+                    assert_eq!(*old, node);
+                }
+                next.insert(key, node);
+            }
+            previous = next;
         }
-        previous = next;
     }
 }
 
