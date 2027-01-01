@@ -606,3 +606,14 @@ fn an_app_with_app_rs_or_modules_web_keeps_the_published_shell() {
         assert_eq!(why, "Serve the published shell for lookup()");
     }
 }
+
+#[test]
+fn a_scalar_route_checks_arguments_in_one_place() {
+    let source = include_str!("../tests/request-adoption/app.contract")
+        .replace("source stock(id: string)", "source stock(id: number)")
+        .replace("stock(route.params.id)", "stock(0 / item.price)");
+    let text = published(MANIFEST, &source, &[]);
+    assert!(text.contains("function pageScalarGate("));
+    assert!(text.contains("function routeGates("));
+    assert!(!text.contains("function gates("));
+}

@@ -758,16 +758,17 @@ pub(crate) fn wire(
     development: bool,
 ) -> Checked<String> {
     let context = plan.has_http_context();
+    let inputs = tracks_inputs(plan);
+    let check_calls = inputs && checks_calls(plan);
     let bare = crate::tx_opt::no_resources(plan, development);
     // Scalar routes can use the same URL checks on the first turn and in recovery.
     let routed_reads = crate::routes::activated(plan, development)
         && plan.resource_pages.is_empty()
-        && (retry_turn(plan) || context)
+        && (retry_turn(plan) || inputs)
         && !keyed(plan)
         && !crate::app_data::esm::enabled(plan)
         && !plan.facts.worlds.reads_records()
         && !bare;
-    let inputs = tracks_inputs(plan);
     if keyed(plan) {
         let head = "function gates(){";
         let mut gates = include_str!("sources-keyed.js").to_owned();
@@ -827,11 +828,11 @@ pub(crate) fn wire(
             let launch = format!(
                 "row.seq={id};if(enabled)$appPending.push([index,row.seq,f.source,args,null]);"
             );
-            if checks_calls(plan) {
-                gates.patch(
-                    "signature=JSON.stringify(args)",
-                    "signature=pageFinite(args)&&JSON.stringify(args)",
-                )?;
+            if check_calls {
+                gates.patch("signature=JSON.stringify(args)", "signature=pageKey(args)")?;
+                if crate::visit_status::keeps_arguments(plan) {
+                    gates.after("signature=pageKey(args);", "if(f.tell)row.identity=args;")?;
+                }
                 gates.after("row.pending=enabled;", "if(enabled&&signature===false){row.pending=false;row.failed=true;row.failure=readFailure(row);row.seq=null;changed=true;return index;}")?;
             }
             let dispatch = if !inputs {
@@ -975,8 +976,15 @@ pub(crate) fn wire(
         asked += &format!("{id}:()=>[{args}],");
     }
     runtime = crate::live_replies::reopen(plan, runtime)?;
+    if check_calls || inputs && (!asked.is_empty() || crate::visit_status::reads_current(plan)) {
+        // JSON spells a non-finite number as null, which already means none.
+        runtime.push_str("function pageKey(args){return pageFinite(args)&&JSON.stringify(args)}");
+    }
     if !asked.is_empty() {
-        let current = crate::live_replies::current(plan).replace("/*asked*/", &asked);
+        let current = crate::live_replies::current(plan)
+            .replace("/*key*/", choose(inputs, "pageKey", "JSON.stringify"))
+            .replace("/*valid*/", pick(inputs, "key&&"))
+            .replace("/*asked*/", &asked);
         runtime += &crate::events::compact_script(&current);
     }
     if shares_answers(plan) {

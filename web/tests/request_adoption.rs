@@ -518,6 +518,20 @@ fn publish_public_sources() {
         )
     };
     let (number, number_paged) = (numbered(source), numbered(&paged));
+    let optional = replace(
+        &number,
+        &[
+            ("price([0 / 0])", "price(bad ? some(0 / 0) : none)"),
+            (
+                "  action again:",
+                "  state bad = false\n  action again:\n    bad = !bad",
+            ),
+            (
+                r#"failed(cost) ? "No price" : `${cost}`"#,
+                r#"`${cost} ${current(cost)} ${failed(cost)}`"#,
+            ),
+        ],
+    );
     let members = replace(
         &number,
         &[
@@ -592,6 +606,13 @@ fn publish_public_sources() {
             &["lookup", "price"],
         ),
         (
+            "public-optional",
+            &optional,
+            &priced_members,
+            manifest,
+            &["lookup", "price"],
+        ),
+        (
             "public-numbered-members",
             &members,
             &priced_members,
@@ -654,7 +675,9 @@ fn publish_public_sources() {
                         "not in the map",
                     )),
                     (_, "access") => Ok(json!(true)),
-                    (_, "price") if name == "public-numbered-members" => {
+                    (_, "price")
+                        if matches!(name, "public-numbered-members" | "public-optional") =>
+                    {
                         assert_eq!(ask.args[0], json!(null));
                         Ok(json!(1))
                     }

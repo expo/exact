@@ -1271,20 +1271,17 @@ pub(crate) fn runtime(plan: &Plan) -> String {
     // The snapshot restores the inputs with lastKey on a refused turn.
     let reusable = |r: &ResourcesRow| r.each.is_empty() && reuse_inputs(plan, r);
     let check = sources::checks_calls(plan);
-    let valid = pick(check, "pageFinite(args)&&");
+    let key = if check { "pageKey" } else { "JSON.stringify" };
     let (forget, prepare) = if plan.resources.iter().any(reusable) {
         let prepare = format!(
             "const raw=row.rawArgs?.();\
              if(raw&&row.enabled&&!forced.has(i)&&row.previousArgs?.every((v,j)=>Object.is(v,raw[j])))continue;\
-             const args=row.args(raw),key={valid}JSON.stringify(args);\
+             const args=row.args(raw),key={key}(args);\
              if(raw)row.previousArgs=raw;"
         );
         ("row.previousArgs=null;", prepare)
     } else {
-        (
-            "",
-            format!("const args=row.args(),key={valid}JSON.stringify(args);"),
-        )
+        ("", format!("const args=row.args(),key={key}(args);"))
     };
     let reject = pick(
         check,

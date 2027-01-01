@@ -334,6 +334,15 @@ for (const [session, id, text, options = {}] of [
   assert.deepEqual(asked, []);
 }, {...options, session}), 30000);
 
+test('the answer to none is stale for a non-finite number', () => visit(async (page, reads) => {
+  await reads('cost', '1 true false');
+  await page.getByTestId('again').click();
+  await reads('title', 'Browser 7');
+  assert.equal(await page.getByTestId('cost').textContent(), '1 false true');
+  await page.getByTestId('again').click();
+  await reads('cost', '9 true false');
+}, {...details, session: 'public-optional'}), 30000);
+
 test('a press commits when its read fails for a number that is not finite', () => visit(async (page, reads) => {
   await Promise.all([
     page.waitForResponse(response => response.url().endsWith('/api/product/7')),
