@@ -46,7 +46,7 @@ impl Lowerer<'_> {
                 if attr.name == "border-radius" {
                     let radius = match &attr.value {
                         Expr::Number(n, _) => Some(*n),
-                        Expr::Str(text, _) if text == "0" => Some(0.),
+                        Expr::Str(text, _) if text.trim() == "0" => Some(0.),
                         Expr::Str(text, _) => text
                             .trim()
                             .to_ascii_lowercase()

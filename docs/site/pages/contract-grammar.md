@@ -456,7 +456,7 @@ The text wraps with the letters it shows, and the caret follows them. The value 
 
 For a bundled font, declare the italic and bold files in the same family as the field. Native text areas choose a matching face at the field's size. If the family lacks that face, the host uses the closest available face. The system may simulate bold or italic, or the letters may look unchanged.
 
-The paint leaves the text, the caret, undo and the clipboard unchanged. An insertion before a range moves it with its characters. On iOS and macOS, replacing characters hides stale paint until the ranges match the new text. A keyboard can temporarily hide the paint during composition. The web, Android and Linux keep it visible. On Android, a selection hides the backgrounds under it.
+The paint leaves the text, the caret, undo and the clipboard unchanged. If the app still supplies ranges for the previous value, Exact adjusts them for an insertion or deletion. For example, deleting a letter inside a mention shortens its highlight. On iOS and macOS, replacing characters anywhere in the field hides all its highlights until the app supplies ranges for the new value. A keyboard can temporarily hide the paint during composition. The web, Android and Linux keep it visible. On Android, a selection hides the backgrounds under it.
 
 On the web, the colours and lines need a browser with the [CSS Custom Highlight API](https://drafts.csswg.org/css-highlight-api-1/) and, in a field without `font-style` or `font-weight`, `createValueRange`. In any other browser the field shows its plain text and works as usual.
 

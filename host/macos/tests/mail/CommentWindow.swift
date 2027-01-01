@@ -31,7 +31,10 @@ extension ExactMacAppDelegate {
     func chips() -> [CALayer] {
       window.display()
       return (area.layer?.sublayers ?? []).flatMap { $0.sublayers ?? [] }
-        .filter { $0.backgroundColor == packedNSColor(0xffdd_88ff).cgColor }
+        .filter {
+          $0.backgroundColor
+            == packedNSColor(host.isDarkAppearance ? 0x2233_44ff : 0xffdd_88ff).cgColor
+        }
     }
     let wide = chips().map(\.cornerRadius)
     let container = area.textContainer!

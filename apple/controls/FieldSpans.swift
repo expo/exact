@@ -86,7 +86,9 @@ func fieldSpans(_ wire: String, radius: (Int, CGFloat) -> Void = { _, _ in })
     if let layout { layout.invalidateRenderingAttributes(for: layout.documentRange) }
   }
 
-  func place(in layer: CALayer?, at origin: CGPoint) {
+  func place(
+    in layer: CALayer?, at origin: CGPoint, resolve: (FieldColour) -> CGColor = { $0.cgColor }
+  ) {
     guard current, let background, let layer, let layout, let content = layout.textContentManager
     else { return }
     CATransaction.begin()
@@ -101,6 +103,7 @@ func fieldSpans(_ wire: String, radius: (Int, CGFloat) -> Void = { _, _ in })
         let b = content.location(a, offsetBy: range.length),
         let text = NSTextRange(location: a, end: b)
       else { continue }
+      let fill = resolve(colour)
       var previous: CGRect?
       layout.enumerateTextSegments(in: text, type: .standard, options: [.rangeNotRequired]) {
         _, rect, _, _ in
@@ -116,7 +119,7 @@ func fieldSpans(_ wire: String, radius: (Int, CGFloat) -> Void = { _, _ in })
         }
         chip.frame = rect
         chip.cornerRadius = min(radius, rect.width / 2, rect.height / 2)
-        chip.backgroundColor = colour.cgColor
+        chip.backgroundColor = fill
         count += 1
         return true
       }

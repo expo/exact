@@ -190,7 +190,7 @@ test('a check names what a host cannot paint',()=>{
     expect(check('web',input.replace(' aria-label',' type="password" aria-label'))).toMatch(/`text`, `search`/);
     const chip=(field,radius)=>field.replace('decoration base',`decoration base border-radius=${radius}`);
     for(const host of ['ios','macos']){
-      for(const radius of ['6','"2.5px"','0'])expect(check(host,chip(area,radius))).toBe('');
+      for(const radius of ['6','"2.5px"','0','" 0 "'])expect(check(host,chip(area,radius))).toBe('');
       for(const radius of ['-1','"20%"','"1em"','"2px 4px"','"1e39px"'])
         expect(check(host,chip(area,radius))).toMatch(/border-radius/);
       expect(check(host,chip(input,'6'))).toMatch(/textarea/);

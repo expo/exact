@@ -64,9 +64,17 @@ class DecoratedTextArea: DecoratedTextAreaBase {
     if !spans.isEmpty && markedTextRange != nil { applyDecorations() }
   }
 
+  override func traitCollectionDidChange(_ previous: UITraitCollection?) {
+    super.traitCollectionDidChange(previous)
+    if paintRecord != nil, traitCollection.hasDifferentColorAppearance(comparedTo: previous) {
+      setNeedsLayout()
+    }
+  }
+
   private func placeBackgrounds() {
     paintRecord?.place(
-      in: layer, at: CGPoint(x: textContainerInset.left, y: textContainerInset.top))
+      in: layer, at: CGPoint(x: textContainerInset.left, y: textContainerInset.top)
+    ) { $0.resolvedColor(with: traitCollection).cgColor }
   }
 
   override func textInputResetRecycled() {
@@ -113,6 +121,7 @@ class DecoratedTextArea: DecoratedTextAreaBase {
       guard !spans.isEmpty else { return }
       layout.invalidateRenderingAttributes(for: layout.documentRange)
       paint(layout, in: nil)
+      placeBackgrounds()
       return
     }
     clearDecorations()
