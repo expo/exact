@@ -144,6 +144,14 @@ fn calls_that_a_check_can_tell_apart_are_expanded() {
             "type Page = { name: string }\ncomponent Twice\n  view\n    column\n      Show()\n\
              component Show\n  resource page = load() as shape Page\n  view\n    text page.name\n",
         ),
+        // Equal values, but only the first is the name of a request, so the second is refused.
+        (
+            "Both(page=page)",
+            "component Both(page: string)\n  derive copy = page\n  view\n    column\n\
+             \x20     Show(page=page)\n      Show(page=copy)\n\
+             component Show(page: string)\n  view\n    Wait(page=page)\n\
+             component Wait(page: string)\n  view\n    text `${pending(page)}`\n",
+        ),
         // A check pairs an ID with the instance that has it.
         (
             "Show()\n      Show()",
@@ -155,7 +163,10 @@ fn calls_that_a_check_can_tell_apart_are_expanded() {
             "component Show\n  view\n    button\n      text \"a\"\n",
         ),
     ] {
-        let source = format!("component App\n  view\n    column\n{text}      {view}\n{parts}");
+        let source = format!(
+            "component App\n  resource page = load() as shape string\n  view\n    column\n\
+             {text}      {view}\n{parts}"
+        );
         let [(copies, before), (shared, after)] = expand(&source);
         assert_eq!(before, after, "{view}");
         assert_eq!(held(&copies), held(&shared), "{view}");

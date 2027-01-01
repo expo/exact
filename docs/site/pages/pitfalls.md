@@ -524,7 +524,7 @@ The type check and those passes still copy `children` into each place in cases s
 - `children` contains a component with a `resource` or a `task`, or calls `localId`.
 - The app declares a `collection`.
 
-On a page with more than 8,192 elements and regions, the type check also reads calls of one component once when their arguments are equal. It still copies a call that passes `children`. It also copies a call whose component contains an `id`, a `resource`, a `mutation`, a `task` or a `button` without an `appearance`, directly or in a component that it calls.
+On a page with more than 8,192 elements and regions, the type check also reads calls of one component once when their arguments are equal. It still copies a call that passes `children`. It also copies a call whose component contains an `id`, a `resource`, a `mutation`, a `task`, a `button` without an `appearance` or a status read of a prop such as `pending(data)`, directly or in a component that it calls.
 
 Add `--progress` to see how far a build gets:
 

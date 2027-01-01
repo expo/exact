@@ -74,6 +74,34 @@ To copy plain text from a button press, call `copyText(value)` and declare the `
 
 Use `openURL(url)` to open a new tab or `share(title=, text=, url=)` to ask the browser to share a link. Both need an active user gesture. An address passes if it starts with `http://` or `https://`, or with a single `/` for a page of the same origin. It can hold no user name or password, and no space, tab, line break, other control character or backslash. So `javascript:`, `data:`, `mailto:`, `//host` and `checkout` are refused, and the console says so without the address. On the web, `openURL(url, id)` needs `target="_self"`.
 
+Keep passwords, payment details and one-time codes out of URLs. A shared button can keep one value local and open a public URL with another. The web publisher follows each call's value to its own action, including through a nested component or a value kept between presses.
+
+```contract
+component App:
+  state secret = ""
+  state saved = ""
+  state publicPath = "home"
+  action editSecret(value: string):
+    secret = value
+  action storeOnly(value: string):
+    saved = value
+  action openPublic(value: string):
+    openURL("https://a.example/" + value)
+  view:
+    column:
+      input type="password" input=editSecret aria-label="Password"
+      Link(label="Keep locally", value=secret, follow=storeOnly)
+      Link(label="Open home", value=publicPath, follow=openPublic)
+
+component Link(label: string, value: string, follow: action(string)):
+  action submit(chosen: string):
+    follow(chosen)
+  view:
+    button label press=submit(value)
+```
+
+The **Open home** button opens `https://a.example/home`. If you change `value=publicPath` to `value=saved`, it can include the password that **Keep locally** saved. The build then refuses the page with `web.credential-in-address`. When the publisher cannot tell which call supplied a value, it checks every possible action.
+
 ### Open a hosted checkout in this tab
 
 `openURL(url, target="_self")` opens the address in the current tab. It opens no window, so it needs no active gesture and can follow the answer to a request.
@@ -633,6 +661,23 @@ A button takes one row field as its action argument. Its label, `aria-expanded` 
 A client-routed page can read a transcript from a serving source, even with no buttons or editor. Use a resource gate to wait for startup. An event stream needs an app without routes, or one whose pages are [documents of their own](AUTHORING.md#when-a-page-ships-script). There, each page that shows what the stream changes opens its own connection. Snapshots and fragments exclude both the live reader and event streams.
 
 The publisher includes the shared Rust reader only for a changing binding. In a release of an app with `client_shell` or several routes, the pages load it from one file, `/assets/reader.<hash>.wasm`, when the page first shows a changing text, a Markdown field or a field with `atoms`. The browser fetches it once if the host lets it keep `/assets/`. Until it arrives, the text shows its source. If the request fails, the page asks again when the browser is back online, when another such text or field appears, and after pauses that double from two seconds to an hour. A page that another covers asks only when it is shown. A policy with `connect-src` or `default-src` must allow `'self'`. The bundled server uses the recorded script digests and `'wasm-unsafe-eval'` on this page. On an external host use its recorded `reader_policies` header. If the browser refuses to run the reader, the source stays visible. The reader formats up to 64 KiB of UTF-8, where a curly quote or a dash takes three bytes. In a longer text, the lines after the last one that fits show their source. A link or an image in the part that fits keeps the whole text literal, `##` and `**` included, and a development page says so in the console. To format a text with links, set [`data-markdown-links="true"`](#links-tables-and-previews) on it. Use typed runs for feeds.
+
+If a split list contains the only preview, the browser waits until the list fits beside its detail or the visitor returns to the list. A preview inside a closed dialog or popover waits until it opens. In this example, edit the draft before pressing Preview. The dialog formats the latest draft.
+
+```contract
+component App:
+  state draft = "**first**"
+  action edit(value: string):
+    draft = value
+  action open:
+    showModal("preview")
+  view:
+    column:
+      input value=draft input=edit aria-label="Draft"
+      button "Preview" press=open
+      dialog id="preview" aria-label="Preview":
+        text draft markup="markdown"
+```
 
 ### Quote across a Markdown preview
 

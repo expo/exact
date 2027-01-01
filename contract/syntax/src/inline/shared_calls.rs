@@ -14,14 +14,15 @@
 //! own entry in [`Expanded::instances`], with the number that it has in an expansion without this.
 //!
 //! What a check pairs by instance is always expanded: requests, tasks, IDs and what refers to
-//! them ([`Body::apart`]), and a call that passes children. Lowering expands a page that shares a
+//! them ([`Body::apart`]). So is a read of the status of an input's request, and a call that passes
+//! children. Lowering expands a page that shares a
 //! call again ([`Expanded::repeats`]).
 
 use super::ahead::LOOK_AHEAD;
 use super::arms::Places;
 use super::repeats::{Drawn, Place};
 use super::use_node::Origin;
-use super::{is_action, names_action, reads_device, untyped_leaf, Ctx, Expanded};
+use super::{is_action, names_action, reads_device, status_input, untyped_leaf, Ctx, Expanded};
 use crate::ast::{Attr, Component, Expr, File, Param, LOCAL_ID_PATH};
 use crate::{Node, Span, VisitSpans};
 use std::collections::hash_map::DefaultHasher;
@@ -166,7 +167,9 @@ impl<'a> Body<'a> {
         let apart = all().any(|c| {
             let asks = c.resources.iter().any(|r| !reads_device(r));
             let works = !c.mutations.is_empty() || !c.tasks.is_empty();
-            asks || works || c.name == "Count" || Node::walk(&c.view).any(pairs)
+            // Which request an input names is not part of its value.
+            let status = c.injects.iter().any(|p| status_input(&p.name).is_some());
+            asks || works || status || c.name == "Count" || Node::walk(&c.view).any(pairs)
         });
         let c = &file.components[index];
         Self {
