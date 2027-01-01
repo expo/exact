@@ -14,7 +14,10 @@ pub(crate) const TABLE_CAPABILITY: &str = "exact:table";
 /// Bind module imports to the identifiers shared by the bytecode trailer and
 /// WebAssembly. Change only imported names, preserving aliases and re-exports.
 pub fn module_imports(source: &str) -> std::borrow::Cow<'_, str> {
-    use oxc_ast::ast::{ImportDeclarationSpecifier, Statement};
+    use oxc_ast::{
+        ast::{Expression, ImportDeclarationSpecifier, Statement},
+        AstKind,
+    };
     use oxc_span::{GetSpan, SourceType};
     if !source.contains("exact:app/") {
         return source.into();
@@ -22,8 +25,10 @@ pub fn module_imports(source: &str) -> std::borrow::Cow<'_, str> {
     let arena = oxc_allocator::Allocator::default();
     let parsed = oxc_parser::Parser::new(&arena, source, SourceType::ts()).parse();
     let mut edits = Vec::new();
+    let mut semantic = None;
     for stmt in &parsed.program.body {
         let mut names = Vec::new();
+        let mut namespace = None;
         let spec = match stmt {
             Statement::ImportDeclaration(import) => {
                 if !import.source.value.starts_with("exact:app/") {
@@ -32,6 +37,8 @@ pub fn module_imports(source: &str) -> std::borrow::Cow<'_, str> {
                 for row in import.specifiers.iter().flatten() {
                     if let ImportDeclarationSpecifier::ImportSpecifier(item) = row {
                         names.push((item.imported.span(), item.imported.name(), item.local.span));
+                    } else if let ImportDeclarationSpecifier::ImportNamespaceSpecifier(item) = row {
+                        namespace = Some(item);
                     }
                 }
                 &import.source
@@ -61,6 +68,51 @@ pub fn module_imports(source: &str) -> std::borrow::Cow<'_, str> {
         {
             continue;
         }
+        if let Some(item) = namespace {
+            // Only references to this import count. A parameter can have the same name.
+            let scope = semantic.get_or_insert_with(|| {
+                oxc_semantic::SemanticBuilder::new()
+                    .with_build_nodes(true)
+                    .build(&parsed.program)
+                    .semantic
+            });
+            let Some(id) = item.local.symbol_id.get() else {
+                continue;
+            };
+            let mut bindings = std::collections::BTreeMap::new();
+            for reference in scope.symbol_references(id) {
+                let node = reference.node_id();
+                let (span, name) = match scope.nodes().parent_kind(node) {
+                    AstKind::StaticMemberExpression(m) => (m.span, m.property.name.as_str()),
+                    AstKind::ComputedMemberExpression(m)
+                        if m.object.span() == scope.nodes().kind(node).span() =>
+                    {
+                        let Expression::StringLiteral(key) = &m.expression else {
+                            continue;
+                        };
+                        let Some(name) = key.value.as_str() else {
+                            continue;
+                        };
+                        (m.span, name)
+                    }
+                    _ => continue,
+                };
+                let imported = exact_js_api::direct::module_function(package, name);
+                let local = bindings.entry(imported).or_insert_with_key(|key| {
+                    let mut alias = format!("__exact{}${key}", item.span.start);
+                    while source.contains(&alias) {
+                        alias.push('$');
+                    }
+                    alias
+                });
+                edits.push((span, local.clone()));
+            }
+            let imports = bindings
+                .into_iter()
+                .map(|(name, alias)| format!("{name} as {alias}"))
+                .collect::<Vec<_>>();
+            edits.push((item.span, format!("{{ {} }}", imports.join(", "))));
+        }
         for (span, name, alias) in names {
             let mut binding = exact_js_api::direct::module_function(package, name.as_str());
             if span == alias {
@@ -71,6 +123,7 @@ pub fn module_imports(source: &str) -> std::borrow::Cow<'_, str> {
         edits.push((spec.span, "\"exact:app\"".to_owned()));
     }
     let mut output = source.to_owned();
+    edits.sort_by_key(|(span, _)| span.start);
     for (span, value) in edits.into_iter().rev() {
         output.replace_range(span.start as usize..span.end as usize, &value);
     }

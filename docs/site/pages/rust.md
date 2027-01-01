@@ -197,8 +197,12 @@ Include files read by build scripts even when Cargo cannot report them.
 Import direct functions from the module's own specifier in `app.ts`.
 
 ```ts
-import { score as deckScore } from "exact:app/local/deck"
+import * as deck from "exact:app/local/deck"
 import { score as handScore } from "exact:app/local/hand"
+
+export function total(): number {
+  return deck.score() + handScore()
+}
 ```
 
 Use the same services as in the app's own `app.rs`. For example,
