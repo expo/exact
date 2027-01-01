@@ -666,8 +666,7 @@ impl<
             return Ok(());
         }
         let key = if open { "ArrowDown" } else { "Escape" };
-        self.tap_key(node, key)?;
-        Ok(())
+        self.tap_key(node, key)
     }
 
     /// Bring an app's own spinbutton to `to`, or as near as its arrow keys do.
