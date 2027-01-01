@@ -22,10 +22,10 @@ test "fills a gap between history and repeated live delivery, searches and trans
   clock +30
   expect text "presence" == "4 online"
   expect text "typing" == "bob is typing…"
-  expect text "notification" == "notified:chat-msg-5"
 
   tap "sync"
   expect text "page-summary" == "Total 4 · Shown 4 · Range 1..5 · Pending 0 · Gaps 1"
+  expect text "notification" == "notified:chat-msg-5"
 
   type "composer" "Hello from Rust chat"
   expect sent "ws://127.0.0.1:18442/live" == "{\"type\":\"typing\",\"active\":true}"
