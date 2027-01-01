@@ -4,9 +4,11 @@ import platform.WatchKit.WKInterfaceDevice
 
 class Readout {
     suspend fun greeting(): String = Platform.mainThread { handles ->
-        check(handles.application === WKApplication.sharedApplication())
-        check(handles.device === WKInterfaceDevice.currentDevice())
-        "Pulse"
+        when {
+            handles.application != WKApplication.sharedApplication() -> "Wrong Watch application"
+            handles.device != WKInterfaceDevice.currentDevice() -> "Wrong Watch device"
+            else -> "Pulse"
+        }
     }
 }
 
