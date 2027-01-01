@@ -17,6 +17,8 @@ mod linked;
 mod pictures;
 #[path = "account_product.rs"]
 mod product;
+#[path = "account_requests.rs"]
+mod requests;
 #[cfg(feature = "event-streams")]
 #[path = "account_streams.rs"]
 mod streams;
@@ -76,7 +78,8 @@ enum Answer {
     Proof(SignInTicket, Result<Proof, AuthError>),
     Exchange(SignInTicket, Exchanged),
     Refresh(RefreshTicket, Refreshing),
-    Profile(DoorCapability, Reply),
+    /// What answers a request, and whether that was a write.
+    Reply(DoorCapability, bool, Reply),
     Picture(DoorCapability, Reply),
     /// A picture that is not kept, so the server has to answer.
     Unkept(exact_auth_door::DoorWork),
@@ -101,6 +104,8 @@ fn profile(reply: Reply, subject: &str) -> Reply {
 #[derive(Default)]
 struct Answers {
     images: api::Images,
+    /// The app's drawings and symbols.
+    catalogue: vector::Catalogue,
     /// Opens what fetches the pictures of an app that shows some.
     pictures: Option<pictures::Open>,
     #[cfg(feature = "script")]
@@ -288,8 +293,11 @@ struct Session<'a, B: LeasedBackend + 'static> {
     transport: Arc<ServiceTransport>,
     issuer: String,
     agent: ureq::Agent,
+    lanes: requests::Lanes,
     /// What fetches the pictures of an app that shows some.
     pictures: Option<reads::Reads>,
+    /// Whether a page can have pictures or drawings, from the package or from a request.
+    shows: bool,
     dev: bool,
     prompt: u64,
     retry_generation: Option<u64>,
@@ -298,13 +306,13 @@ struct Session<'a, B: LeasedBackend + 'static> {
 }
 
 impl<B: LeasedBackend + 'static> Session<'_, B> {
-    fn task(&self, run: impl FnOnce() -> Answer + Send + 'static) {
+    fn task(&self, run: impl FnOnce() -> Answer + Send + 'static) -> std::thread::JoinHandle<()> {
         let (send, input) = (self.send.clone(), self.input.clone());
         std::thread::spawn(move || {
             if send.send(run()).is_ok() {
                 let _ = input.send(Action::Wake);
             }
-        });
+        })
     }
 
     fn dispatch_calls(
@@ -341,9 +349,11 @@ impl<B: LeasedBackend + 'static> Session<'_, B> {
                 Answer::Proof(ticket, proof) => self.door.proved(&ticket, proof),
                 Answer::Exchange(ticket, reply) => self.door.exchanged(&ticket, reply),
                 Answer::Refresh(ticket, reply) => self.door.refreshed(&ticket, reply),
-                Answer::Profile(cap, reply) | Answer::Picture(cap, reply) => {
+                Answer::Reply(cap, wrote, reply) => {
+                    self.lanes.landed(&cap, wrote);
                     self.door.deliver(&cap, reply)
                 }
+                Answer::Picture(cap, reply) => self.door.deliver(&cap, reply),
                 // What the door holds back or answers here goes out with `release` below.
                 Answer::Unkept(work) => {
                     self.fetch(work);
@@ -396,7 +406,7 @@ impl<B: LeasedBackend + 'static> Session<'_, B> {
             // The outside engine may still say signed in. Its controls must never
             // represent a partition that failed to open.
             self.born = None;
-            self.view = origin::Display::showing(self.pictures.is_some());
+            self.view = origin::Display::showing(self.shows);
             return self.dispatch_calls(Vec::new(), Vec::new(), withheld);
         }
         // The engine tells once which calls ended, and stops their streams as it does.
@@ -432,33 +442,9 @@ impl<B: LeasedBackend + 'static> Session<'_, B> {
                 again |= !self.show(work);
                 continue;
             }
-            if work.method() != "GET"
-                || !api::account::at_issuer(&self.issuer, work.url())
-                || !work.body().is_empty()
-            {
-                return Err("Unsupported account request".into());
-            }
-            let subject = self.door.snapshot().subject.clone();
-            let agent = self.agent.clone();
-            let sent = self.door.dispatch(&work, |out| {
-                let mut request = agent.get(out.url);
-                for (k, v) in out.headers {
-                    request = request.header(k, v);
-                }
-                request
-            });
-            match sent {
-                Err(exact_engine_api::Verdict::Delayed) => {}
-                Err(_) => again = true,
-                Ok(request) => self.task(move || {
-                    let result = request
-                        .call()
-                        .and_then(reads::response)
-                        .unwrap_or_else(reads::failure);
-                    Answer::Profile(work.capability().clone(), profile(result, &subject))
-                }),
-            }
+            self.lanes.push(work);
         }
+        again |= self.send_waiting();
         // Dispatch can start a refresh or deliver a refusal synchronously.
         // A busy store already has its own retry deadline.
         if again {
@@ -473,7 +459,7 @@ impl<B: LeasedBackend + 'static> Session<'_, B> {
             || self.door.engine_ref().is_none()
         {
             self.born = None;
-            self.view = origin::Display::showing(self.pictures.is_some());
+            self.view = origin::Display::showing(self.shows);
         }
         // Mount only once the first read can accompany the account. Later writes
         // leave the current editor mounted while their replies are outstanding.
@@ -731,11 +717,12 @@ impl<B: LeasedBackend + 'static> Backend for Session<'_, B> {
         if let Some(closing) = self.door.begin_close() {
             origin::drain(closing, events)?;
         }
+        self.lanes.finish();
         Ok(())
     }
 }
 
-fn present(
+fn present<const MOTION: bool>(
     config: DoorConfig,
     open: impl FnOnce() -> Result<SharedStore<exact_secrets::LinuxStore>, String> + Send + 'static,
     browser: Browser,
@@ -777,7 +764,7 @@ fn present(
                     let _ = input.send(Action::Wake);
                 })
                 .map_err(|e| e.to_string())?;
-            run(
+            run::<MOTION, _>(
                 config, &store, authorize, font, channels, size, dev, answers,
             )
         },
@@ -843,6 +830,7 @@ fn start<'a, B: LeasedBackend + 'static>(
 ) -> Result<Session<'a, B>, String> {
     Transport::for_issuer(&config.auth.issuer)?;
     let pictures = answers.pictures.take().map(|open| open()).transpose()?;
+    let shows = pictures.is_some() || !answers.images.empty() || !answers.catalogue.is_empty();
     let calls = answers.open(&channels.input)?;
     let transport = Arc::new(ServiceTransport::new(&config.auth));
     let issuer = config.auth.issuer.clone();
@@ -876,8 +864,9 @@ fn start<'a, B: LeasedBackend + 'static>(
         calls,
         door,
         born: None,
-        view: origin::Display::showing(pictures.is_some()),
+        view: origin::Display::showing(shows),
         pictures,
+        shows,
         window,
         wall,
         timed: false,
@@ -889,6 +878,7 @@ fn start<'a, B: LeasedBackend + 'static>(
         transport,
         issuer,
         agent: reads::agent(),
+        lanes: Default::default(),
         dev,
         prompt: 0,
         retry_generation: None,
@@ -899,7 +889,7 @@ fn start<'a, B: LeasedBackend + 'static>(
     Ok(session)
 }
 
-fn run<B: LeasedBackend + 'static>(
+fn run<const MOTION: bool, B: LeasedBackend + 'static>(
     config: DoorConfig,
     store: &SharedStore<B>,
     authorize: Authorize,
@@ -907,10 +897,10 @@ fn run<B: LeasedBackend + 'static>(
     mut channels: worker::Channels,
     size: (u32, u32),
     dev: bool,
-    mut answers: Answers,
+    answers: Answers,
 ) -> Result<(), String> {
     let row = font.row;
-    let images = std::mem::take(&mut answers.images);
+    let (images, catalogue) = (answers.images.clone(), answers.catalogue.clone());
     let session = start(
         config,
         store,
@@ -922,10 +912,10 @@ fn run<B: LeasedBackend + 'static>(
         answers,
     )?;
     let zero = session.wall.origin;
-    worker::drive::<false, _>(
+    worker::drive::<MOTION, _>(
         session,
         Default::default(),
-        Default::default(),
+        catalogue,
         images,
         row,
         zero,

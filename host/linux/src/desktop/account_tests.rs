@@ -21,42 +21,14 @@ mod login_setting;
 #[cfg(feature = "picture-cache")]
 #[path = "account_tests/pictures.rs"]
 mod pictures;
+#[path = "account_tests/requests.rs"]
+mod requests;
 #[cfg(feature = "sounds")]
 #[path = "account_tests/sound.rs"]
 mod sound;
 #[cfg(feature = "videos")]
 #[path = "account_tests/video.rs"]
 mod video;
-
-#[test]
-fn seeded_https_account_rejects_another_profile_without_swallowing_a_refresh() {
-    let reply = |status, body: &str| {
-        profile(
-            Reply::Response {
-                status,
-                headers: Vec::new(),
-                body: body.as_bytes().to_vec(),
-            },
-            "first",
-        )
-    };
-    assert!(matches!(
-        reply(401, ""),
-        Reply::Response { status: 401, .. }
-    ));
-    assert!(matches!(
-        reply(200, r#"{"subject":"first"}"#),
-        Reply::Response { status: 200, .. }
-    ));
-    for body in [
-        r#"{"subject":"other"}"#,
-        r#"{"subject":"first","subject":"other"}"#,
-        "{}",
-        "",
-    ] {
-        assert!(matches!(reply(200, body), Reply::Failed { .. }));
-    }
-}
 
 #[test]
 fn seeded_account_open_observes_close_and_latest_size() {
@@ -116,7 +88,16 @@ fn seeded_a_relaunched_account_app_shows_its_hidden_window() {
     };
     tray::tests::keep_an_account_app(
         "desktop::account::tests::seeded_a_relaunched_account_app_shows_its_hidden_window",
-        |window| browser::launch("dev.exact.account", auth, None, |_| window()).unwrap(),
+        |window| {
+            browser::launch(
+                "dev.exact.account",
+                auth,
+                None,
+                api::account::decode,
+                |_| window(),
+            )
+            .unwrap()
+        },
     );
 }
 
@@ -198,7 +179,7 @@ fn a_password_opens_the_account_and_its_sheet_ends_with_the_attempt() {
             round: true,
             theme: Some(pango::FontDescription::from_string("Sans 12")),
         };
-        run(
+        run::<false, _>(
             config,
             &store,
             authorize,
@@ -465,7 +446,7 @@ fn an_account_opens_in_the_second_language() {
                     round: true,
                     theme: None,
                 };
-                run(
+                run::<false, _>(
                     config,
                     &SharedStore::new(OAuthMemoryStore::new()),
                     Arc::new(|step, _| north(step)),
@@ -644,7 +625,7 @@ fn session(
         let mut channels = channels;
         let (store, size) =
             open_at_size(&channels.events, &mut channels.seen, || Ok(worker_store))?.unwrap();
-        run(
+        run::<false, _>(
             config,
             &store,
             authorize,
@@ -1372,10 +1353,10 @@ fn window_of(
     dev: bool,
     prepare: impl FnOnce(&mut worker::Channels),
 ) -> (Sender<Action>, Pages, impl FnOnce() -> Result<(), String>) {
-    answering(fixture, store, authorize, dev, prepare, Answers::default())
+    answering::<false>(fixture, store, authorize, dev, prepare, Answers::default())
 }
 
-fn answering(
+fn answering<const MOTION: bool>(
     fixture: &fixture::Notebook,
     store: &Arc<SharedStore<OAuthMemoryStore>>,
     authorize: Authorize,
@@ -1404,7 +1385,7 @@ fn answering(
     let store = store.clone();
     let (finished, result) = mpsc::channel();
     let handle = std::thread::spawn(move || {
-        let outcome = run(
+        let outcome = run::<MOTION, _>(
             config,
             &store,
             authorize,

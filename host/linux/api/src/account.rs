@@ -187,7 +187,6 @@ impl Account {
                 "Linux account apps cannot open WebSocket stream `{name}`. Use an HTTP stream with server-sent events or NDJSON."
             ));
         }
-        let mut profile = None;
         let bearer = format!("Bearer {{secret:{}}}", auth.access_secret);
         for request in &plan.fetches {
             if super::read_url(plan.str(request.url))
@@ -208,17 +207,9 @@ impl Account {
                 }
                 continue;
             }
-            let url = plan.str(request.url);
-            if plan.str(request.method) != "GET"
-                || !at_issuer(issuer, url)
-                || *profile.get_or_insert(url) != url
-                || !plan.str(request.body).is_empty()
-                || !request.params.is_empty()
-                || !plan
-                    .fetch_parts(request.headers)
-                    .eq([("Authorization", bearer.as_str())])
-            {
-                return Err("Linux account requests must GET one address at the declared issuer, which answers the signed-in subject, with auth.secret".into());
+            super::remote::only_reads(plan, &request)?;
+            if !super::remote::web_only(plan, &request) {
+                sends(plan, &request, issuer, &bearer)?;
             }
         }
         #[cfg(feature = "script")]
@@ -289,19 +280,80 @@ fn shows(plan: &Plan, request: &exact_plan::FetchesRow, issuer: &str, bearer: &s
         })
 }
 
+/// Refuse what an account's window cannot send, by the name of its source.
+fn sends(
+    plan: &Plan,
+    request: &exact_plan::FetchesRow,
+    issuer: &str,
+    bearer: &str,
+) -> Result<(), String> {
+    let url = plan.str(request.url);
+    let (method, body) = (plan.str(request.method), plan.str(request.body));
+    let name = plan.str(plan.sources[request.source.0 as usize].name);
+    let fits = match method {
+        "GET" => body.is_empty(),
+        "POST" | "PATCH" => matches!(body, "" | "json" | "graphql"),
+        _ => false,
+    };
+    if !fits
+        || !super::read_url(url)
+        || url.contains("{secret:")
+        || plan.fetch_uses_operation(request)
+    {
+        return Err(format!("In a Linux app with sign-in, `{name}` needs GET or a JSON POST or PATCH, over HTTPS or numeric loopback HTTP, without a secret in its address."));
+    }
+    let mut authorized = false;
+    for (header, value) in plan.fetch_parts(request.headers) {
+        let signs = header.eq_ignore_ascii_case("authorization");
+        if signs && std::mem::replace(&mut authorized, true) {
+            return Err(format!("`{name}` sends `Authorization` twice."));
+        }
+        if value.contains("{secret:") {
+            if !signs || value != bearer || !at_issuer(issuer, url) {
+                return Err(format!("In a Linux app with sign-in, `{name}` sends auth.secret only as `{bearer}` in `Authorization`, and only to an address at the declared issuer, {issuer}."));
+            }
+            continue;
+        }
+        let set = ["accept", "content-type", super::LOOPBACK_CLIENT_HEADER];
+        let set = set.iter().any(|known| header.eq_ignore_ascii_case(known));
+        if set && !super::remote::request_header(plan, request, header, value) {
+            return Err(format!("In a Linux app with sign-in, `{name}` cannot send this `{header}`. Omit `Accept` and give a request with a body no other `Content-Type` than `application/json`. {CLIENT} needs numeric loopback HTTP and a fixed value of 1 to 64 letters, digits, dots, hyphens or underscores.", CLIENT = super::LOOPBACK_CLIENT_HEADER));
+        }
+    }
+    Ok(())
+}
+
+/// Whether `source` asks the service who is signed in: a GET with auth.secret and no argument,
+/// whose answer has a text `subject`. Its window then refuses the answer about another account.
+pub fn asks_profile(plan: &Plan, source: &str) -> bool {
+    let Some(request) = plan.fetch_named(source) else {
+        return false;
+    };
+    let answer = plan.sources[request.source.0 as usize].ty;
+    plan.str(request.method) == "GET"
+        && request.params.is_empty()
+        && plan
+            .fetch_parts(request.headers)
+            .any(|(_, value)| value.contains("{secret:"))
+        && plan.type_(answer).fields.iter().any(|id| {
+            let field = plan.field(id);
+            plan.str(field.name) == "subject"
+        })
+}
+
 fn check(app: &App, project: Option<&str>) -> Result<(), String> {
     if app.dev != project.is_some()
         || project
             .is_some_and(|value| value.len() != 64 || !value.bytes().all(|b| b.is_ascii_hexdigit()))
         || app.world.is_some()
         || app.regions.is_some()
-        || app.images.packaged()
-        || !app.vectors.is_empty()
     {
         return Err(
-            "Linux account apps require an isolated origin without game, packaged image or region providers"
-                .into(),
+            "Linux account apps require an isolated origin without game or region providers".into(),
         );
+    }
+    if app.images.opens_more() {
+        return Err("The Linux window of an app with sign-in shows pictures from the package and from its requests. Remove `iframe`, and `readImage` with its pasted pictures, from its Linux entry.".into());
     }
     Ok(())
 }
@@ -456,10 +508,11 @@ pub fn get(app: &App) -> Result<&Account, String> {
 }
 
 pub fn decode(bytes: &[u8]) -> Result<App, String> {
-    decode_with_plan(bytes).map(|v| v.0)
+    decode_with_plan::<false>(bytes).map(|v| v.0)
 }
 
-pub fn decode_with_plan(bytes: &[u8]) -> Result<(App, Plan), String> {
+/// `MOTION` is for the presenter with a player.
+pub fn decode_with_plan<const MOTION: bool>(bytes: &[u8]) -> Result<(App, Plan), String> {
     let (mut header, payload) = unpack(bytes)?;
     let split = payload
         .iter()
@@ -471,7 +524,10 @@ pub fn decode_with_plan(bytes: &[u8]) -> Result<(App, Plan), String> {
     #[cfg(feature = "script")]
     let scripted = header
         .protocol
-        .starts_with(&Provider::AccountScript.protocol());
+        .starts_with(&Provider::AccountScript.protocol())
+        || header
+            .protocol
+            .starts_with(&MotionWindow::AccountScript.presenter(true).protocol());
     #[cfg(all(feature = "script", feature = "providers"))]
     let scripted = scripted || account.scripted();
     #[cfg(feature = "script")]
@@ -490,6 +546,6 @@ pub fn decode_with_plan(bytes: &[u8]) -> Result<(App, Plan), String> {
     )?;
     check(&header.app, account.project.as_deref())?;
     header.app.payload = Some(Payload::Account(Box::new(account)));
-    let app = validate_header::<false, false>(header, &plan)?;
+    let app = validate_header::<MOTION, false>(header, &plan)?;
     Ok((app, plan))
 }
