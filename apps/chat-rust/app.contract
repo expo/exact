@@ -152,9 +152,9 @@ component Chat:
       if !session.signedIn:
         column gap=10 padding=16 box-sizing="border-box" border-radius=8 background-color="light-dark(#ffffff, #242633)" width="100%" max-width=520 align-self="center":
           text "Sign in to Chat" font-size="max(18px, 1.125rem)" font-weight=700 color="light-dark(#202342, #eeedff)"
-          input value=server input=editServer placeholder="Server URL" aria-label="Server URL" height=36 testId="server"
-          input value=username input=editUser placeholder="Username" aria-label="Username" height=36 testId="username"
-          input type="password" value=password input=editPassword placeholder="Password" aria-label="Password" height=36 testId="password"
+          input value=server input=editServer placeholder="Server URL" aria-label="Server URL" height=36 padding-left=10 padding-right=10 border-radius=6 testId="server"
+          input value=username input=editUser placeholder="Username" aria-label="Username" height=36 padding-left=10 padding-right=10 border-radius=6 testId="username"
+          input type="password" value=password input=editPassword placeholder="Password" aria-label="Password" height=36 padding-left=10 padding-right=10 border-radius=6 testId="password"
           button "Sign in" press=doSignIn disabled=pending(authOut) testId="sign-in" min-height=36 appearance="none" display="flex" align-items="center" justify-content="center" font-size="max(14px, 0.875rem)" font-weight=600 background-color="light-dark(#514ab7, #bfb8ff)" color="light-dark(#ffffff, #201c48)" border-radius=6
           if session.secretNote != "":
             text session.secretNote font-size="max(12px, 0.75rem)" color="light-dark(#545870, #c4c6dc)" testId="secret-note"
@@ -168,7 +168,7 @@ component Chat:
             text session.lastDetail font-size="max(13px, 0.8125rem)" color="light-dark(#454960, #c5c9df)" testId="action-detail"
       else:
         row height=34 gap=8 align-items="center" flex-shrink=0 width="100%" max-width=1120 align-self="center":
-          input value=query input=editQuery inputmode="search" placeholder="Search 100,000 messages" aria-label="Search messages" height=34 flex=1 min-width=0 testId="search"
+          input value=query input=editQuery inputmode="search" placeholder="Search 100,000 messages" aria-label="Search messages" height=34 padding-left=10 padding-right=10 border-radius=6 flex=1 min-width=0 testId="search"
           button "Sync" press=doSync testId="sync" width=64 min-height=34 appearance="none" display="flex" align-items="center" justify-content="center" font-size="max(13px, 0.8125rem)" font-weight=600 background-color="light-dark(#e4e3fb, #37345f)" color="light-dark(#35308a, #e9e7ff)" border-radius=6
           button "More" press=toggleTools testId="more" width=60 min-height=34 appearance="none" display="flex" align-items="center" justify-content="center" font-size="max(13px, 0.8125rem)" font-weight=600 background-color="light-dark(#e4e3fb, #37345f)" color="light-dark(#35308a, #e9e7ff)" border-radius=6
         if expanded:
@@ -209,10 +209,10 @@ component Chat:
                   text statusTag(msg) font-size="max(12px, 0.75rem)" color="light-dark(#545870, #c4c6dc)" testId=`status-${msg.id}`
                 text msg.body font-size="max(15px, 0.9375rem)" color="light-dark(#252942, #efeff5)" white-space="pre-wrap" testId=`body-${msg.id}`
                 if msg.pictureUrl != "":
-                  button "Save picture" press=doSavePicture(msg.pictureUrl) testId=`save-${msg.id}` min-height=34
+                  button "Save picture" press=doSavePicture(msg.pictureUrl) testId=`save-${msg.id}` min-height=34 appearance="none" display="flex" align-items="center" justify-content="center" font-size="max(13px, 0.8125rem)" font-weight=600 background-color="light-dark(#dcdaf8, #37345f)" color="light-dark(#35308a, #e9e7ff)" border-radius=6
 
         row height=36 gap=8 align-items="center" flex-shrink=0 width="100%" max-width=1120 align-self="center":
           if page.hasOlder:
             button "Load older" press=loadOlder testId="load-older" width=104 min-height=36 appearance="none" display="flex" align-items="center" justify-content="center" font-size="max(13px, 0.8125rem)" font-weight=600 background-color="light-dark(#e4e3fb, #37345f)" color="light-dark(#35308a, #e9e7ff)" border-radius=6
-          input value=draft input=editDraft submit=doSend placeholder="Write a message" aria-label="Message" height=36 flex=1 min-width=0 testId="composer"
+          input value=draft input=editDraft submit=doSend placeholder="Write a message" aria-label="Message" height=36 padding-left=10 padding-right=10 border-radius=6 flex=1 min-width=0 testId="composer"
           button "Send" press=doSend disabled=pending(sendOut) testId="send" width=80 min-height=36 appearance="none" display="flex" align-items="center" justify-content="center" font-size="max(14px, 0.875rem)" font-weight=600 background-color="light-dark(#514ab7, #bfb8ff)" color="light-dark(#ffffff, #201c48)" border-radius=6
