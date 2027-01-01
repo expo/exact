@@ -113,8 +113,9 @@ component Day(name: string, day: number, meals: string[], pick: action(string)):
 }
 
 /// The calls of `Feed` in a page share its body, and a host shows after each step what it shows for
-/// copies.
-fn compare(source: &str, calls: usize, steps: &[(&'static str, Option<f64>)]) {
+/// copies. Returns what it shows last.
+fn compare(source: &str, calls: usize, steps: &[(&'static str, Option<f64>)]) -> Vec<String> {
+    let mut last = Vec::new();
     let [shared, copied] = both_forms(source);
     let feeds = shared.component_uses.iter();
     let feeds = feeds.filter(|call| shared.component_name(call.def) == "Feed");
@@ -164,6 +165,7 @@ fn compare(source: &str, calls: usize, steps: &[(&'static str, Option<f64>)]) {
             seen
         });
         assert_eq!(ours.len(), theirs.len());
+        last.clone_from(&ours.last().unwrap().1);
         assert!(ours.len() > steps.len() / 2, "{source}");
         for (ours, theirs) in ours.iter().zip(&theirs) {
             let differs = |a: &[String], b: &[String]| {
@@ -185,6 +187,7 @@ fn compare(source: &str, calls: usize, steps: &[(&'static str, Option<f64>)]) {
             assert_eq!(ours.2.len(), theirs.2.len(), "{column:?} {step}\n{source}");
         }
     }
+    last
 }
 
 /// The presses and scrolls that a page can take. A page without an element skips its step.
@@ -339,6 +342,79 @@ fn a_shared_list_draws_its_own_sections_as_a_copy_does() {
                 ];
                 compare(&source, 3, &steps.map(|id| (id, None)));
             }
+        }
+    }
+}
+
+/// Two calls of a windowed list, whose rows can be swiped in the first call or in both.
+fn swiped(list: &str, rows: [&str; 2]) -> String {
+    let call = |name: &str, rows: &str| {
+        let rows = rows.replace("$name", name);
+        format!(
+            "      Feed(title={name:?}):\n        for day in days key=day:\n{}",
+            nest(&rows, 10)
+        )
+    };
+    format!(
+        r#"component App:
+  state days = range(40)
+  state log = ""
+  action drop(day: number):
+    log = `${{log}}${{day}} `
+    days = days.filter((one) => one != day)
+  view:
+    column width=300 height=700:
+      text log testId="log"
+{}{}component Feed(title: string):
+  slot
+  state taps = 0
+  action tap:
+    taps = taps + 1
+  view:
+    column:
+      button press=tap testId=`tap-${{title}}` appearance="none":
+        text `${{title}} ${{taps}}`
+      list testId=`list-${{title}}` height=250 virtualized=true estimated-item-height=44 {list}:
+        children
+component Note(name: string):
+  state open = false
+  action flip:
+    open = !open
+  view:
+    column:
+      button press=flip testId=`flip-${{name}}` appearance="none":
+        text `${{name}} ${{open ? "open" : "shut"}}`
+      if open:
+        text "More"
+"#,
+        call("one", rows[0]),
+        call("two", rows[1])
+    )
+}
+
+#[test]
+fn windowed_rows_that_a_call_supplies_keep_their_swipes() {
+    let row = "row delete=drop(day) height=44 testId=`del-$name-${day}`:\n  text `$name ${day}`";
+    let card = "column delete=drop(day) min-height=50 border-radius=8 background-color=\"#eeeeee\" testId=`del-$name-${day}`:\n  text `$name ${day}`\n  Note(name=`$name-${day}`)";
+    let plain = "row height=44:\n  text `$name ${day}`";
+    let steps = [
+        ("del-one-2-delete", None),
+        ("flip-one-1", None),
+        ("list-one", Some(900.)),
+        ("list-two", Some(400.)),
+        ("del-two-9-delete", None),
+        ("list-one", Some(0.)),
+        ("del-one-3-delete", None),
+        ("tap-two", None),
+    ];
+    for list in ["listStyle=\"none\"", ""] {
+        for rows in [[row, row], [card, card], [row, plain]] {
+            let last = compare(&swiped(list, rows), 2, &steps);
+            let deleted = match rows[1] == plain {
+                true => "\"2 3 \"",
+                false => "\"2 9 3 \"",
+            };
+            assert!(last.iter().any(|line| line.contains(deleted)), "{last:#?}");
         }
     }
 }

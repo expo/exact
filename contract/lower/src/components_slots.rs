@@ -30,6 +30,7 @@ pub(crate) struct Scrolled<'a> {
     windows: std::cell::OnceCell<BTreeSet<&'a str>>,
     /// In a native build, those that hold a part of a popover, also in the `children` of a call.
     popovers: BTreeSet<&'a str>,
+    native: bool,
     file: &'a File,
 }
 
@@ -96,6 +97,7 @@ impl<'a> Scrolled<'a> {
             } else {
                 BTreeSet::new()
             },
+            native,
             file,
         }
     }
@@ -149,7 +151,8 @@ impl<'a> Scrolled<'a> {
     }
 
     /// Specialize a bare list for sections. A swipe can be lowered once only if every place
-    /// draws the row the same way. Leave windows and differently positioned fills inline.
+    /// draws the row the same way. A web window cannot hold the scroll of a swipe, and differently
+    /// positioned fills stay inline.
     pub(crate) fn reads_children(&self, name: &str, children: &[Node]) -> bool {
         let positioned = |n: &Node| match n {
             Node::Use { name, .. } => self.positioned.contains(name.as_str()),
@@ -160,7 +163,8 @@ impl<'a> Scrolled<'a> {
         }
         let swipe = children.iter().any(crate::swipe_rows::says);
         if self.in_window(name)
-            && (swipe || !one_loop(children, self.bordered.contains(name), self.file))
+            && (swipe && !self.native
+                || !one_loop(children, self.bordered.contains(name), self.file))
             || Node::walk(children).any(windowed)
             || self.repeated.contains(name) && Node::walk(children).any(positioned)
             || self.has_popover(name) && (self.sectioned(name, children) || swipe)
