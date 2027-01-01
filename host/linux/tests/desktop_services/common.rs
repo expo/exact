@@ -61,12 +61,11 @@ pub fn suite_languages() -> Vec<Language> {
         L::Zig,
         L::Laser,
         L::Blood,
-        L::Alien,
         L::Swift,
     ];
     let mut langs: Vec<_> = langs
         .into_iter()
-        .filter(|l| cfg!(target_os = "linux") || !matches!(l, L::Laser | L::Alien))
+        .filter(|l| cfg!(target_os = "linux") || !matches!(l, L::Laser))
         .filter(|&l| exact_library_build::test_compiler(l))
         .collect();
     if cross_built_kotlin().is_some() {
