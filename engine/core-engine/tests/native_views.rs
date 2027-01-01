@@ -882,6 +882,62 @@ fn selectable_paragraph_survives_a_text_update_without_affecting_other_labels() 
     }
 }
 
+#[cfg(exact_native_measure)]
+#[test]
+fn native_view_fits_the_offer_before_the_first_placement() {
+    let plan = compile_app(
+        r#"{"name":"Panel","app":{"id":"dev.exact.panel","name":"Panel"},"modules":["native-toggle"]}"#,
+        r#"component App:
+  view:
+    column align-items="flex-start":
+      row align-items="baseline":
+        native-toggle testId="field" width=130 note="Wrap"
+        text "suffix" testId="suffix"
+      native-toggle testId="next" width="100%" note="Wrap"
+      native-toggle testId="fixed" width=260 height=40 note="Wrap"
+"#,
+    ).unwrap();
+    let mut engine = CoreEngine::new(
+        plan,
+        1,
+        HostInputs {
+            viewport: Viewport {
+                width: 260.,
+                ..exact_engine_api::DEFAULT_VIEWPORT
+            },
+            platform: Box::new(FixedMeasure),
+            column: StyleColumn::Ios,
+        },
+    )
+    .unwrap();
+    engine.set_native_view_measure(|tag, props, width| {
+        assert_eq!(tag, "native-toggle");
+        props.contains("Wrap").then_some((8320. / width, Some(25.)))
+    });
+    let mut scene = Snapshot::default();
+    engine.open("/").unwrap();
+    for (width, expected) in [(130., 168.), (260., 136.), (130., 168.)] {
+        assert_eq!(
+            engine.measure_view(width, |_, _, _| Ok([0; 4])),
+            Some(expected)
+        );
+    }
+    apply_next(&mut engine, &mut scene);
+    let mut rect = |name: &str| {
+        let Ok(Answered::Node(Some(id))) = engine.sync(Question::Find {
+            test_id: name.into(),
+        }) else {
+            panic!("missing {name}")
+        };
+        let node = &scene.item(id).unwrap().node;
+        (node.y, node.height)
+    };
+    assert_eq!(rect("field"), (0., 64.));
+    assert_eq!(rect("suffix"), (10., 20.));
+    assert_eq!(rect("next"), (64., 32.));
+    assert_eq!(rect("fixed"), (96., 40.));
+}
+
 #[test]
 fn native_view_uses_reported_size_only_on_the_current_mount_and_auto_axes() {
     use exact_engine_api::{ShownInput, ShownInputs};
@@ -909,6 +965,8 @@ fn native_view_uses_reported_size_only_on_the_current_mount_and_auto_axes() {
         },
     )
     .unwrap();
+    #[cfg(exact_native_measure)]
+    engine.set_native_view_measure(|_, _, _| None);
     let mut scene = Snapshot::default();
     engine.open("/").unwrap();
     apply_next(&mut engine, &mut scene);

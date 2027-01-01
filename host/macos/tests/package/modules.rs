@@ -559,6 +559,38 @@ fn readers_of_one_stream_share_an_observation() {
 }
 
 #[test]
+#[ignore = "fits a wrapping field before placement in an AppKit window"]
+fn native_view_measures_proposed_widths() {
+    let ws = workspace_root();
+    let app = tempfile::tempdir().unwrap();
+    let modules = app.path().join("modules/apple");
+    fs::create_dir_all(&modules).unwrap();
+    fs::write(
+        app.path().join("app.json"),
+        r#"{"app":{"id":"dev.exact.fit","name":"Fit"},"modules":["wrapping-field"]}"#,
+    )
+    .unwrap();
+    let fixture = ws.join("apple/tool/tests/appearance");
+    fs::copy(
+        fixture.join("ProposedSize.swift"),
+        modules.join("Fit.swift"),
+    )
+    .unwrap();
+    fs::copy(
+        fixture.join("ProposedSize.contract"),
+        app.path().join("app.contract"),
+    )
+    .unwrap();
+    exercise_window(
+        app.path(),
+        &ws.join("target/macos-native-fit"),
+        "Fit",
+        include_str!("SizeWindow.swift"),
+        false,
+    );
+}
+
+#[test]
 #[ignore = "lays out native views beside a text in an AppKit window"]
 fn a_native_view_reports_its_size_and_first_baseline() {
     let ws = workspace_root();

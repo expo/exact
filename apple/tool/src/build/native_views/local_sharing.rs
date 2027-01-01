@@ -26,6 +26,10 @@ impl Packages {
                 .is_some_and(|w| w.requires_secrets())
     }
 
+    pub fn measures_native_views(&self) -> bool {
+        self.may_supply(|source| super::super::calls::mentions(source, "measureAtWidth"))
+    }
+
     pub fn can_reuse_host(&self) -> bool {
         !self.providers.is_empty() && self.can_register() && !self.launches()
     }

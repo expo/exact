@@ -607,6 +607,8 @@ fn only_reachable_providers_supply_views_on_the_selected_host() {
         r##"class Card {
         // override var viewController: UIViewController? { nil }
         // extension Page: ExactNavigationHistory {}
+        // factory(measureAtWidth: fit)
+        let measureAtWidthHint = "measureAtWidth"
         let info = "ExactNavigationHistory"
         /* outer /* nested */ var viewController */
         let log = "var viewController"
@@ -622,6 +624,13 @@ fn only_reachable_providers_supply_views_on_the_selected_host() {
     .unwrap();
     assert!(!providers.may_embed_controller());
     assert!(!providers.may_supply_history());
+    assert!(!providers.measures_native_views());
+    fs::write(
+        &sibling,
+        "Card.factory(measureAtWidth: fit) { _, events in Card(events) }",
+    )
+    .unwrap();
+    assert!(providers.measures_native_views());
     fs::write(&sibling, "extension Card: ExactNavigationHistory {}").unwrap();
     assert!(providers.may_supply_history());
     assert!(!providers.may_embed_controller());

@@ -63,7 +63,15 @@ typealias SceneNativeEvent = ExactNativeAction
 }
 final class EditorModule: ExactModule {
   override class var views: [String: ExactNativeFactory] {
-    [Editor.tag: Editor.factory { _, events in Editor(events: events) }]
+    [Editor.tag: Editor.factory(measureAtWidth: { width, props in
+      precondition(props.lines.isEmpty && props.card == ExactId_Card(rawValue: "01"))
+      switch width {
+      case 1: return (.nan, nil)
+      case 2: return (10, 11)
+      case 3: return nil
+      default: return (width / 2, 8)
+      }
+    }) { _, events in Editor(events: events) }]
   }
 }
 struct EditorError: Error, CustomStringConvertible { let description: String }
@@ -137,6 +145,18 @@ final class Editor: LocalEditor_TextEditor {
       precondition(text == "Native view unavailable")
     }
     let good = #"{"lines":[],"card":"01"}"#
+    func measure(_ width: Float, _ json: String) -> [Float] {
+      let tag = Array("probe".utf8)
+      let props = Array(json.utf8)
+      var baseline: Float = -1
+      let height = exactMeasureNative(tag, tag.count, props, props.count, width, &baseline)
+      return [height, baseline]
+    }
+    precondition(measure(100, good) == [50, 8])
+    for width: Float in [1, 2, 3] {
+      precondition(measure(width, good) == [0, -1])
+    }
+    precondition(measure(100, #"{"lines":[123456789]}"#) == [0, -1])
     for parkEarly in [false, true] {
       try show(good)
       let editor = mount.instance as! Editor

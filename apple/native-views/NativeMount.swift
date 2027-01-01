@@ -440,7 +440,7 @@ final class NativeMount {
     attachment.instance?.destroy()
   }
 
-  private static func decodeProps(_ json: String) -> [String: String] {
+  fileprivate static func decodeProps(_ json: String) -> [String: String] {
     guard !json.isEmpty,
       let data = json.data(using: .utf8),
       let raw = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
@@ -467,3 +467,35 @@ final class NativeMount {
 }
 
 @inline(__always) private func resetSlotGrowth<T>(_: T) {}
+
+@MainActor
+@_cdecl("exact_measure_native")
+func exactMeasureNative(
+  _ tag: UnsafePointer<UInt8>, _ tagCount: Int, _ props: UnsafePointer<UInt8>, _ count: Int,
+  _ width: Float, _ baseline: UnsafeMutablePointer<Float>
+) -> Float {
+  let name = String(decoding: UnsafeBufferPointer(start: tag, count: tagCount), as: UTF8.self)
+  guard let (type, declared) = exactAppModule(name),
+    let fit = type.views[declared]?.measureAtWidth
+  else { return 0 }
+  let json = String(decoding: UnsafeBufferPointer(start: props, count: count), as: UTF8.self)
+  var values = NativeMount.decodeProps(json)
+  values.removeValue(forKey: "@exact:id")
+  do {
+    guard let size = try fit(CGFloat(width), values) else { return 0 }
+    let height = Float(size.height)
+    guard height.isFinite, height > 0,
+      size.firstBaseline.map({ (0...size.height).contains($0) }) ?? true
+    else {
+      NSLog(
+        "Exact ignored a measurement for %@. Supply a positive finite height and a first baseline within it.",
+        name)
+      return 0
+    }
+    if let first = size.firstBaseline { baseline.pointee = Float(first) }
+    return height
+  } catch {
+    NSLog("Exact could not decode the props for measuring %@", name)
+    return 0
+  }
+}

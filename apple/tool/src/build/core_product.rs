@@ -430,6 +430,7 @@ impl Selected {
         if self.module_host {
             self.packages.enable_installed_abi();
         }
+        self.config.native_measure = self.packages.measures_native_views();
         self.config.uikit.control_focus =
             self.links_every_reader(resident) || selection::keyboard_controls(plan, false);
         self.config.uikit.control_events =

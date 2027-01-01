@@ -563,9 +563,12 @@ fn swift_code(text: &str, path: Option<&Path>) -> String {
 }
 
 pub(super) fn declares_history(text: &str) -> bool {
-    const NAME: &str = "ExactNavigationHistory";
-    text.contains(NAME)
-        && swift_words(&swift_code(text, None)).any(|word| word.trim_matches('`') == NAME)
+    mentions(text, "ExactNavigationHistory")
+}
+
+pub(super) fn mentions(text: &str, name: &str) -> bool {
+    text.contains(name)
+        && swift_words(&swift_code(text, None)).any(|word| word.trim_matches('`') == name)
 }
 
 pub(super) fn declares_controller(text: &str) -> bool {

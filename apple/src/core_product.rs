@@ -828,9 +828,38 @@ fn set_bundle_version(
     delivery.build_number = read("CFBundleVersion");
 }
 
-/// Both the session and collection hosts install button metrics before the first layout.
+#[cfg(exact_native_measure)]
+fn measure_native(tag: &str, props: &str, width: f32) -> Option<(f32, Option<f32>)> {
+    unsafe extern "C" {
+        fn exact_measure_native(
+            tag: *const u8,
+            tag_len: usize,
+            props: *const u8,
+            props_len: usize,
+            width: f32,
+            baseline: &mut f32,
+        ) -> f32;
+    }
+    let mut baseline = -1.;
+    // Only a direct Apple session links this factory. Both slices live through the call.
+    let height = unsafe {
+        exact_measure_native(
+            tag.as_ptr(),
+            tag.len(),
+            props.as_ptr(),
+            props.len(),
+            width,
+            &mut baseline,
+        )
+    };
+    (height > 0.).then_some((height, (baseline >= 0.).then_some(baseline)))
+}
+
+/// Both the session and collection hosts install control metrics before the first layout.
 pub fn prepare_buttons(engine: &mut Interim) {
     engine.set_native_button_sizing(true);
+    #[cfg(exact_native_measure)]
+    engine.set_native_view_measure(measure_native);
     #[cfg(all(target_os = "ios", exact_button_subtitles))]
     {
         unsafe extern "C" {
