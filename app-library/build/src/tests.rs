@@ -463,6 +463,18 @@ fn detect_all_allows_multiple_compiled_files_and_refuses_duplicate_sources() {
     assert!(detect_all_for(dir.path(), Host::Watchos)
         .unwrap_err()
         .contains("app.kt"));
+    let swift = dir.path().join("app.swift");
+    fs::write(
+        &swift,
+        "let exactApp = exactExport(Other.self, \"other\")\n",
+    )
+    .unwrap();
+    let pair = detect_all_for(dir.path(), Host::Windows).unwrap_err();
+    assert!(
+        pair.contains("app.swift") && pair.contains("MinGW"),
+        "{pair}"
+    );
+    assert_eq!(detect_all_for(dir.path(), Host::Linux).unwrap().len(), 2);
     assert_eq!(
         CrateType::StaticLib.artifact("x86_64-pc-windows-msvc"),
         "exact_app_code.lib"

@@ -672,12 +672,13 @@ fn is_library(file: &[u8], swift: bool) -> bool {
             "swiftWinSDK",
             "swift_Concurrency",
             "swift_RegexParser",
+            "swiftRegexBuilder",
             "swift_StringProcessing",
             "swiftDistributed",
             "swiftCoreFoundation",
             "swiftCxx",
             "swiftCxxStdlib",
-            "swiftDifferentiation",
+            "swift_Differentiation",
             "dispatch",
             "BlocksRuntime",
             "Foundation",
@@ -1423,6 +1424,11 @@ export function ask(token: string): string {
             "Été/dispatch.dll",
         ];
         assert!(holds_app(&swift));
+        for runtime in ["Été/swiftRegexBuilder.dll", "Été/swift_Differentiation.dll"] {
+            let mut more = swift;
+            more[4] = runtime;
+            assert!(holds_app(&more), "{runtime}");
+        }
         let mut foreign = swift;
         foreign[4] = "Été/swiftNotes.dll";
         assert!(!holds_app(&foreign));

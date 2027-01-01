@@ -371,8 +371,25 @@ pub fn detect_all_for(app: &Path, host: Host) -> Result<Vec<(Language, PathBuf)>
     for (lang, _) in &found {
         lang.check_host(host)?;
     }
+    let has = |language| found.iter().any(|(lang, _)| *lang == language);
+    if host == Host::Windows && has(Language::Kotlin) {
+        for other in [Language::Swift, Language::Blood]
+            .into_iter()
+            .filter(|&l| has(l))
+        {
+            return Err(format!(
+                "On Windows app.kt cannot be in one app with {}: Kotlin/Native links with MinGW's C runtime and {} with Microsoft's. Remove one of them.",
+                other.file_name(),
+                other.file_name()
+            ));
+        }
+    }
     Ok(found)
 }
+
+/// The linker gives WebAssembly 64 KB of stack, and can place it where too deep a call overwrites
+/// the library's data. This is `rustc`'s choice: 1 MB, below the data, so such a call traps.
+pub(crate) const WASM_STACK: [&str; 2] = ["-zstack-size=1048576", "--stack-first"];
 
 /// Any compiled code file present beside `app.contract`.
 pub fn file(app: &Path) -> Option<PathBuf> {

@@ -184,9 +184,16 @@ internal final class SharedState: @unchecked Sendable {
     return out
   }
 
+  /// How many tables of this turn can still need a record that keeps them.
+  func arrivedTables() -> Int {
+    mutex.lock()
+    defer { mutex.unlock() }
+    return newAutoKeeps.count
+  }
+
   /// Finishes the turn under a single mutex acquisition, collecting any pending auto-keeps,
-  /// released handles, and whether another turn is needed.
-  func finishTurn() -> (autoKeeps: [UInt64], freed: [UInt64], hasMoreWork: Bool) {
+  /// released handles, and whether another turn is needed. Handles beyond `records` wait for it.
+  func finishTurn(records: Int) -> (autoKeeps: [UInt64], freed: [UInt64], hasMoreWork: Bool) {
     mutex.lock()
     var autoKeeps: [UInt64] = []
     if !newAutoKeeps.isEmpty {
@@ -201,13 +208,8 @@ internal final class SharedState: @unchecked Sendable {
       }
       newAutoKeeps.removeAll(keepingCapacity: true)
     }
-    let freed: [UInt64]
-    if free.isEmpty {
-      freed = []
-    } else {
-      freed = free
-      free.removeAll(keepingCapacity: true)
-    }
+    let freed = Array(free.prefix(max(0, records - autoKeeps.count)))
+    free.removeFirst(freed.count)
     turning = false
     activeTid = 0
     let hasMoreWork =

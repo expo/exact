@@ -11,7 +11,7 @@ use crate::{
     write_changed, write_depfile, Built, CrateType, Package,
 };
 use std::{
-    collections::BTreeSet,
+    collections::{BTreeMap, BTreeSet},
     fs,
     path::{Path, PathBuf},
     process::Command,
@@ -361,8 +361,7 @@ pub(crate) fn collect_swiftpm_modulemaps(dir: &Path, swiftc_flags: &mut Vec<Stri
     collect_modulemaps_recursive(dir, &mut found);
     // Deduplicate by filename (swiftbuild emits each modulemap both in `GeneratedModuleMaps-*`
     // and inside `<target>.build/`) and skip Swift-to-ObjC `-Swift.h` wrappers.
-    let mut by_name: std::collections::BTreeMap<String, PathBuf> =
-        std::collections::BTreeMap::new();
+    let mut by_name: BTreeMap<String, PathBuf> = BTreeMap::new();
     for mm in found {
         let Ok(text) = fs::read_to_string(&mm) else {
             continue;
@@ -577,6 +576,29 @@ fn ensure_generated_module_android(
     Ok(archive_path)
 }
 
+/// The objects of an archive, each with how many members have its name.
+fn archive_objects(ar_bin: &str, archive: &Path) -> Result<BTreeMap<String, usize>, String> {
+    let listed = Command::new(ar_bin)
+        .arg("t")
+        .arg(archive)
+        .output()
+        .map_err(|e| format!("{ar_bin}: {e}"))?;
+    if !listed.status.success() {
+        return Err(format!(
+            "{}: {}",
+            archive.display(),
+            String::from_utf8_lossy(&listed.stderr).trim()
+        ));
+    }
+    let mut objects = BTreeMap::new();
+    for name in String::from_utf8_lossy(&listed.stdout).lines() {
+        if name.ends_with(".o") {
+            *objects.entry(name.to_owned()).or_insert(0) += 1;
+        }
+    }
+    Ok(objects)
+}
+
 /// Extracts every `.o` member from `archives` plus `direct_objs`, repacks them into `out_archive`
 /// with unique prefixes so object filenames never collide, and returns all object files for
 /// `swift-autolink-extract`.
@@ -606,21 +628,31 @@ pub(crate) fn repack_android_archive(
         }
         let sub = extract_dir.join(format!("a{idx:02}"));
         fs::create_dir_all(&sub).map_err(|e| format!("{}: {e}", sub.display()))?;
+        let mut members = 0;
+        let mut keep = |member: &Path| {
+            let dst = extract_dir.join(format!("a{idx:02}_{members:03}.o"));
+            members += 1;
+            fs::rename(member, &dst).map_err(|e| format!("rename {}: {e}", member.display()))?;
+            all_objs.push(dst);
+            Ok::<_, String>(())
+        };
         let mut ex = Command::new(ar_bin);
         ex.current_dir(&sub).arg("x").arg(arc);
         run(ex, "extract Swift static archive")?;
-        if let Ok(entries) = fs::read_dir(&sub) {
-            let mut members: Vec<PathBuf> = entries
-                .flatten()
-                .map(|e| e.path())
-                .filter(|p| p.is_file() && p.extension().and_then(|s| s.to_str()) == Some("o"))
-                .collect();
-            members.sort();
-            for (mi, member) in members.into_iter().enumerate() {
-                let dst = extract_dir.join(format!("a{idx:02}_{mi:03}.o"));
-                fs::rename(&member, &dst)
-                    .map_err(|e| format!("rename {}: {e}", member.display()))?;
-                all_objs.push(dst);
+        for (name, count) in archive_objects(ar_bin, arc)? {
+            if count == 1 {
+                keep(&sub.join(&name))?;
+                continue;
+            }
+            // Members with one name overwrote each other above, so take each out by its number.
+            for nth in 1..=count {
+                let mut ex = Command::new(ar_bin);
+                ex.current_dir(&sub)
+                    .args(["xN", &nth.to_string()])
+                    .arg(arc)
+                    .arg(&name);
+                run(ex, "extract Swift static archive")?;
+                keep(&sub.join(&name))?;
             }
         }
     }

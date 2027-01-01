@@ -343,6 +343,10 @@ internal final class Runtime: @unchecked Sendable {
     if keeping[handle] != nil {
       keeping[handle]?.waiters.append(waiter)
     } else {
+      if exactIsWasm && keeps.count >= maxRecordsPerBatch / 2 {
+        throw ExactError.code(
+          "E_MEMORY", "WebAssembly memory limit: Exact cannot keep another table")
+      }
       keeps.append(handle)
       keeping[handle] = KeepEntry(bytes: bytes, waiters: [waiter])
     }
@@ -866,7 +870,11 @@ internal final class OpenSession {
     var more = false
     var emittedWork = 0
     var viewsBytes = 0
-    let batchRecordCap = exactIsWasm ? (4_096 - 64) : maxRecordsPerBatch
+    // A table that arrived must be kept in the same turn, so its record has a place before the work.
+    let batchRecordCap =
+      exactIsWasm
+      ? max(count + 1, maxRecordsPerBatch - 64 - runtime.shared.arrivedTables())
+      : maxRecordsPerBatch
     let wasmByteCap = 16_777_216 - 4_096
     while let item = runtime.work.popFront() {
       if emittedWork >= batchRecordCap || (exactIsWasm && count >= batchRecordCap) {
@@ -1040,7 +1048,9 @@ internal final class OpenSession {
 
     // Finish the turn under a single lock: emit `EXACT_KEEP` for any incoming typed `Table<Row>`
     // still alive after this turn's work, emit `EXACT_RELEASE` for freed holds, and end the turn.
-    let done = runtime.shared.finishTurn()
+    // The carrier of a page takes 4,096 records in a turn. The last one can ask for another turn.
+    let done = runtime.shared.finishTurn(
+      records: exactIsWasm ? maxRecordsPerBatch - 1 - count : Int.max)
     for handle in done.autoKeeps {
       appendControlRecord(UInt8(EXACT_KEEP), handle: handle, to: &recordsScratch)
       count += 1

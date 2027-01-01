@@ -2,13 +2,14 @@
 //! `app-library/fixtures/net_rules.rs` (LLP 1279 step 6e).
 
 use exact_library_abi as abi;
-use exact_library_carrier::Library;
+use exact_library_carrier::{Library, Table};
 use std::env;
 use std::ffi::CString;
 use std::fs;
 use std::path::PathBuf;
 #[cfg(not(target_os = "ios"))]
 use std::process::Command;
+use std::time::{Duration, Instant};
 
 #[allow(unused_macros, unused_imports)]
 #[path = "../../../fixtures/net_rules.rs"]
@@ -40,12 +41,35 @@ private val ruleSources = listOf(
     "rules http error",
     "rules socket error",
     "rules transfer error",
+    "read past the end",
+    "slow closure",
 )
 
 private class RulesNativeApp(afterFailure: Boolean) : App {
     private val rules = Rules()
     override suspend fun call(source: String, args: List<Value>, tables: List<RawTable>): Value =
-        rules.call(source)
+        when (source) {
+            "read past the end" -> Value.Text(tables[0].read { bytes ->
+                listOf<() -> Any>(
+                    { bytes.getByte(bytes.byteLength) },
+                    { bytes.getIntLE(bytes.byteLength - 3) },
+                    { bytes.getDoubleLE(bytes.byteLength - 7) },
+                    { bytes.getByte(-1) },
+                    { bytes.getDoubleLE(bytes.byteLength - 8) },
+                ).joinToString(" ") { read ->
+                    try {
+                        read().toString()
+                    } catch (_: IndexOutOfBoundsException) {
+                        "refused"
+                    }
+                }
+            })
+            "slow closure" -> {
+                Platform.mainThread { platform.posix.sleep(2u) }
+                Value.Text("done")
+            }
+            else -> rules.call(source)
+        }
 }
 
 private val encodedRuleExports: ByteArray by lazy {
@@ -77,6 +101,9 @@ fun _exactKnTurn(
 
 @CName("exact_kn_close")
 fun _exactKnClose(ktSession: COpaquePointer?) = exactKnClose(ktSession)
+
+@CName("exact_kn_free")
+fun _exactKnFree(ktSession: COpaquePointer?) = exactKnFree(ktSession)
 
 @CName("exact_kn_invoke_main")
 fun _exactKnInvokeMain(
@@ -241,6 +268,27 @@ fn find_mingw_gcc(konan_data: &std::path::Path) -> PathBuf {
         "msys2-mingw-w64-x86_64 gcc not found under {}",
         deps.display()
     );
+}
+
+fn reads_stay_inside_a_table(host: net_rules::Host) {
+    let answer = host.ask_with("read past the end", vec![Table::new(&[0; 16])]);
+    assert_eq!(answer, "refused refused refused refused 0.0");
+}
+
+/// A dialog that the app opened on the main thread can stay open for minutes.
+fn a_running_closure_does_not_hold_the_close(host: net_rules::Host) {
+    let closure = host.main_closure("slow closure");
+    let (begun, begins) = std::sync::mpsc::channel();
+    let main = std::thread::spawn(move || {
+        begun.send(()).unwrap();
+        closure.run_with(&abi::PlatformHandles::empty(0));
+    });
+    begins.recv().unwrap();
+    std::thread::sleep(Duration::from_millis(300));
+    let started = Instant::now();
+    host.close();
+    assert!(started.elapsed() < Duration::from_secs(1));
+    main.join().unwrap();
 }
 
 #[test]
@@ -506,6 +554,9 @@ fn kotlin_native_follows_all_12_net_rules() {
         eprintln!("running kotlin/native net_rule: {name}");
         rule_fn(make_host());
     }
+
+    reads_stay_inside_a_table(make_host());
+    a_running_closure_does_not_hold_the_close(make_host());
 
     if cleanup_scratch {
         let _ = fs::remove_dir_all(&scratch);

@@ -365,7 +365,10 @@ impl Package<'_> {
             "--gc-sections",
             "-Xlinker",
             "--strip-all",
-        ]);
+        ])
+        .args(crate::WASM_STACK.iter().flat_map(|arg| ["-Xlinker", arg]))
+        // `swiftc` asks for data at 4,096, which is inside the stack.
+        .args(["-Xlinker", "--global-base=1048576"]);
         for sym in WASM_ABI_EXPORTS {
             cmd.args(["-Xlinker", &format!("--export={sym}")]);
         }

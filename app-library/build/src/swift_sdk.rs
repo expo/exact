@@ -1,9 +1,9 @@
 //! Open-source swift.org Swift 6.4.4 toolchain, Android SDK, and WebAssembly SDK discovery
 //! for cross-compiling `app.swift` (and native Linux/Windows Swift builds) (LLP 1279 D6).
 
-use crate::env_value;
 #[cfg(not(unix))]
 use crate::run;
+use crate::{cached, env_value, fingerprint};
 use std::{
     fs,
     path::{Path, PathBuf},
@@ -133,6 +133,13 @@ fn parse_swift_version(line: &str) -> Option<String> {
     )
 }
 
+/// The toolchain's other tools are beside the compiler, so a bare name is not enough.
+pub(crate) fn on_path(name: &str) -> Option<PathBuf> {
+    std::env::split_paths(&std::env::var_os("PATH")?)
+        .map(|folder| folder.join(name))
+        .find(|file| file.is_file())
+}
+
 /// Finds the open-source swift.org 6.4.4 toolchain. When `require_cross` is true (Android or
 /// WebAssembly cross-compilation on macOS), refuses Xcode's Apple `swiftc` because it lacks
 /// `swift-autolink-extract` and rejects open-source `.swiftmodule` files.
@@ -151,7 +158,13 @@ pub fn find_swift_org_toolchain(
             ));
         }
     } else if let Some(bin) = env_or_os(env, "EXACT_SWIFT") {
-        candidates.push(PathBuf::from(bin));
+        let named = PathBuf::from(&bin);
+        let found = if named.components().count() == 1 {
+            on_path(&bin)
+        } else {
+            None
+        };
+        candidates.push(found.unwrap_or(named));
     } else {
         if let Ok(home) = std::env::var("HOME") {
             let h = PathBuf::from(home);
@@ -180,9 +193,9 @@ pub fn find_swift_org_toolchain(
             candidates.push(PathBuf::from(format!(
                 "C:\\Library\\Developer\\Toolchains\\swift-{REQUIRED_SWIFT_VERSION}-RELEASE.xctoolchain\\usr\\bin\\swiftc.exe"
             )));
-            candidates.push(PathBuf::from("swiftc.exe"));
+            candidates.extend(on_path("swiftc.exe"));
         } else if !require_cross {
-            candidates.push(PathBuf::from("swiftc"));
+            candidates.extend(on_path("swiftc"));
             candidates.push(PathBuf::from("/usr/bin/swiftc"));
             candidates.push(PathBuf::from("/usr/local/bin/swiftc"));
         }
@@ -192,7 +205,7 @@ pub fn find_swift_org_toolchain(
     let mut found_apple_xcode: Option<PathBuf> = None;
 
     for cand in candidates {
-        if cand.components().count() > 1 && !cand.is_file() {
+        if !cand.is_file() {
             continue;
         }
         let Some(line) = swiftc_version_line(&cand) else {
@@ -614,24 +627,36 @@ pub(crate) fn ensure_android_ndk_sysroot(
                 .map(|e| e.path())
                 .find(|p| p.join("include").is_dir())
         });
-    let mirror = work.join("swift-android-sysroot");
-    if !mirror.join("usr/include").is_dir() {
-        let _ = fs::remove_dir_all(&mirror);
-        let usr_lib = mirror.join("usr/lib");
-        fs::create_dir_all(&usr_lib).map_err(|e| format!("{}: {e}", usr_lib.display()))?;
-        symlink_or_copy(
-            &host_prebuilt.join("sysroot/usr/include"),
-            &mirror.join("usr/include"),
-        )?;
-        let src_lib = host_prebuilt.join("sysroot/usr/lib");
-        if let Ok(entries) = fs::read_dir(&src_lib) {
-            for entry in entries.flatten() {
-                let dst = usr_lib.join(entry.file_name());
-                symlink_or_copy(&entry.path(), &dst)?;
+    let made = work.join("swift-android-sysroot");
+    let stamp = fingerprint(
+        &[&host_prebuilt.to_string_lossy()],
+        &[&host_prebuilt.join("sysroot/usr/lib")],
+        &[],
+    )?;
+    cached(
+        &work.join("swift-android-sysroot.stamp"),
+        &stamp,
+        made.is_dir(),
+        || {
+            let mirror = &made;
+            let _ = fs::remove_dir_all(mirror);
+            let usr_lib = mirror.join("usr/lib");
+            fs::create_dir_all(&usr_lib).map_err(|e| format!("{}: {e}", usr_lib.display()))?;
+            symlink_or_copy(
+                &host_prebuilt.join("sysroot/usr/include"),
+                &mirror.join("usr/include"),
+            )?;
+            let src_lib = host_prebuilt.join("sysroot/usr/lib");
+            if let Ok(entries) = fs::read_dir(&src_lib) {
+                for entry in entries.flatten() {
+                    let dst = usr_lib.join(entry.file_name());
+                    symlink_or_copy(&entry.path(), &dst)?;
+                }
             }
-        }
-    }
-    Ok((mirror, clang_res))
+            Ok(())
+        },
+    )?;
+    Ok((made, clang_res))
 }
 
 fn symlink_or_copy(src: &Path, dst: &Path) -> Result<(), String> {

@@ -60,6 +60,8 @@ pub fn render_kotlin_native_entry_kt(ir: &AppIr) -> String {
          ): Int = exactKnTurn(ktSession, recordsData, recordsLen, viewHandles, viewPtrs, viewLens, viewCount, cSession)\n\n\
          @CName(\"exact_kn_close\")\n\
          fun _exactKnClose(ktSession: COpaquePointer?) = exactKnClose(ktSession)\n\n\
+         @CName(\"exact_kn_free\")\n\
+         fun _exactKnFree(ktSession: COpaquePointer?) = exactKnFree(ktSession)\n\n\
          @CName(\"exact_kn_invoke_main\")\n\
          fun _exactKnInvokeMain(\n\
          \x20   ktSession: COpaquePointer?,\n\

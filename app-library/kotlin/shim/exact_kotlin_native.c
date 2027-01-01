@@ -50,6 +50,8 @@ extern int32_t exact_kn_turn(
     void *c_session
 );
 extern void exact_kn_close(void *kt_session);
+/* A closure for the main thread can outlive the close. It then finds nothing to run. */
+extern void exact_kn_free(void *kt_session);
 extern void exact_kn_invoke_main(
     void *kt_session,
     int64_t closure_id,
@@ -213,8 +215,6 @@ static void kn_op_thread_yield(void) { sched_yield(); }
 typedef struct {
     exact_host host;
     void *kt_session;
-    void *main_lock;
-    bool closed;
     _Atomic(size_t) refs;
 
     /* Reusable scratch buffers for outgoing turn work (valid until `release`). */
@@ -249,7 +249,7 @@ static void kn_session_release_ref(exact_kn_session_t *s) {
         free(s->in_handles);
         free(s->in_ptrs);
         free(s->in_lens);
-        kn_op_mutex_free(s->main_lock);
+        exact_kn_free(s->kt_session);
         free(s);
     }
 }
@@ -260,8 +260,7 @@ static void kn_main_run(void *user_data, const exact_platform_handles *handles) 
     exact_kn_session_t *s = ctx->session;
     int64_t cid = ctx->closure_id;
     free(ctx);
-    kn_op_mutex_lock(s->main_lock);
-    if (!s->closed && s->kt_session != NULL && handles != NULL) {
+    if (handles != NULL) {
         exact_kn_invoke_main(
             s->kt_session,
             cid,
@@ -273,8 +272,9 @@ static void kn_main_run(void *user_data, const exact_platform_handles *handles) 
             handles->windows_hwnd,
             handles->linux_gtk_window
         );
+    } else {
+        exact_kn_drop_main(s->kt_session, cid);
     }
-    kn_op_mutex_unlock(s->main_lock);
     kn_session_release_ref(s);
 }
 
@@ -284,11 +284,7 @@ static void kn_main_drop(void *user_data) {
     exact_kn_session_t *s = ctx->session;
     int64_t cid = ctx->closure_id;
     free(ctx);
-    kn_op_mutex_lock(s->main_lock);
-    if (!s->closed && s->kt_session != NULL) {
-        exact_kn_drop_main(s->kt_session, cid);
-    }
-    kn_op_mutex_unlock(s->main_lock);
+    exact_kn_drop_main(s->kt_session, cid);
     kn_session_release_ref(s);
 }
 
@@ -461,15 +457,9 @@ static void *kn_open_session(
     exact_kn_session_t *s = (exact_kn_session_t *)calloc(1, sizeof(exact_kn_session_t));
     if (s == NULL) return NULL;
     s->host = *host;
-    s->main_lock = kn_op_mutex_new();
-    if (s->main_lock == NULL) {
-        free(s);
-        return NULL;
-    }
     atomic_init(&s->refs, 1);
     s->kt_session = open_kt(host->opening, host->context, (void *)host->wake);
     if (s->kt_session == NULL) {
-        kn_op_mutex_free(s->main_lock);
         free(s);
         return NULL;
     }
@@ -540,13 +530,6 @@ static void kn_release(void *app) {
 static void kn_close(void *app) {
     exact_kn_session_t *s = (exact_kn_session_t *)app;
     if (s == NULL) return;
-    kn_op_mutex_lock(s->main_lock);
-    s->closed = true;
-    void *kt = s->kt_session;
-    s->kt_session = NULL;
-    kn_op_mutex_unlock(s->main_lock);
-    if (kt != NULL) {
-        exact_kn_close(kt);
-    }
+    exact_kn_close(s->kt_session);
     kn_session_release_ref(s);
 }

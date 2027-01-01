@@ -180,13 +180,11 @@ pub(crate) fn find_kotlin_native_tools(
                 .filter(|v| !v.is_empty())
                 .map(PathBuf::from)
         })
-        .unwrap_or_else(|| {
-            home.parent()
-                .map(|p| p.join("konan-data"))
-                .unwrap_or_else(|| home.join("konan-data"))
-        });
-    fs::create_dir_all(&konan_data_dir)
-        .map_err(|e| format!("{}: {e}", konan_data_dir.display()))?;
+        .or_else(|| {
+            let user = env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" })?;
+            Some(PathBuf::from(user).join(".konan"))
+        })
+        .ok_or("Set KONAN_DATA_DIR to the folder for Kotlin/Native's dependencies.")?;
 
     Ok(KotlinNativeTools {
         home,
@@ -488,6 +486,30 @@ pub(crate) fn prepare_native_cinterop_and_klibs(
             }
         }
         let def_text = fs::read_to_string(&def_path).unwrap_or_default();
+        let mut options = def_values(&def_text, "compilerOpts", kn_target);
+        options.extend(ci.compiler_opts.iter().cloned());
+        if def_values(&def_text, "language", kn_target) == ["Objective-C"] {
+            options.extend(["-x".into(), "objective-c".into()]);
+        }
+        let included = included_files(
+            c_compiler(target, tools, env_pairs)?,
+            app,
+            &ci_dir,
+            &def_values(&def_text, "headers", kn_target),
+            &ci.sources,
+            &options,
+        )?;
+        // Without the list nothing from an earlier build is known to be current.
+        let unlisted = included
+            .is_none()
+            .then(|| format!("{:?}", std::time::SystemTime::now()))
+            .unwrap_or_default();
+        for file in included.into_iter().flatten() {
+            if !watch_for_hash.contains(&file) {
+                watch_for_hash.push(file.clone());
+                out.watch_files.push(file);
+            }
+        }
         let ci_stamp = fingerprint(
             &[
                 "kn-cinterop-v1",
@@ -495,6 +517,7 @@ pub(crate) fn prepare_native_cinterop_and_klibs(
                 &ci.name,
                 &def_text,
                 &ci.compiler_opts.join("\0"),
+                &unlisted,
             ],
             &[&tools.cinterop, &tools.compiler_jar],
             &watch_for_hash,
@@ -553,11 +576,7 @@ pub(crate) fn prepare_native_cinterop_and_klibs(
                 &obj_stamp,
                 obj.is_file(),
                 || {
-                    let mut cc = if apple_target(target).is_ok() {
-                        native_cc(target, env_pairs)?
-                    } else {
-                        crate::kotlin_native_desktop::desktop_kn_cc(target, tools, env_pairs)?
-                    };
+                    let mut cc = c_compiler(target, tools, env_pairs)?;
                     cc.args(["-std=c11", if release { "-Os" } else { "-O1" }]);
                     if !target.contains("windows") {
                         cc.arg("-fPIC");
@@ -580,6 +599,80 @@ pub(crate) fn prepare_native_cinterop_and_klibs(
         out.link_flags.push(fw.clone());
     }
     Ok(out)
+}
+
+fn c_compiler(
+    target: &str,
+    tools: &KotlinNativeTools,
+    env_pairs: &[(&str, &str)],
+) -> Result<Command, String> {
+    if apple_target(target).is_ok() {
+        native_cc(target, env_pairs)
+    } else {
+        crate::kotlin_native_desktop::desktop_kn_cc(target, tools, env_pairs)
+    }
+}
+
+/// The values of `key` in a `.def` file, also of its forms for one system, such as
+/// `compilerOpts.osx` or `headers.ios_arm64`.
+fn def_values(def: &str, key: &str, kn_target: &str) -> Vec<String> {
+    let family = match kn_target.split('_').next().unwrap_or_default() {
+        "macos" => "osx",
+        other => other,
+    };
+    let mut values = Vec::new();
+    // C source can follow this line.
+    for line in def.lines().take_while(|line| line.trim() != "---") {
+        let Some((name, value)) = line.split_once('=') else {
+            continue;
+        };
+        let Some(system) = name.trim().strip_prefix(key) else {
+            continue;
+        };
+        if system.is_empty()
+            || system
+                .strip_prefix('.')
+                .is_some_and(|s| s == kn_target || s == family)
+        {
+            values.extend(value.split_whitespace().map(str::to_owned));
+        }
+    }
+    values
+}
+
+/// Every file outside the system's folders that the headers and C sources of a binding include.
+/// `cinterop` does not report them. None when the C compiler cannot read them.
+fn included_files(
+    mut cc: Command,
+    app: &Path,
+    dir: &Path,
+    headers: &[String],
+    sources: &[PathBuf],
+    options: &[String],
+) -> Result<Option<Vec<PathBuf>>, String> {
+    if headers.is_empty() && sources.is_empty() {
+        return Ok(Some(Vec::new()));
+    }
+    let entry = dir.join("headers.c");
+    let text: String = headers
+        .iter()
+        .map(|h| format!("#include \"{h}\"\n"))
+        .collect();
+    write_changed(&entry, &text)?;
+    cc.current_dir(app)
+        .arg("-I")
+        .arg(app)
+        .args(options)
+        .args(["-MM", "-MG"])
+        .arg(&entry)
+        .args(sources);
+    let listed = cc.output().map_err(|e| format!("C compiler: {e}"))?;
+    if !listed.status.success() {
+        return Ok(None);
+    }
+    let mut files = crate::c::collect_c_deps(&String::from_utf8_lossy(&listed.stdout), app);
+    files.retain(|file| *file != entry && !sources.contains(file) && file.is_file());
+    Ok(Some(files))
 }
 
 fn native_cc(target: &str, env_pairs: &[(&str, &str)]) -> Result<Command, String> {

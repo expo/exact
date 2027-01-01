@@ -48,6 +48,19 @@ const WASI_STUB_NAMES = [
 function createWasiPreview1(getMemory) {
   const view = () => new DataView(getMemory().buffer);
   const bytes = () => new Uint8Array(getMemory().buffer);
+  const printer = (show) => {
+    const decoder = new TextDecoder();
+    let line = '';
+    return (part) => {
+      const lines = (line + decoder.decode(part, { stream: true })).split('\n');
+      line = lines.pop();
+      for (const whole of lines) show(whole);
+    };
+  };
+  const print = {
+    1: printer((line) => console.log(line)),
+    2: printer((line) => console.error(line)),
+  };
   const wasi = {
     args_sizes_get(argcPtr, argvBufSizePtr) {
       const dv = view();
@@ -100,7 +113,10 @@ function createWasiPreview1(getMemory) {
       let written = 0;
       let off = iovsPtr >>> 0;
       for (let i = 0; i < (iovsLen >>> 0); i++) {
-        written += dv.getUint32(off + 4, true);
+        const at = dv.getUint32(off, true);
+        const length = dv.getUint32(off + 4, true);
+        print[fd](bytes().subarray(at, at + length));
+        written += length;
         off += 8;
       }
       dv.setUint32(nwrittenPtr >>> 0, written, true);

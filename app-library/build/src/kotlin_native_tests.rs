@@ -107,9 +107,10 @@ fn kotlin_native_macos_cinterop_direct_tables_and_warm_dev_edits() {
 
     fs::write(
         app.join("clib/calc.h"),
-        "#define WEIGHT 7\nint calc_weighted(int a, int b);\n",
+        "#include \"weight.h\"\nint calc_weighted(int a, int b);\n",
     )
     .unwrap();
+    fs::write(app.join("clib/weight.h"), "#define WEIGHT 7\n").unwrap();
     fs::write(
         app.join("clib/calc.c"),
         "#include \"calc.h\"\nint calc_weighted(int a, int b) { return a * WEIGHT + b; }\n",
@@ -233,12 +234,9 @@ val exactApp = exactExport(
         .check_all(false)
         .expect("valid Kotlin/Native app.kt must pass check_all");
 
-    // The driver expects 42. Reusing the object from check would return 30.
-    fs::write(
-        app.join("clib/calc.h"),
-        "#define WEIGHT 10\nint calc_weighted(int a, int b);\n",
-    )
-    .unwrap();
+    // The driver expects 42. Reusing the object from check would return 30. app.json names only
+    // the header that includes this one.
+    fs::write(app.join("clib/weight.h"), "#define WEIGHT 10\n").unwrap();
 
     // 2. Build Cdylib on macOS and exercise sources + tables + cinterop + Foundation + 5 direct fns.
     let built = build_kotlin_native_cdylib(

@@ -139,13 +139,20 @@ class RawBytes internal constructor(
     private val offset: Int,
     val byteLength: Int,
 ) {
+    private fun bytesAt(at: Int, size: Int): CPointer<ByteVar> {
+        if (base == null || at < 0 || at > byteLength - size) {
+            throw IndexOutOfBoundsException("$size bytes at $at of $byteLength")
+        }
+        return base
+    }
+
     fun getByte(at: Int): Byte {
-        val p = base ?: throw IndexOutOfBoundsException("empty buffer")
+        val p = bytesAt(at, 1)
         return p[offset + at]
     }
 
     fun getIntLE(at: Int): Int {
-        val p = base ?: throw IndexOutOfBoundsException("empty buffer")
+        val p = bytesAt(at, 4)
         val i = offset + at
         return (p[i].toInt() and 0xff) or
             ((p[i + 1].toInt() and 0xff) shl 8) or
@@ -154,7 +161,7 @@ class RawBytes internal constructor(
     }
 
     fun getDoubleLE(at: Int): Double {
-        val p = base ?: throw IndexOutOfBoundsException("empty buffer")
+        val p = bytesAt(at, 8)
         val i = offset + at
         val lo = (p[i].toLong() and 0xffL) or
             ((p[i + 1].toLong() and 0xffL) shl 8) or
@@ -1305,12 +1312,11 @@ fun exactKnTurn(
 
 fun exactKnClose(ktSession: COpaquePointer?) {
     if (ktSession == null) return
-    val ref = ktSession.asStableRef<NativeSession>()
-    try {
-        ref.get().close()
-    } finally {
-        ref.dispose()
-    }
+    ktSession.asStableRef<NativeSession>().get().close()
+}
+
+fun exactKnFree(ktSession: COpaquePointer?) {
+    ktSession?.asStableRef<NativeSession>()?.dispose()
 }
 
 fun exactKnInvokeMain(

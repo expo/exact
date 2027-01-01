@@ -2,7 +2,7 @@
 // `app-library/fixtures/net_rules.rs` when driven by `app-library/web/carrier.mjs` and
 // `app-library/swift/web/adapter.mjs` (LLP 1279 step 6e).
 
-import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
+import { afterAll, beforeAll, describe, expect, spyOn, test } from 'bun:test';
 import { execFileSync } from 'node:child_process';
 import { mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -40,13 +40,36 @@ private let ruleSources = [
   "rules http error",
   "rules socket error",
   "rules transfer error",
+  "hold",
+  "let go",
+  "print",
 ]
 
 private final class RulesApp: App {
   private let rules = Rules()
+  private var held: [Kept] = []
   init(afterFailure: Bool) {}
   func call(source: String, args: [Value], tables: [RawTable]) async throws -> Value {
-    try await rules.call(source: source)
+    switch source {
+    case "hold":
+      held += try await withThrowingTaskGroup(of: Kept.self) { group in
+        for table in tables { group.addTask { try await table.keep() } }
+        var all: [Kept] = []
+        for try await one in group {
+          all.append(one)
+          await Task.yield()
+        }
+        return all
+      }
+      return .text("\\(held.count)")
+    case "let go":
+      held = []
+      return .text("gone")
+    case "print":
+      print("one é\\ntwo")
+      return .text("printed")
+    default: return try await rules.call(source: source)
+    }
   }
 }
 
@@ -75,8 +98,8 @@ function resolveSwiftWasmTools() {
   if (!tc || !sdk) return null;
   const swiftc = join(tc, 'usr/bin/swiftc');
   const sdkRoot = join(
-    sdk,
-    'swift-6.4.4-RELEASE_wasm.artifactbundle/swift-6.4.4-RELEASE_wasm/wasm32-unknown-wasip1',
+    sdk.endsWith('.artifactbundle') ? sdk : join(sdk, 'swift-6.4.4-RELEASE_wasm.artifactbundle'),
+    'swift-6.4.4-RELEASE_wasm/wasm32-unknown-wasip1',
   );
   return { swiftc, sdkRoot };
 }
@@ -161,8 +184,8 @@ function createRuleHost(wasmMod) {
     };
   });
 
-  const ask = (source) => {
-    const p = carrier.ask(source, EMPTY_ARGS);
+  const ask = (source, tables = []) => {
+    const p = carrier.ask(source, EMPTY_ARGS, tables);
     return {
       id: p.id,
       answer: async () => decodeTextAnswer(await p),
@@ -271,6 +294,9 @@ describe('Swift WebAssembly net_rules (all 12 rules of app-library/fixtures/net_
         '-Xclang-linker', '-mexec-model=reactor',
         '-Xlinker', '--gc-sections',
         '-Xlinker', '--strip-all',
+        '-Xlinker', '-zstack-size=1048576',
+        '-Xlinker', '--stack-first',
+        '-Xlinker', '--global-base=1048576',
         '-Xlinker', '--export=exact_library',
         '-Xlinker', '--export=exact_reserve',
         '-Xlinker', '--export=exact_alloc',
@@ -298,6 +324,34 @@ describe('Swift WebAssembly net_rules (all 12 rules of app-library/fixtures/net_
 
   afterAll(() => {
     if (scratchDir) rmSync(scratchDir, { recursive: true, force: true });
+  });
+
+  test('releases_more_tables_than_one_turn_takes', async () => {
+    if (!wasmModule) return;
+    const h = createRuleHost(wasmModule);
+    try {
+      const tables = Array.from({ length: 1_500 }, () => new Uint8Array(8));
+      for (const held of ['1500', '3000', '4500']) {
+        expect(await h.ask('hold', tables).answer()).toBe(held);
+      }
+      expect(await h.ask('let go').answer()).toBe('gone');
+      expect(await h.ask('hold', tables).answer()).toBe('1500');
+    } finally {
+      h.carrier.close();
+    }
+  });
+
+  test('print_writes_whole_lines_to_the_console', async () => {
+    if (!wasmModule) return;
+    const h = createRuleHost(wasmModule);
+    const log = spyOn(console, 'log').mockImplementation(() => {});
+    try {
+      expect(await h.ask('print').answer()).toBe('printed');
+      expect(log.mock.calls).toEqual([['one é'], ['two']]);
+    } finally {
+      log.mockRestore();
+      h.carrier.close();
+    }
   });
 
   test('open_socket_outlives_its_call', async () => {

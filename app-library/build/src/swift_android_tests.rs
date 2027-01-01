@@ -383,3 +383,55 @@ let exactApp = exactExport(App.self, "greet")
     assert!(built32.library.is_file());
     let _: PathBuf = built32.library;
 }
+
+#[test]
+fn a_toolchain_on_the_path_has_its_whole_address() {
+    let shell = swift_sdk::on_path(if cfg!(windows) { "cmd.exe" } else { "sh" }).unwrap();
+    assert!(shell.is_absolute() && shell.is_file());
+    assert_eq!(swift_sdk::on_path("no-such-tool"), None);
+}
+
+#[test]
+fn members_with_one_name_all_stay_in_a_repacked_archive() {
+    let ar = if cfg!(target_os = "linux") {
+        PathBuf::from("ar")
+    } else {
+        let Ok(ndk) = swift_sdk::find_android_ndk(&[]) else {
+            return eprintln!("skipped: no Android NDK");
+        };
+        let hosts = fs::read_dir(ndk.join("toolchains/llvm/prebuilt")).unwrap();
+        let host = hosts.flatten().next().unwrap().path();
+        host.join(format!("bin/llvm-ar{}", std::env::consts::EXE_SUFFIX))
+    };
+    let ar = ar.to_str().unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let archive = dir.path().join("lib.a");
+    // `q` adds a member beside one that has its name.
+    for (folder, file) in [("a", "utils.o"), ("b", "utils.o"), ("b", "other.o")] {
+        let member = dir.path().join(folder).join(file);
+        fs::create_dir_all(member.parent().unwrap()).unwrap();
+        fs::write(&member, format!("{folder}/{file}")).unwrap();
+        let added = std::process::Command::new(ar)
+            .arg("qc")
+            .arg(&archive)
+            .arg(&member)
+            .status()
+            .unwrap();
+        assert!(added.success());
+    }
+    let out = dir.path().join("out.a");
+    let objects = crate::swift_cross::repack_android_archive(
+        ar,
+        dir.path(),
+        &[],
+        std::slice::from_ref(&archive),
+        &out,
+    )
+    .unwrap();
+    let mut texts: Vec<_> = objects
+        .iter()
+        .map(|object| fs::read_to_string(object).unwrap().trim_end().to_owned())
+        .collect();
+    texts.sort();
+    assert_eq!(texts, ["a/utils.o", "b/other.o", "b/utils.o"]);
+}
