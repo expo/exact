@@ -15,7 +15,7 @@ const replace = (source, from, to) => {
 // The contact is long enough to scroll, and it can go back by the app's own action.
 const source = replace(replace(app, '  action follow(url', '  action leave:\n    nav = back(nav)\n  action follow(url'),
   '      input bind=note aria-label="Note"\n',
-  '      input bind=note aria-label="Note"\n      button "Leave" press=leave\n      text "End" margin-top=3000\n')
+  '      input bind=note aria-label="Note"\n      text `Noted: ${note}`\n      button "Leave" press=leave\n      text "End" margin-top=3000\n')
   .replace('    save = save\n', '    save = save\n    leave = leave\n')
   .replace('component Contact:\n', 'component Contact:\n  inject:\n    leave: action()\n');
 
@@ -95,7 +95,9 @@ published('a reload of the contact still goes back to the document', 'covered-re
   await contact(page);
   await answer();
   await page.reload();
-  await shows(page, 'Contact');
+  // The heading is in the document before the app runs, and only the app repeats the note.
+  await page.getByLabel('Note').fill('Call at six');
+  await page.getByText('Noted: Call at six').waitFor();
   await page.goBack();
   await shows(page, 'Document 7');
   expect(path(page)).toBe('/documents/7');
