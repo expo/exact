@@ -1229,3 +1229,19 @@ fn required_segments_check_static_bounds() {
         }
     }
 }
+
+#[test]
+fn required_segments_record_the_declaration_only_in_development() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let (plan, map) =
+        contract::compile_path_source_mapped(&root.join("app.contract"), PICKER).unwrap();
+    let plan = plan.encode();
+    for (bytes, expected) in [
+        (map.development_table(&plan, root).unwrap(), Some(6)),
+        (map.verification_table(&plan).unwrap(), None),
+    ] {
+        let table = contract::SourceMap::read_development_table(&bytes, &plan).unwrap();
+        assert_eq!(table.get(10, 0).map(|site| site.position[0]), expected);
+    }
+}

@@ -72,8 +72,7 @@ struct Heights {
 
 impl Heights {
     fn check(&mut self, rows: &[Attr]) -> Result<(), LowerError> {
-        let get = |name: &str| rows.iter().rfind(|a| a.name == name);
-        match get("height") {
+        match rows.iter().rfind(|a| a.name == "height") {
             Some(a) if a.value.numeric_literal().is_some() => self.explicit = Some(a.span),
             None => self.automatic = true,
             _ => {}
@@ -81,7 +80,7 @@ impl Heights {
         if let Some(span) = self.explicit.filter(|_| self.automatic) {
             return refuse(
                 span,
-                "set the same height on every button or let all buttons size themselves",
+                "only some buttons have a height. Give them all the same height or let them size themselves",
             );
         }
         for a in rows {
@@ -170,6 +169,68 @@ impl Lowerer<'_> {
         self.require_radios(children, size, at)
     }
 
+    fn require_segment_face(
+        &self,
+        target: Option<&str>,
+        rows: &[Attr],
+        face: &[Node],
+        span: Span,
+    ) -> Result<(), LowerError> {
+        let get = |name: &str| rows.iter().rfind(|a| a.name == name);
+        if let Err(e) = self.check_native_button(rows, face, span) {
+            return refuse(e.span, e.message);
+        }
+        if target == Some("macos") && get("press").is_none() {
+            return refuse(span, "each AppKit segment needs a `press` action");
+        }
+        let faces = crate::controls::face_counts(self, face, false)?;
+        if target != Some("ios") && faces.contains(&(0, 1)) {
+            if get("aria-label").is_none() || !faces.iter().all(|f| matches!(f, (0, 1) | (1, 0))) {
+                return refuse(
+                    span,
+                    "give a single template symbol an `aria-label` on its button",
+                );
+            }
+            for image in Node::walk(face) {
+                let Node::Element { tag, attrs, .. } = image else {
+                    continue;
+                };
+                if tag == "image" {
+                    let class = self.class_rows(attrs)?;
+                    if let Some(a) = class
+                        .iter()
+                        .flat_map(|(_, rows)| rows)
+                        .chain(attrs)
+                        .find(|a| a.name == "-exact-tint-color")
+                    {
+                        return refuse(a.span, "AppKit needs an untinted template symbol");
+                    }
+                }
+            }
+        } else if faces != [(1, 0)] {
+            return refuse(span, "each button needs one text label");
+        }
+        if target == Some("macos") {
+            if let (
+                Some(label),
+                [Node::Element {
+                    tag, positional, ..
+                }],
+            ) = (get("aria-label"), face)
+            {
+                if tag == "text"
+                    && matches!((&label.value, positional.first()), (Expr::Str(name, _), Some(Expr::Str(title, _))) if name != title)
+                {
+                    return refuse(
+                        label.span,
+                        "AppKit needs the button’s `aria-label` to match its title",
+                    );
+                }
+            }
+        }
+        Ok(())
+    }
+
     fn require_radios(
         &self,
         children: &[Node],
@@ -229,59 +290,7 @@ impl Lowerer<'_> {
             if let Some(a) = rows.iter().find(|a| incompatible(a, true)) {
                 return refuse(a.span, format!("`{}` prevents a plain segment", a.name));
             }
-            if let Err(e) = self.check_native_button(&rows, face, span) {
-                return refuse(e.span, e.message);
-            }
-            if target == Some("macos") && get("press").is_none() {
-                return refuse(span, "each AppKit segment needs a `press` action");
-            }
-            let faces = crate::controls::face_counts(self, face, false)?;
-            if target != Some("ios") && faces.contains(&(0, 1)) {
-                if get("aria-label").is_none()
-                    || !faces.iter().all(|f| matches!(f, (0, 1) | (1, 0)))
-                {
-                    return refuse(
-                        span,
-                        "give a single template symbol an `aria-label` on its button",
-                    );
-                }
-                for image in Node::walk(face) {
-                    let Node::Element { tag, attrs, .. } = image else {
-                        continue;
-                    };
-                    if tag == "image" {
-                        let class = self.class_rows(attrs)?;
-                        if let Some(a) = class
-                            .iter()
-                            .flat_map(|(_, rows)| rows)
-                            .chain(attrs)
-                            .find(|a| a.name == "-exact-tint-color")
-                        {
-                            return refuse(a.span, "AppKit needs an untinted template symbol");
-                        }
-                    }
-                }
-            } else if faces != [(1, 0)] {
-                return refuse(span, "each button needs one text label");
-            }
-            if target == Some("macos") {
-                if let (
-                    Some(label),
-                    [Node::Element {
-                        tag, positional, ..
-                    }],
-                ) = (get("aria-label"), face.as_slice())
-                {
-                    if tag == "text"
-                        && matches!((&label.value, positional.first()), (Expr::Str(name, _), Some(Expr::Str(title, _))) if name != title)
-                    {
-                        return refuse(
-                            label.span,
-                            "AppKit needs the button’s `aria-label` to match its title",
-                        );
-                    }
-                }
-            }
+            self.require_segment_face(target, &rows, face, span)?;
             heights.check(&rows)?;
             let Some(checked) = get("aria-checked") else {
                 return refuse(span, "each radio needs `aria-checked`");

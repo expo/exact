@@ -464,10 +464,11 @@ impl Lowerer<'_> {
             grouped::shadow::check_animations(expanded, &self.keyframes)?;
         }
         let expanded = composed.as_deref().unwrap_or(expanded);
+        let mut segments = None;
         if let Some(required) = attrs.iter().find(|a| a.name == grouped::REQUIRES) {
             if matches!(&required.value, Expr::Str(value, _) if value == "segmented-control") {
                 self.require_segments(n, expanded, control_size.as_deref(), required.span)?;
-                t.fixed_props = &[(exact_kernel_style::PropId::SemanticTag, "segmented-control")];
+                segments = Some(required.span);
             } else {
                 self.check_required_row(n, required, expanded, placed_row, native_button)?;
             }
@@ -1356,6 +1357,9 @@ impl Lowerer<'_> {
                 .iter()
                 .find(|(node, _)| node == span)
                 .map(|(_, identity)| identity.clone());
+            if let Some(at) = segments {
+                sites.required_segments.push((id.0, at));
+            }
             sites.nodes.push(site);
             for (row, choice) in row_choices {
                 sites.pending.push(crate::selection::Pending {

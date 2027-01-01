@@ -1110,7 +1110,9 @@ component App:
       button "Grid" role="radio" aria-checked=grid press=choose(true)
 ```
 
-Keep at least two plain radio buttons side by side with no gap, one text label per button and one choice checked. You can put the buttons in a component. If you set `-exact-control-size="large"` on Grid, `exact check macos` and `exact check ios` point to that size. Remove the override to use the row’s size again. If the final layout or a bound value leaves the buttons separate, the development app warns when it displays them. Omit `requires` for custom groups and on other hosts.
+Keep at least two plain radio buttons side by side with no gap and one choice checked. Let all the buttons size themselves or give them the same height. Use one text label per button. On macOS, each button needs a `press` action and can use one untinted symbol with an `aria-label` instead of text. On iOS, an empty, absolutely positioned `box` with `pointer-events="none"` can draw a divider.
+
+You can put the buttons in a component. If you set `-exact-control-size="large"` on Grid, `exact check macos` and `exact check ios` point to that size. Remove the override to use the row’s size again. If the final layout or a bound value leaves the buttons separate, the development app warns once when they split. Omit `requires` for custom groups and on other hosts.
 
 On the web, macOS and iPad with a keyboard, a `listbox` of `option` elements or a `tree` of `treeitem` elements has one Tab stop. On the Apple hosts, use buttons or give each item a `press` action so it can take keyboard focus. On macOS, give one item `tabindex=0` to reach the group when Keyboard Navigation is off. Up and Down move past disabled items. Home and End go to the first and last available items. Type the start of a label to move to a match. Space and Enter run the focused item’s `press` action. Moving focus alone leaves the selection unchanged.
 

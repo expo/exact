@@ -1446,7 +1446,8 @@ use media::emit_media_and_vector_links;
 
 fn emit_font_links(selected: &SelectedPlan, swift: &mut String) {
     hooks! { swift, selected.archive_plan.development && !selected.origin;
-        "applyAppFixturesIfRequested(_ session: UnsafeMutableRawPointer)" => [r#"{
+        @MainActor "prepareMacDevelopment(_ host: SessionView, _ session: UnsafeMutableRawPointer)" => [r#"{
+  if macTabContainer(.radiogroup) { loadMacSites(host, session) }
   let args = ProcessInfo.processInfo.arguments
   if let fIdx = args.firstIndex(of: "--exact-fixtures"), fIdx + 1 < args.count {
     _ = Array(args[fIdx + 1].utf8).withUnsafeBufferPointer {

@@ -399,7 +399,7 @@ final class SessionView: SessionViewBase {
     updateWindowTextScale()
     enableAppListPlacement(self, raw)
     guard startMacCalls(self, planData) else { return }
-    applyAppFixturesIfRequested(raw)
+    prepareMacDevelopment(self, raw)
     guard installAppInputs(raw) else { return presentRefusal(sessionError()) }
     viewport.start(self, raw)
     if viewport.opening { resizeViewport(raw) } else { finishBoot(raw) }
