@@ -411,7 +411,34 @@ final class MotionResultsTest {
         shorter.quiet();
     }
 
+    private static void keepsTheAgeOfASurvivingEntry() {
+        var longer = new MotionResultsTest();
+        plays("@pulse ended");
+        longer.update(() -> plays("@flash", "@pulse"), 7, CARD);
+        plays("@flash ended", "@pulse");
+        longer.frame();
+        same(List.of("7 finished at 2"), longer.frame(), "only flash delays the answer");
+        longer.quiet();
+
+        var covered = new MotionResultsTest();
+        covered.page.setFlags(FLAG_COVERED);
+        long before = SystemClock.elapsedRealtime();
+        try {
+            SystemClock.setElapsedRealtimeForTest(1400);
+            covered.update(() -> covered.styled("@1000:pulse"), 8, CARD);
+            SystemClock.setElapsedRealtimeForTest(1450);
+            covered.update(() -> covered.styled("@1000:flash,pulse"));
+            same("@1000:450:flash,pulse", MotionResultsNative.starting, "the pending list keeps its age");
+            covered.page.setFlags(0);
+            covered.update(() -> plays("@flash", "@pulse ended"));
+            same(List.of("8 finished at 4"), covered.frame(), "the original wait follows only pulse");
+        } finally {
+            SystemClock.setElapsedRealtimeForTest(before);
+        }
+    }
+
     static void run() {
+        keepsTheAgeOfASurvivingEntry();
         eachEntryKeepsItsOwnEnd();
         removingACardFromASheetCancelsItsMotion();
         refusesTheTicketWithTheScene();
@@ -441,7 +468,11 @@ final class MotionResultsNative {
         if (handle != player) return "";
         starting = waits;
         var tracks = new ArrayList<>(playing.getOrDefault(node, List.of()));
-        if (waits != null && !waits.isEmpty()) tracks.add("@" + waits);
+        if (waits != null && !waits.isEmpty()) {
+            // The test list spells out the names that the native player decodes from EXKA.
+            String names = waits.substring(waits.lastIndexOf(':') + 1);
+            for (String name : names.split(",")) tracks.add("@" + name);
+        }
         return String.join("\n", tracks);
     }
 }

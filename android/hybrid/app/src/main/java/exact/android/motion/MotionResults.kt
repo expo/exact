@@ -48,7 +48,17 @@ internal class MotionResults(
     /** The old tree still identifies each element's canvas and layout target. */
     fun begin(tickets: List<Pair<Int, Int>>) {
         look()
-        if (tickets.isNotEmpty()) pending = tickets.map { (ticket, id) -> Awaited(ticket, id, tracks(id) - EXIT) }
+        if (tickets.isNotEmpty()) pending = tickets.map { (ticket, id) ->
+            // Lengthening a finished animation keeps its name and rank. A transition can start anew.
+            val before = tracks(id).mapNotNullTo(HashSet()) {
+                when {
+                    it == EXIT -> null
+                    it.startsWith('@') || it.startsWith("gesture @") -> it.removeSuffix(ENDED)
+                    else -> it
+                }
+            }
+            Awaited(ticket, id, before)
+        }
     }
 
     fun reset() {

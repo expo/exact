@@ -29,7 +29,9 @@ internal fun GestureController.motionTracks(id: Int): List<String> {
         slot?.pending != true -> null
         // Without system animations they end as they start.
         reducedMotion() -> ""
-        else -> slot.style.keyframes.orEmpty()
+        else -> slot.style.keyframes.orEmpty().let {
+            if (ANIMATION_START && it.startsWith('@')) timedKeyframes(it) else it
+        }
     }
     val own = if (slot == null) emptyList() else playerTracks(h, styleKey(id), now, starting)
     val source = if (registrations[id]?.kind == 0) id else photos[id] ?: sheets[id] ?: return own
