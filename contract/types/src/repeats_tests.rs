@@ -128,47 +128,88 @@ fn the_view_check_reads_a_shared_list_again_under_a_different_binding() {
     assert_eq!(ids, ["type-condition"]);
 }
 
+/// `calls` nested calls of `Frame` around one label. Each call settles the choice among four arms.
+fn settled_frames(calls: usize) -> String {
+    let mut source = String::from("component App:\n  view:\n    column:\n");
+    for depth in 0..calls {
+        source += &format!("{}Frame(n=1):\n", "  ".repeat(3 + depth));
+    }
+    let pad = "  ".repeat(3 + calls);
+    source += &format!("{pad}row:\n{pad}  text \"label\"\n");
+    source += "component Frame(n: number):\n  slot\n  view:\n";
+    for (arm, test) in ["if n == 0", "elif n == 1", "elif n == 2", "else"]
+        .iter()
+        .enumerate()
+    {
+        source += &format!("    {test}:\n      view class=Look{arm}:\n        children\n");
+    }
+    for arm in 0..4 {
+        source += &format!("style Look{arm}:\n  padding={arm}\n");
+    }
+    source
+}
+
+/// The checks read the label once. Lowering then reads the same program, in which each arm has
+/// its own copy, so the page is not expanded a second time.
 #[test]
-fn a_settled_layout_checks_the_same_label_once_per_binding() {
-    let source = r#"style Plain:
-  padding=4
-style Compact:
-  padding=2
-component App:
-  view:
-    column:
-      Item(label="one")
-      Item(label="two")
-      Item(label="one")
-component Item(label: string):
-  view:
-    Frame(compact=true):
-      row:
-        text label
-component Frame(compact: bool):
-  slot
-  view:
-    if compact:
-      view class=Compact:
-        children
-    else:
-      view class=Plain:
-        children
-"#;
-    let file = contract_syntax::parse(source).unwrap();
-    let checked = super::check_all_with_holes(&file, false, |_| false, None)
+fn a_settled_layout_shares_its_label_only_while_it_is_checked() {
+    use contract_syntax::inline::expand_checked_selective;
+    let file = contract_syntax::parse(&settled_frames(1)).unwrap();
+    let (expanded, errors) = expand_checked_selective(&file, true, &Default::default(), true);
+    assert!(errors.is_empty(), "{errors:?}");
+    let labels = |nodes: Vec<&contract_syntax::Node>| {
+        let label = |n: &&&contract_syntax::Node| matches!(n, contract_syntax::Node::Element { tag, .. } if tag == "text");
+        nodes.iter().filter(label).count()
+    };
+    let view = &expanded.root.view;
+    let held = labels(contract_syntax::Node::walk_once(view).collect());
+    assert_eq!(
+        (held, labels(contract_syntax::Node::walk(view).collect())),
+        (1, 4)
+    );
+
+    let shared = super::check_all_with_holes(&file, false, |_| false, None)
         .0
         .unwrap();
-    let sink = check_again(&checked);
-    assert!(sink.errors.is_empty(), "{:?}", sink.errors);
-    let labels: Vec<_> = contract_syntax::Node::walk_once(&checked.expanded.root.view)
-        .filter_map(|node| match node {
-            contract_syntax::Node::Element { positional, .. } => positional.first(),
-            _ => None,
-        })
-        .collect();
-    assert_eq!(labels.len(), 2, "{labels:?}");
-    assert_eq!(sink.view_nodes, checked.expanded.counts()[0].1);
+    let full = super::check_all(&file, false, |_| false, None).unwrap();
+    assert!(!shared.expanded.for_checks());
+    assert_eq!(shared.expanded.root.view, full.expanded.root.view);
+    let view = &shared.expanded.root.view;
+    assert_eq!(labels(contract_syntax::Node::walk_once(view).collect()), 4);
+}
+
+/// The sixth call makes 4,096 places, one of them the first. The seventh passes the limit.
+#[test]
+fn a_settled_layout_keeps_the_limit_on_copies() {
+    for (calls, accepted) in [(6, true), (7, false)] {
+        let file = contract_syntax::parse(&settled_frames(calls)).unwrap();
+        let errors = |r: Result<super::Checked<'_>, _>| r.err().unwrap_or_default();
+        let full = errors(super::check_all(&file, false, |_| false, None));
+        let shared = errors(super::check_all_with_holes(&file, false, |_| false, None).0);
+        assert_eq!(full.is_empty(), accepted, "{full:?}");
+        assert_eq!(shared, full);
+    }
+}
+
+/// `--max-sites` counts every place, whether or not it has nodes of its own.
+#[test]
+fn a_settled_layout_keeps_the_limit_on_sites() {
+    let excess = |limit, shared| {
+        let mut file = contract_syntax::parse(&settled_frames(1)).unwrap();
+        contract_syntax::budget::Budget::attach(&mut file, Some(limit), None, |_| None);
+        if shared {
+            drop(super::check_all_with_holes(&file, false, |_| false, None));
+        } else {
+            drop(super::check_all(&file, false, |_| false, None));
+        }
+        (file.excess()).map(|e| (e.observed, e.span, e.components.clone()))
+    };
+    // A column, three conditions, and four arms of a view, a row and a label.
+    for limit in 1..=16 {
+        let full = excess(limit, false);
+        assert_eq!(full.is_some(), limit < 16, "{limit}");
+        assert_eq!(excess(limit, true), full, "{limit}");
+    }
 }
 
 #[test]

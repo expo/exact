@@ -974,24 +974,21 @@ fn settled_layouts_expand_only_the_chosen_outlet() {
         let answer: Value = serde_json::from_slice(&output.stdout).unwrap();
         (first, answer)
     };
-    for (name, source, sites) in [
-        ("Tabs", layouts(51, 0, 0), 466),
-        ("Card", layouts(0, 18, 0), 169),
+    for (name, source, counts) in [
+        ("Tabs", layouts(51, 0, 0), (772, 466)),
+        ("Card", layouts(0, 18, 0), (241, 169)),
     ] {
         let (first, _) = run(&source);
-        assert_eq!(first["sites"], sites, "{name}: {first}");
-        assert!(
-            first["fills"].as_array().unwrap().is_empty(),
-            "{name}: {first}"
-        );
+        assert_eq!(first["sites"], counts.0, "{name}: {first}");
+        assert_eq!(first["held"], counts.1, "{name}: {first}");
         assert!(
             first["branches"].as_array().unwrap().is_empty(),
             "{name}: {first}"
         );
     }
     let (first, answer) = run(&layouts(53, 18, 2));
-    assert_eq!(first["fills"].as_array().unwrap().len(), 2);
-    assert_eq!(first["sites"], 658);
+    assert_eq!(first["sites"], 1036);
+    assert_eq!(first["held"], 654);
     let branches = first["branches"].as_array().unwrap();
     assert_eq!(branches.len(), 1);
     assert_eq!(branches[0]["name"], "Tabs");
@@ -1005,6 +1002,20 @@ fn settled_layouts_expand_only_the_chosen_outlet() {
         .map(|d| &d["id"])
         .collect();
     assert_eq!(ids, ["lower-width-padding", "lower-flex-on-block"]);
+}
+
+/// One card is too few calls for a shared definition. The page is then lowered from the nodes
+/// that were checked, and expanded once more without the other arms.
+#[test]
+fn a_settled_layout_needs_no_second_expansion_to_lower() {
+    let output = check(&layouts(0, 1, 0), Some("progress"));
+    assert!(output.status.success(), "{output:?}");
+    let (records, _) = split(&output);
+    let expanded = records.iter().filter(|r| r["expanded"] == "App");
+    let counts: Vec<_> = expanded.map(|r| (&r["sites"], &r["held"])).collect();
+    assert_eq!(counts.len(), 2, "{counts:?}");
+    assert_eq!(*counts[0].0, 20);
+    assert_eq!(*counts[0].1, 16);
 }
 
 /// The ordinary check expands every outlet. The first pass of compilation
