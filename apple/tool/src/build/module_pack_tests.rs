@@ -280,6 +280,8 @@ component App:
     fs::write(&binary, "first").unwrap();
     let original = inputs("first").1.unwrap();
     assert_eq!(original, inputs("second").1.unwrap());
+    fs::write(framework.join(".DS_Store"), "Finder").unwrap();
+    assert_eq!(original, inputs("first").1.unwrap());
     fs::write(&binary, "next").unwrap();
     let changed = inputs("second").1.unwrap();
     assert_eq!(

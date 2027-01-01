@@ -420,6 +420,14 @@ impl IosRunner {
                 return None;
             }
             self.launched_pid = Some(pid);
+            if self.logs_enabled {
+                if let Err(why) = self.restart_logs() {
+                    eprintln!("exact dev (iOS): {why}");
+                }
+            }
+        }
+        if report.applied.is_none() && report.refused.is_none() {
+            return None;
         }
         let shown = report.applied.as_deref().unwrap_or("the installed bundle");
         if let Some(id) = &report.refused {

@@ -34,9 +34,11 @@ private enum SimulatorLaunch {
 }
 
 func simulatorArgument(_ name: String) -> String? {
+  // Any absent argument remembers the launcher, also in a host without a WindowHost.
+  let endpoint = SimulatorLaunch.endpoint
   switch name {
   case "--live-revision":
-    guard let path = SimulatorLaunch.endpoint, path.lastPathComponent == "live.json" else {
+    guard let path = endpoint, path.lastPathComponent == "live.json" else {
       return nil
     }
     return path.path

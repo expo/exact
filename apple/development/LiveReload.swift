@@ -143,6 +143,10 @@ final class LiveDevReloader {
   func startIfConfigured(bundle: Bundle = .main) {
     guard pollTask == nil, let base = Self.serverBaseURL(from: bundle) else { return }
     NSLog("Exact live dev: listening to %@", base.absoluteString)
+    #if LINKED_LIVE
+      // A save can need this process before it has a revision to report.
+      report()
+    #endif
     pollTask = Task { @MainActor [weak self] in
       await self?.pollLoop(base: base)
     }

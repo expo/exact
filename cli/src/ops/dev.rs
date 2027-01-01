@@ -917,6 +917,8 @@ impl IosRunner {
         } else {
             bundle_digest(&bundle)
         };
+        // The app can have been started again from the Home Screen during the build.
+        self.report_live();
         let open = self.launched_pid.filter(|pid| pid_alive(*pid));
         // A test can have started the app again itself. A save that changes nothing leaves it alone.
         if candidate.is_none()

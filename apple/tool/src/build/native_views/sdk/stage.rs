@@ -336,12 +336,7 @@ pub(in crate::build::native_views) fn stage_frameworks(
         reject_if!(!binary.is_file() => "missing framework binary {}", binary.display());
         let mut dirs = vec![framework.clone()];
         while let Some(dir) = dirs.pop() {
-            let mut paths = fs::read_dir(&dir)?
-                .map(|entry| entry.map(|e| e.path()))
-                .collect::<std::io::Result<Vec<_>>>()?;
-            paths.sort();
-            for path in paths {
-                reject_if!(path.is_symlink() => "{} may not be a symlink", path.display());
+            for path in entries(&dir)? {
                 if path.is_dir() {
                     dirs.push(path);
                 } else {
