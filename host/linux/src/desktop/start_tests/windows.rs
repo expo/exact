@@ -1,0 +1,234 @@
+//! Two windows of an app with a native module and the clipboard.
+use super::*;
+use crate::providers::{Context, Fields, Json, Package, Sender as Values, Service};
+use exact_module_schema::{local, Target as Host};
+use std::collections::BTreeMap;
+use std::sync::{Arc, Mutex};
+
+const FEED: &str = r#"use watch, read from "local/feed"
+routes nav:
+  home "/"
+  note "/notes/:id"
+component App:
+  resource heard = watch(place=top(nav).name) as shape string else empty()
+  mutation asked as shape string then told
+  state answer = "nothing"
+  action told:
+    match asked:
+      some(v):
+        answer = v
+      none:
+        answer = "failed"
+  action ask:
+    send asked = read(word="tea")
+  action crash:
+    send asked = read(word="panic")
+  action copy:
+    copyText(heard)
+  action another:
+    openWindow(path("note", "1"), reuse=false)
+  view:
+    column:
+      text `hears ${heard}`
+      text `got ${answer}`
+      button "Ask" press=ask
+      button "Crash" press=crash
+      button "Copy" press=copy
+      button "Open" press=another
+"#;
+
+const MODULE: &str = "module:
+  stream watch(place: string): string lossless(8)
+  async read(word: string) -> string
+";
+
+/// The streams that are open, by the number of their provider.
+type Streams = Arc<Mutex<BTreeMap<u32, Values<Json>>>>;
+
+struct Feed(u32, Streams);
+
+impl Service for Feed {
+    fn invoke(&mut self, ctx: &Context, operation: &str, args: &Fields) -> Result<Json, String> {
+        if operation == "watch" {
+            let values = ctx.sender()?;
+            assert!(
+                values.send(format!("{} at {}", self.0, args["place"].as_str().unwrap()).into())
+            );
+            self.1.lock().unwrap().insert(self.0, values);
+            return Ok(Json::Null);
+        }
+        assert_ne!(args["word"], "panic", "this provider fails");
+        Ok(format!("{} {}", self.0, args["word"].as_str().unwrap()).into())
+    }
+}
+
+/// Ends the test after a panic, which would leave its windows running.
+struct End;
+
+impl Drop for End {
+    fn drop(&mut self) {
+        if std::thread::panicking() {
+            std::process::exit(1);
+        }
+    }
+}
+
+/// Presses "Copy" in the window and waits until the clipboard holds `text`.
+async fn copies(window: &Window, text: &str) {
+    focus(window).await;
+    button(window, "Copy").emit_clicked();
+    let end = Instant::now() + Duration::from_secs(20);
+    loop {
+        let copied = window.clipboard().read_text_future().await;
+        if copied.ok().flatten().as_deref() == Some(text) {
+            return;
+        }
+        assert!(Instant::now() < end, "{text} was not copied");
+        glib::timeout_future(Duration::from_millis(20)).await;
+    }
+}
+
+/// Each window names its provider's number, which is that of its place in the order of opening.
+async fn use_two_windows(streams: Streams) {
+    let send = |number: u32, text: &str| {
+        let sent = streams.lock().unwrap()[&number].send(format!("{number} {text}").into());
+        assert!(sent, "provider {number}");
+    };
+    let closed = |number: u32| streams.lock().unwrap()[&number].closed();
+    let has = |window: &Window, text: &str| label(window.upcast_ref(), text).map(|_| ());
+
+    let first = shown("hears 1 at home").await;
+    button(&first, "Open").emit_clicked();
+    let second = shown("hears 2 at note").await;
+    assert_ne!(first, second);
+    first.set_title(Some("Window 1"));
+    second.set_title(Some("Window 2"));
+
+    send(1, "one");
+    send(2, "two");
+    until("the first value", || has(&first, "hears 1 one")).await;
+    until("the second value", || has(&second, "hears 2 two")).await;
+    copies(&second, "2 two").await;
+    copies(&first, "1 one").await;
+
+    // A provider that fails answers no more calls of its window. The other one goes on.
+    button(&first, "Crash").emit_clicked();
+    until("the failure", || has(&first, "got failed")).await;
+    button(&second, "Ask").emit_clicked();
+    until("the answer", || has(&second, "got 2 tea")).await;
+    assert!(!closed(2));
+
+    first.close();
+    until("the end of the first stream", || closed(1).then_some(())).await;
+    until("one window", || {
+        (Window::list_toplevels().len() == 1).then_some(())
+    })
+    .await;
+    assert!(!closed(2));
+    send(2, "three");
+    until("a value after the close", || has(&second, "hears 2 three")).await;
+    copies(&second, "2 three").await;
+    second.close();
+}
+
+fn run_two_windows(root: &Path, source: &str, linked: api::providers::Linked) {
+    let write = |file: &str, text: &str| {
+        let path = root.join(file);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, text).unwrap();
+    };
+    write("modules/feed/linux/lib.rs", "// The test links its own.");
+    write("modules/feed/module.contract", MODULE);
+    write(
+        "app.json",
+        r#"{"app":{"id":"org.example.feed","name":"Feed"},"packages":["local/feed"],"grants":["clipboard.write"]}"#,
+    );
+    write("app.contract", source);
+    let plan = contract::compile_path(&root.join("app.contract")).unwrap();
+    let (bundle, release) = describe(root, &plan, linked);
+    let release = serde_json::to_vec(&release).unwrap();
+    let identity = Sha256::digest(&bundle).into();
+    let (app, plan) = api::providers::decode(&bundle, identity).unwrap();
+    let schema = local::load(root, "local/feed", Host::Linux).unwrap();
+    let schema = serde_json::to_vec(&schema).unwrap();
+
+    let streams = Streams::default();
+    let hand = use_two_windows(streams.clone());
+    let done = Rc::new(Cell::new(false));
+    let end = done.clone();
+    gtk4::init().unwrap();
+    glib::MainContext::default().spawn_local(async move {
+        let _end = End;
+        hand.await;
+        end.set(true);
+    });
+    let opened = Cell::new(0);
+    let linked = || {
+        let (number, streams) = (opened.get() + 1, streams.clone());
+        opened.set(number);
+        let open = move || Box::new(Feed(number, streams)) as Box<dyn Service>;
+        Ok(Linked {
+            release: &release,
+            packages: vec![Package::linked(&schema, open)?],
+            factories: &[],
+        })
+    };
+    provider_windows(app, plan, linked, Launch::default()).unwrap();
+    assert!(done.get());
+    assert_eq!(opened.get(), 2);
+}
+
+#[test]
+#[ignore = "requires a GTK display with xdotool"]
+fn seeded_each_window_of_an_app_has_its_own_module_and_clipboard() {
+    let name = "windows::seeded_each_window_of_an_app_has_its_own_module_and_clipboard";
+    if !alone_at(name, |_| ()) {
+        return;
+    }
+    let root = tempfile::tempdir().unwrap();
+    run_two_windows(root.path(), FEED, Default::default());
+}
+
+/// What the build makes of an app.ts whose `label` reads from the module.
+#[cfg(feature = "script")]
+const BUNDLE: &str = r#"
+let pending;
+export function label(word) {
+    return new Promise((resolve, reject) => {
+        pending = [resolve, reject];
+        __exact_turn_host("local/feed#read", JSON.stringify({ word }));
+    });
+}
+export function __exactLocalPump() {
+    const text = __exact_turn_host("poll", "");
+    if (!text) return false;
+    const [, kind, body] = /^\d+:(.)(.*)$/.exec(text);
+    kind === "+" ? pending[0](JSON.parse(body)) : pending[1](new Error(body));
+    return true;
+}
+"#;
+
+#[cfg(feature = "script")]
+#[test]
+#[ignore = "requires a GTK display with xdotool"]
+fn seeded_each_window_runs_an_app_ts_that_calls_its_own_module() {
+    let name = "windows::seeded_each_window_runs_an_app_ts_that_calls_its_own_module";
+    if !alone_at(name, |_| ()) {
+        return;
+    }
+    let root = tempfile::tempdir().unwrap();
+    let source = FEED
+        .replace("use watch, read from", "use watch from")
+        .replace("read(word=\"tea\")", "label(\"tea\")")
+        .replace("read(word=\"panic\")", "label(\"panic\")");
+    let text = r#"import { read } from "local/feed";
+export async function label(word: string): Promise<string> { return await read({ word }); }
+"#;
+    std::fs::write(root.path().join("app.ts"), text).unwrap();
+    let module = exact_js_ibex_compile::compile_module("app.ts", BUNDLE).unwrap();
+    let linked = api::providers::Linked {
+        module: Some(module.bytes),
+        ..Default::default()
+    };
+    run_two_windows(root.path(), &source, linked);
+}
