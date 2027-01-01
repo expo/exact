@@ -518,6 +518,19 @@ fn publish_public_sources() {
         )
     };
     let (number, number_paged) = (numbered(source), numbered(&paged));
+    let members = replace(
+        &number,
+        &[
+            (
+                "price([0 / 0]) when open",
+                "price(id == 0 ? some(0 / 0) : none) for id in (open ? [0, 1] : [])",
+            ),
+            (
+                r#"failed(cost) ? "No price" : `${cost}`"#,
+                r#"`${failed(cost)} ${cost.map(n => n.toString()).join(" ")}`"#,
+            ),
+        ],
+    );
     let number_pages = replace(
         &number_paged,
         &[(
@@ -546,6 +559,10 @@ fn publish_public_sources() {
         format!("{app}export async function access(): Promise<boolean> {{ return true; }}\n");
     let price = "export async function price(of: number[]) { return of.length; }\nexport async function costs(from: number) { return {next: null}; }\n";
     let (priced, priced_pages) = (format!("export async function lookup(id: string) {{ return {{title: `Browser ${{id}}`}}; }}\n{price}"), format!("{pages}{price}"));
+    let priced_members = priced.replace(
+        "of: number[]) { return of.length;",
+        "of: number | null) { return of ?? 9;",
+    );
     let stream = "import {titles} from \"local/link\";\nexport async function* lookup(id: string) { for await (const title of titles()) yield {title: `${title} ${id}`}; }\n";
     let manifest = include_str!("request-public/app.json");
     let linked = manifest.replacen('{', r#"{"packages":["local/link"],"#, 1);
@@ -571,6 +588,13 @@ fn publish_public_sources() {
             "public-numbered",
             &number,
             &priced,
+            manifest,
+            &["lookup", "price"],
+        ),
+        (
+            "public-numbered-members",
+            &members,
+            &priced_members,
             manifest,
             &["lookup", "price"],
         ),
@@ -630,6 +654,10 @@ fn publish_public_sources() {
                         "not in the map",
                     )),
                     (_, "access") => Ok(json!(true)),
+                    (_, "price") if name == "public-numbered-members" => {
+                        assert_eq!(ask.args[0], json!(null));
+                        Ok(json!(1))
+                    }
                     (_, "lookup") => Ok(json!({
                         "title": format!("Host {}", ask.args[0].as_str().unwrap()),
                         "next": "two",
