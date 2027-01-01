@@ -77,6 +77,11 @@ impl DialogWidgets {
         let hovered = Rc::<crossing::Crossing>::default();
         #[cfg(feature = "commands")]
         let trail = Rc::<contacts::Trail>::default();
+        // A press on them is in this dialog, also if the dialog itself does not hear it.
+        #[cfg(feature = "commands")]
+        for widget in [self.card.upcast_ref(), self.backdrop.upcast_ref()] {
+            contacts::show(widget, target, self.content.upcast_ref());
+        }
         // With `pointer-events="none"`, the pointer is only over what the dialog holds.
         let widgets: Vec<Widget> = match ignored {
             true => vec![self.popup.clone().upcast()],
@@ -99,6 +104,10 @@ impl DialogWidgets {
             #[cfg(feature = "context-menus")]
             if layers::asks_context(meta) {
                 layers::watch_context(widget, target, Some(self.content.upcast_ref()), false, tx);
+            }
+            #[cfg(feature = "commands")]
+            if meta.pointer.captures {
+                contacts::hear_early(widget, queue(), tx);
             }
             #[cfg(feature = "commands")]
             if meta.pointer.any() {
@@ -246,6 +255,8 @@ pub(super) struct Native {
     pub role: Role,
     /// The role that the author wrote.
     pub written: Role,
+    /// Whether it has an address, so Space does not press it.
+    addressed: bool,
     mouse_press: bool,
     asks_context: bool,
     pressed_state: bool,
@@ -271,9 +282,12 @@ pub(super) fn image(widget: &Widget) -> gdk::Paintable {
     gtk4::WidgetPaintable::new(Some(widget)).current_image()
 }
 
-/// The widget that a screen reader reads: the label of a paragraph, whose own text has its spacers,
+/// The widget that a screen reader reads: one that takes a press, the label of another paragraph, whose own text has its spacers,
 /// and the editor of a text area, which is in a scroller.
 pub(super) fn spoken(widget: &Widget) -> Widget {
+    if pressed(widget) {
+        return widget.clone();
+    }
     let text = || Some(inline::label(widget)?.clone().upcast());
     let field = editor(widget).map(|field| field.upcast());
     field.or_else(text).unwrap_or_else(|| widget.clone())
@@ -594,6 +608,8 @@ use content::replace_entry;
 pub(super) use content::{draw_input, mark_paint, replace_text};
 use crossing::watch_hover;
 pub(super) use fields::named;
+#[cfg(feature = "commands")]
+pub(super) use fields::target;
 #[cfg(feature = "context-menus")]
 pub(super) use fields::{around, name_around, node};
 pub(super) use fields::{editor, focused_node, keep_language, name_node, Editors};
@@ -679,6 +695,7 @@ impl Native {
         (self.kind != Kind::Text
             || self.widget.is::<inline::Paragraph>() == inline::needs_paragraph(c))
             && self.menu == c.menu
+            && self.addressed == c.meta.href.is_some()
             && self.mouse_press == c.meta.mouse_press
             && self.asks_context == layers::asks_context(&c.meta)
             && self.handle.as_ref().map(|m| &m.binding) == c.handle.as_ref().map(|h| &h.binding)
@@ -855,7 +872,9 @@ impl Native {
                 let text = label(gtk4::Align::Fill);
                 text.set_xalign(0.);
                 content::keep_measured(&text);
-                if inline::needs_paragraph(c) {
+                if c.presses_itself() {
+                    pressed::text(c, text, &tx, motion.clone())
+                } else if inline::needs_paragraph(c) {
                     inline::Paragraph::new(text, motion.clone()).upcast()
                 } else {
                     text.upcast()
@@ -870,7 +889,7 @@ impl Native {
             _ if c.group && !matches!(c.kind, Kind::Pressable | Kind::Button) => revealed
                 .unwrap_or_else(|| match spin::facts(c) {
                     Some(_) => spin::new(c, &tx),
-                    None if c.pressed_box() => pressed::new(c, &tx),
+                    None if c.presses_itself() => pressed::new(c, &tx),
                     None => mounts.group(c),
                 }),
             _ if c.symbol.is_some() && !matches!(c.kind, Kind::Pressable | Kind::Button) => {
@@ -918,6 +937,9 @@ impl Native {
                     true => acting::new(button),
                     false => button.upcast(),
                 };
+                if c.meta.href.is_some() {
+                    pressed::ignore_space(front(&widget));
+                }
                 if c.parent.is_some() && matches!(c.role, Role::Radio | Role::Tab) {
                     selection_keys(&widget);
                 }
@@ -942,6 +964,10 @@ impl Native {
                 false => named(widget.root()?.upcast_ref(), over),
             };
             watch_hover(&widget, hovered, pointer().queue.clone(), shown, motion);
+        }
+        #[cfg(feature = "commands")]
+        if c.meta.pointer.captures || c.around.as_ref().is_some_and(|around| around.captures) {
+            contacts::hear_early(&widget, &pointer().queue, &contacts);
         }
         #[cfg(feature = "commands")]
         if c.meta.pointer.any() {
@@ -1000,7 +1026,8 @@ impl Native {
         }
         fields::name_node(&widget, target);
         if let Some(role) = role(c).filter(|_| fresh) {
-            let text = inline::label(&widget).map(|text| text.upcast_ref());
+            let text = inline::label(&widget).filter(|_| !pressed(&widget));
+            let text = text.map(|text| text.upcast_ref());
             text.unwrap_or(&widget).set_accessible_role(role);
         }
         Ok(Self {
@@ -1030,6 +1057,7 @@ impl Native {
             rest: None,
             dataset: gesture_data(c).cloned(),
             kind: c.kind,
+            addressed: c.meta.href.is_some(),
             mouse_press: c.meta.mouse_press,
             asks_context: layers::asks_context(&c.meta),
             menu: c.menu.clone(),
@@ -1060,6 +1088,10 @@ impl Native {
         if let (Some(mount), Some(handle)) = (&self.handle, &c.handle) {
             mount.displayed.set((handle.height, handle.deliveries));
         }
+        if takes_focus(c) && (w.is::<Group>() || pressed(w)) {
+            w.set_focusable(!c.hidden);
+            w.set_focus_on_click(!c.meta.retain_focus);
+        }
         let content = self.content.and_downcast_ref::<Group>();
         content.inspect(|content| content.imp().single.set(false));
         if let Some(group) = w.downcast_ref::<Group>() {
@@ -1067,10 +1099,6 @@ impl Native {
             glass::apply(group, c);
             if !rows::plain(c) {
                 group.imp().bound.set(true);
-            }
-            if takes_focus(c) {
-                group.set_focusable(!c.hidden);
-                group.set_focus_on_click(!c.meta.retain_focus);
             }
             group.imp().passive.set(c.passive);
             group.imp().ignored.set(c.meta.pointer_ignored);
