@@ -319,7 +319,6 @@ final class SceneNativeViewContainer: ExactNativeView {
 
   func teardown(keepingDisplay: Bool = false) {
     retireWidgetBack(self)
-    retireBarSpace(self)
     retireNativeSlots(self)
     mount.teardown(keepingDisplay: keepingDisplay)
     lastMeasurement = (0, 0, nil)
@@ -621,4 +620,3 @@ extension SessionView {
 @inline(__always) private func refreshWidgetBack(_: some ExactNativeView) {}
 @inline(__always) private func retireWidgetBack(_: some ExactNativeView) {}
 @inline(__always) private func refreshBarSpace(_: some ExactNativeView) {}
-@inline(__always) private func retireBarSpace(_: some ExactNativeView) {}

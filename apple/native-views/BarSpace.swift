@@ -35,23 +35,30 @@ import UIKit
   func reserve(_ row: ExactSceneScrollPolicy) {
     guard let box else { return }
     let next = box.contentScrollView
-    if next !== scroll {
+    if next !== scroll || (next == nil && !insets.isEmpty) {
       release()
       scroll = next
       if let next { adopt(next) }
     }
     watchPlace(of: next, in: box)
     let wanted = (content: CGFloat(row.content_bottom), track: CGFloat(row.vertical_bottom))
-    guard wanted != share, let next else { return }
+    guard let next,
+      wanted != share || next.contentInset.bottom != content.written
+        || next.verticalScrollIndicatorInsets.bottom != track.written
+    else { return }
     share = wanted
     write(next, followingEnd: Self.restsAtEnd(next))
   }
 
   func release() {
     insets = []
-    guard let scroll, share != (0, 0) else { return }
+    places = []
+    path = []
     share = (0, 0)
-    write(scroll, followingEnd: Self.restsAtEnd(scroll))
+    if let scroll {
+      self.scroll = nil
+      write(scroll, followingEnd: Self.restsAtEnd(scroll))
+    }
   }
 
   private func adopt(_ scroll: UIScrollView) {
@@ -59,22 +66,31 @@ import UIKit
     track = Edge(scroll.verticalScrollIndicatorInsets.bottom)
     // UIKit moves a list at its end when an inset shrinks, so read the place before the change.
     insets = [
-      scroll.observe(\.contentInset, options: .prior) { [weak self] _, change in
-        let isPrior = change.isPrior
-        MainActor.assumeIsolated { self?.moduleWrites(isPrior) }
+      scroll.observe(\.contentInset, options: [.prior, .old]) { [weak self] _, change in
+        let (prior, old) = (change.isPrior, change.oldValue)
+        MainActor.assumeIsolated { self?.moduleWrites(prior, oldContent: old) }
       },
-      scroll.observe(\.verticalScrollIndicatorInsets, options: .prior) { [weak self] _, change in
-        let isPrior = change.isPrior
-        MainActor.assumeIsolated { self?.moduleWrites(isPrior) }
+      scroll.observe(\.verticalScrollIndicatorInsets, options: [.prior, .old]) {
+        [weak self] _, change in
+        let (prior, old) = (change.isPrior, change.oldValue)
+        MainActor.assumeIsolated { self?.moduleWrites(prior, oldTrack: old) }
       },
     ]
   }
 
-  private func moduleWrites(_ isPrior: Bool) {
+  private func moduleWrites(
+    _ isPrior: Bool, oldContent: UIEdgeInsets? = nil, oldTrack: UIEdgeInsets? = nil
+  ) {
     guard !writing, let scroll else { return }
     if isPrior {
       followsEnd = Self.restsAtEnd(scroll)
     } else {
+      // UIKit reports even an identical assignment. A change to another edge,
+      // however, copies the current bottom including our share.
+      if oldContent == scroll.contentInset { content.own = scroll.contentInset.bottom }
+      if oldTrack == scroll.verticalScrollIndicatorInsets {
+        track.own = scroll.verticalScrollIndicatorInsets.bottom
+      }
       write(scroll, followingEnd: followsEnd)
     }
   }
@@ -108,18 +124,31 @@ import UIKit
 
   /// UIKit does not tell the container when a module exchanges a view further down.
   private func watchPlace(of scroll: UIScrollView?, in box: SceneNativeViewContainer) {
-    var views: [UIView] = []
-    var parent = scroll.map(\.superview) ?? box.subviews.first
-    while let view = parent, view !== box {
-      views.append(view)
-      parent = view.superview
+    var views: [UIView] = [box]
+    if let scroll {
+      var parent = scroll.superview
+      while let view = parent, view !== box {
+        views.append(view)
+        parent = view.superview
+      }
+    } else {
+      // Until the module nominates a scroll view, any wrapper can gain it.
+      guard path.isEmpty else { return }
+      var index = 0
+      while index < views.count {
+        views.append(contentsOf: views[index].subviews)
+        index += 1
+      }
     }
     let next = (views + [scroll].compactMap { $0 }).map(ObjectIdentifier.init)
     guard next != path else { return }
     path = next
     places = views.map {
       $0.layer.observe(\.sublayers) { [weak self] _, _ in
-        MainActor.assumeIsolated { self?.box?.setNeedsLayout() }
+        MainActor.assumeIsolated {
+          if self?.scroll == nil { self?.path = [] }
+          self?.box?.setNeedsLayout()
+        }
       }
     }
     if let scroll {
@@ -144,8 +173,8 @@ import UIKit
   space.reserve(row)
 }
 
-@MainActor func retireBarSpace(_ box: SceneNativeViewContainer) {
-  guard let space = barSpace(box) else { return }
+@MainActor func retireBarSpace(_ parent: UIView) {
+  guard let box = parent as? SceneNativeViewContainer, let space = barSpace(box) else { return }
   space.release()
   objc_setAssociatedObject(box, BarSpace.key, nil, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
 }

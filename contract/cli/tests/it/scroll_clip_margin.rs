@@ -196,5 +196,15 @@ component App:
             .replace("results-table id=\"results\"", "results-table id=\"rows\"")
             .replace("elsewhere", "results");
         assert!(refusal(&apart, "macos", mapped).is_none());
+        let nested = source
+            .replace(
+                "          if table:",
+                "          scroll id=\"results\" flex=1\n          column navigationKey=\"2\":",
+            )
+            .replace(
+                "          else:\n            scroll id=\"results\" flex=1\n",
+                "",
+            );
+        assert!(refusal(&nested, "macos", mapped).is_none());
     }
 }

@@ -571,7 +571,7 @@ component App:
 }
 
 #[test]
-fn bar_space_links_only_for_a_bottom_bar_and_a_native_view_with_an_id() {
+fn bar_space_links_only_when_a_bar_can_name_a_native_view() {
     use crate::build::{core_product::Selected, BuildAction};
     let app = tempfile::tempdir().unwrap();
     let dir = app.path();
@@ -589,6 +589,7 @@ fn bar_space_links_only_for_a_bottom_bar_and_a_native_view_with_an_id() {
   view:
     column position="relative" height=200:
       sample-panel {id} flex=1
+      scroll id="other" flex=1
       row position="absolute" bottom=0 height=40 {bar}
 "#
         );
@@ -602,6 +603,14 @@ fn bar_space_links_only_for_a_bottom_bar_and_a_native_view_with_an_id() {
     let bar = r##"-exact-scroll-content-inset="bottom #rows""##;
     assert!(links(r#"id="rows""#, bar));
     assert!(links("id=name", bar));
+    assert!(links(
+        r#"id="rows""#,
+        r##"-exact-scroll-content-inset=(name == "rows" ? "bottom #rows" : "bottom #other")"##
+    ));
+    assert!(!links(
+        r#"id="rows""#,
+        r##"-exact-scroll-content-inset="bottom #other""##
+    ));
     assert!(!links(r#"id="rows""#, ""));
     assert!(!links("", bar));
 }
