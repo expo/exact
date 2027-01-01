@@ -64,12 +64,38 @@ component Note(id: string, filter: string):
       text `${count}` testId="count"
 "#;
 
+/// The windows after the sign-in belong to the person who signed in.
+const MAIL: &str = r#"routes nav:
+  inbox "/" Inbox:
+    when signedIn else redirect login
+  login "/login" Login
+component App:
+  state signedIn = true persist
+  action leave:
+    signedIn = false
+    nav = reset(nav, "/login")
+  view:
+    column:
+      button "Sign out" press=leave testId="leave"
+      outlet
+component Login:
+  view:
+    text "0" testId="count"
+component Inbox:
+  action another:
+    openWindow(path("inbox"), reuse=false)
+  view:
+    column:
+      button "New window" press=another testId="another"
+      text "1" testId="count"
+"#;
+
 /// What `exact build windows` packs, and the program that the first page admits.
 struct Packed(Vec<u8>, Runner, Program);
 
 impl Packed {
-    fn new() -> Self {
-        let plan = contract::compile(NOTES).unwrap();
+    fn new(source: &str) -> Self {
+        let plan = contract::compile(source).unwrap();
         let app = App {
             id: "org.exact.notes".into(),
             ..Default::default()
@@ -184,8 +210,8 @@ struct Desktop {
 
 impl Desktop {
     /// The desktop has room for `limit` windows in all.
-    fn open(limit: u64) -> Self {
-        let packed = Packed::new();
+    fn open(source: &str, limit: u64) -> Self {
+        let packed = Packed::new(source);
         let inputs = Inputs::default();
         let (tx, shown) = mpsc::channel();
         let (end, done) = mpsc::channel();
@@ -231,7 +257,7 @@ impl Desktop {
     }
     /// The launch of the app and its first page.
     fn launched(limit: u64) -> Self {
-        let desktop = Self::open(limit);
+        let desktop = Self::open(NOTES, limit);
         desktop.see(Shown::Opened(1, 0, "/".into()));
         desktop.page(1, "/", 0);
         desktop
@@ -306,6 +332,33 @@ fn a_window_that_cannot_open_leaves_the_others() {
     desktop.press(1, "add");
     desktop.page(1, "/", 1);
     desktop.press(1, "done");
+    desktop.see(Shown::Closed(1));
+    desktop.ends();
+}
+
+#[test]
+fn a_sign_out_closes_the_other_windows() {
+    let desktop = Desktop::open(MAIL, 2);
+    desktop.see(Shown::Opened(1, 0, "/".into()));
+    desktop.page(1, "/", 1);
+    desktop.press(1, "another");
+    desktop.see(Shown::Opened(2, 1, "/".into()));
+    desktop.page(2, "/", 1);
+    desktop.press(1, "leave");
+    // The shared setting can show the second window its sign-in page before it closes.
+    let login = |id| Shown::Page(id, "/login".into(), Some("0".into()));
+    let (mut signed_out, mut closed) = (false, false);
+    while !(signed_out && closed) {
+        match desktop.shown.recv_timeout(WAIT).unwrap() {
+            shown if shown == login(1) => signed_out = true,
+            shown if shown == login(2) => assert!(!closed),
+            shown => {
+                assert_eq!(shown, Shown::Closed(2));
+                closed = true;
+            }
+        }
+    }
+    desktop.windows.lock().unwrap().take().unwrap().close();
     desktop.see(Shown::Closed(1));
     desktop.ends();
 }

@@ -122,7 +122,10 @@ fn run(
             app_code.run_headless(source)?;
             Ok(())
         }
-        (_, Runner::Plain) => open(plan, app, (), dev),
+        (_, Runner::Plain) => {
+            drop(package);
+            open(plan, app, (), dev)
+        }
         #[cfg(feature = "standard")]
         _ => {
             let mut page = _page;
@@ -169,10 +172,11 @@ fn run(
             // A test drives one window, which stops where the page opens another.
             let several = exact_windows::app_windows::uses(&plan);
             if several && !cfg!(feature = "authored-tests") {
-                // A program that runs from a click goes on as one that the person opened.
-                let request = if dev { Request::Dev } else { Request::Open };
-                return open_all(plan, app, page, dev, || Ok(load(request)?.2));
+                // Only the first window answers a click or `exact dev`, and returns to its last page.
+                return open_all(plan, app, page, dev, || Ok(load(Request::Open)?.2));
             }
+            // The page has its own copies of what it shows.
+            drop(package);
             open(plan, app, page, dev)
         }
         #[cfg(not(feature = "standard"))]
