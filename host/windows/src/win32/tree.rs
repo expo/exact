@@ -3,7 +3,7 @@
 //! Every call here arrives on the window's thread. An action goes through the
 //! window's queue, as a press does.
 use super::{Message, Port, Sender, Targets};
-use crate::tree::{Action, Element, Id, Kind, Movement, Scroll, Tree, Watch};
+use crate::tree::{Action, Element, Id, Kind, Movement, Place, Scroll, Tree, Watch};
 use exact_scene::state;
 use std::{cell::RefCell, ptr::null_mut, sync::Arc};
 use windows::Win32::{
@@ -26,6 +26,13 @@ use windows_sys::Win32::{
 };
 
 const UPDATED: u32 = WM_APP + 43;
+
+/// What UI Automation calls each part of the place of a tree item.
+const PLACE: [(UIA_PROPERTY_ID, fn(Place) -> u32); 3] = [
+    (UIA_LevelPropertyId, |place| place.level),
+    (UIA_PositionInSetPropertyId, |place| place.position),
+    (UIA_SizeOfSetPropertyId, |place| place.size),
+];
 
 pub(crate) fn changed(window: usize) {
     unsafe { PostMessageW(window as _, UPDATED, 0, 0) };
@@ -1191,6 +1198,15 @@ fn raise(root: &ComObject<Root>, active: bool, listening: bool) {
             let (from, to) = (on(p, state::EXPANDED), on(e, state::EXPANDED));
             let property = UIA_ExpandCollapseExpandCollapseStatePropertyId;
             turned(property, fold(from), fold(to));
+        }
+        // An item can change its branch and stay the same element, as when a box starts to be a group.
+        for (property, part) in PLACE {
+            let (from, to) = (p.place.map(part), e.place.map(part));
+            if from != to {
+                let number =
+                    |n: Option<u32>| n.map_or_else(VARIANT::default, |n| (n as i32).into());
+                turned(property, number(from), number(to));
+            }
         }
         let (from, to) = (orientation(p), orientation(e));
         if from != to {

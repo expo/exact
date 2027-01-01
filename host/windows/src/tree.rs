@@ -597,12 +597,13 @@ fn build<C: Sources>(
         }
         let mut inside = parent;
         // A heading or control speaks for its contents, but a tree item does not speak for the
-        // items in it. A control inside another takes its own presses, and a part with its own
+        // items in it. A control inside another takes its own input, and a part with its own
         // tabindex takes the focus, so a reader needs an element for each.
+        let reach = flag::PRESSABLE | flag::EDITABLE | flag::FOCUSABLE;
         part = part.filter(|&speaker| !read_apart(speaker, scene.role(node)));
         let place = places.get(&node).filter(|_| {
             part.is_none()
-                || item.node.flags & (flag::PRESSABLE | flag::EDITABLE) != 0
+                || item.node.flags & reach != 0
                 || host.text_action(node)
                 || companion.node(node).is_some_and(|m| m.tab_index.is_some())
         });
@@ -658,7 +659,6 @@ fn build<C: Sources>(
             }
             let flags = item.node.flags;
             let usable = host.usable(node);
-            let reach = flag::PRESSABLE | flag::EDITABLE | flag::FOCUSABLE;
             let mut description = String::new();
             if cfg!(feature = "controls") && SceneKind::of(item.node.kind) == Some(SceneKind::File)
             {

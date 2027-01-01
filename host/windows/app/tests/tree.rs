@@ -1146,6 +1146,7 @@ fn seeded_controls_inside_a_control_are_elements_of_their_own() {
       row role="button" aria-label="Album" press=press height=40:
         text "Album"
         input aria-label="Note" width=80 height=30
+        input type="range" value=40 aria-label="Volume" width=80 height=30
       column role="grid" aria-label="Names":
         row role="row" aria-selected=(n == 101) press=press height=40:
           text "Ada" role="gridcell" aria-selected=(n == 304) press=inner
@@ -1162,6 +1163,7 @@ fn seeded_controls_inside_a_control_are_elements_of_their_own() {
             (Kind::Button, "Share"),
             (Kind::Button, "Album"),
             (field, "Note"),
+            (Kind::Slider, "Volume"),
             (Kind::Group, "Names"),
             (Kind::GridRow, "Ada Lind"),
             (Kind::Cell, "Ada"),
@@ -1238,4 +1240,38 @@ fn seeded_an_item_of_a_tree_has_a_level_and_a_position() {
     act(&mut display, &watch, "Folder", Action::Press);
     all.drain(1..3);
     assert_eq!(places(&watch.tree()), all);
+}
+
+#[test]
+fn seeded_an_item_that_changes_its_branch_has_a_new_place() {
+    let mut display = open(
+        r#"component App:
+  state grouped = true
+  action turn:
+    grouped = !grouped
+  view:
+    column role="tree" aria-label="Files":
+      column role=(grouped ? "group" : "none"):
+        button "Notes" role="treeitem" press=turn
+      button "Plans" role="treeitem" press=turn
+"#,
+    );
+    let watch = read(&mut display);
+    let before = watch.tree();
+    act(&mut display, &watch, "Notes", Action::Press);
+    let after = watch.tree();
+    let places = |tree: &Tree| {
+        ["Notes", "Plans"].map(|name| {
+            let place = named(tree, name).place.unwrap();
+            [place.level, place.position, place.size]
+        })
+    };
+    assert_eq!(places(&before), [[2, 1, 1], [1, 1, 1]]);
+    assert_eq!(places(&after), [[1, 1, 2], [1, 2, 2]]);
+    // The elements stay, so the change of each place is all that a client can hear of.
+    for e in &before.items[1..] {
+        assert!(after.changed(&before, e.id));
+    }
+    let ids = |tree: &Tree| tree.items.iter().map(|e| e.id).collect::<Vec<_>>();
+    assert_eq!(ids(&after), ids(&before));
 }
