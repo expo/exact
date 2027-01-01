@@ -504,7 +504,7 @@ fn jar_provides_coroutines(jar: &Path) -> bool {
 }
 
 struct PreparedJvmInputs {
-    all_sources: Vec<PathBuf>,
+    all_sources: crate::kotlin_scope::Sources,
     compile_cp: String,
     extra_flags: Vec<String>,
     runtime_jars: Vec<PathBuf>,
@@ -742,7 +742,7 @@ impl Package<'_> {
             None,
         )?;
         let check_jar = out_dir.join("check.jar");
-        let mut kt_sources = prepared.all_sources;
+        let mut kt_sources = prepared.all_sources.paths.clone();
         kt_sources.push(entry_kt);
         let extra_refs: Vec<&str> = prepared.extra_flags.iter().map(String::as_str).collect();
         run_kotlinc_jvm(
@@ -753,6 +753,7 @@ impl Package<'_> {
             &kt_sources,
             "check app.kt",
         )
+        .map_err(|e| prepared.all_sources.diagnostic(e))
     }
 
     pub(crate) fn build_kotlin(
@@ -805,7 +806,7 @@ impl Package<'_> {
             None,
         )?;
         let app_jar = out_dir.join("app.jar");
-        let mut kt_sources = prepared.all_sources;
+        let mut kt_sources = prepared.all_sources.paths.clone();
         kt_sources.push(entry_kt);
         let extra_refs: Vec<&str> = prepared.extra_flags.iter().map(String::as_str).collect();
         run_kotlinc_jvm(
@@ -815,7 +816,8 @@ impl Package<'_> {
             &app_jar,
             &kt_sources,
             "compile app.kt",
-        )?;
+        )
+        .map_err(|e| prepared.all_sources.diagnostic(e))?;
 
         // Stage JARs, ProGuard rules, and AAR JNI `.so` files cleanly into `$work/kotlin/`
         // (clearing stale files from earlier builds so removed dependencies add zero bytes, P9).
@@ -1071,17 +1073,14 @@ impl Package<'_> {
         }
         let libs = lib_parts.join(CP_SEP);
         let mut compile = kotlinc_wasm(&tools, &libs, &app_klib_dir, "exact_app_code");
+        let scoped = crate::kotlin_scope::sources(self.app, &out_dir, &all_sources)?;
         compile
             .arg("-nopack")
             .args(&plugin_flags)
             .args(&cfg.flags)
-            .args(crate::kotlin_scope::sources(
-                self.app,
-                &out_dir,
-                &all_sources,
-            )?)
+            .args(&scoped.paths)
             .arg(&entry_path);
-        run(compile, "compile app.kt")?;
+        run(compile, "compile app.kt").map_err(|e| scoped.diagnostic(e))?;
 
         // Link with standardized Wasm exception handling (supported in Chrome and WebKit).
         let mut link = kotlinc_wasm(&tools, &libs, &out_dir, "exact_app_code");
@@ -1417,7 +1416,7 @@ impl KotlinDevCompiler {
             parts.push(flag.clone());
         }
         parts.push(types_kt.display().to_string());
-        for s in &prepared.all_sources {
+        for s in &prepared.all_sources.paths {
             parts.push(s.display().to_string());
         }
         parts.push(entry_kt.display().to_string());
@@ -1435,7 +1434,7 @@ impl KotlinDevCompiler {
                 }
                 Ok((dex, prepared.watch_files))
             }
-            WorkerOutcome::CompileError(err) => Err(err),
+            WorkerOutcome::CompileError(err) => Err(prepared.all_sources.diagnostic(err)),
             WorkerOutcome::Crashed(err) => Err(format!("compile app.kt:\n{err}")),
         }
     }

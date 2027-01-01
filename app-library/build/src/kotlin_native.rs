@@ -823,16 +823,13 @@ impl Package<'_> {
         for k in &deps.klibs {
             cmd.arg("-l").arg(k);
         }
+        let scoped = crate::kotlin_scope::sources(self.app, &out_dir, &all_sources)?;
         cmd.args(&cfg.flags)
             .arg("-o")
             .arg(&check_klib)
-            .args(crate::kotlin_scope::sources(
-                self.app,
-                &out_dir,
-                &all_sources,
-            )?)
+            .args(&scoped.paths)
             .arg(&entry_kt);
-        run(cmd, "check app.kt (Kotlin/Native)")
+        run(cmd, "check app.kt (Kotlin/Native)").map_err(|e| scoped.diagnostic(e))
     }
 
     /// Compiles `app.kt` with Kotlin/Native 2.5.0 into either a static archive (`StaticLib`) or
@@ -970,14 +967,11 @@ impl Package<'_> {
         for k in &deps.klibs {
             cmd.arg("-l").arg(k);
         }
+        let scoped = crate::kotlin_scope::sources(self.app, &out_dir, &all_sources)?;
         cmd.args(&cfg.flags)
             .arg("-o")
             .arg(&kn_base)
-            .args(crate::kotlin_scope::sources(
-                self.app,
-                &out_dir,
-                &all_sources,
-            )?)
+            .args(&scoped.paths)
             .arg(&entry_kt);
         if let Some(worker) = worker {
             let args: Vec<_> = cmd
@@ -988,9 +982,10 @@ impl Package<'_> {
                 Some(jvm) => jvm,
                 slot => slot.insert(Worker::spawn(self.work, &tools)?),
             };
-            jvm.exec_in_worker(&args, self.work, &tools)?;
+            jvm.exec_in_worker(&args, self.work, &tools)
+                .map_err(|e| scoped.diagnostic(e))?;
         } else {
-            run(cmd, "compile app.kt (Kotlin/Native)")?;
+            run(cmd, "compile app.kt (Kotlin/Native)").map_err(|e| scoped.diagnostic(e))?;
         }
 
         // 2. Compile generated C11 ABI wrapper (`exact_kotlin_native_entry.o`).

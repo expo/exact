@@ -23,15 +23,37 @@ pub(super) fn generated(app: &Path, source: String) -> String {
     }
 }
 
-pub(super) fn sources(
-    app: &Path,
-    work: &Path,
-    sources: &[PathBuf],
-) -> Result<Vec<PathBuf>, String> {
+pub(super) struct Sources {
+    pub paths: Vec<PathBuf>,
+    originals: Vec<PathBuf>,
+}
+
+impl Sources {
+    pub fn diagnostic(&self, mut message: String) -> String {
+        let cwd = std::env::current_dir().ok();
+        for (copy, file) in self.paths.iter().zip(&self.originals) {
+            let original = file.to_string_lossy();
+            let path = copy.to_string_lossy();
+            message = message.replace(path.as_ref(), &original);
+            let portable = path.replace('\\', "/");
+            message = message.replace(&portable, &original);
+            message = message.replace(&portable.replace(' ', "%20"), &original);
+            if let Some(relative) = cwd.as_ref().and_then(|dir| copy.strip_prefix(dir).ok()) {
+                message = message.replace(relative.to_string_lossy().as_ref(), &original);
+            }
+        }
+        message
+    }
+}
+
+pub(super) fn sources(app: &Path, work: &Path, sources: &[PathBuf]) -> Result<Sources, String> {
     let Some(package) = namespace(app) else {
-        return Ok(sources.to_vec());
+        return Ok(Sources {
+            paths: sources.to_vec(),
+            originals: Vec::new(),
+        });
     };
-    sources
+    let paths = sources
         .iter()
         .enumerate()
         .map(|(i, file)| {
@@ -42,7 +64,11 @@ pub(super) fn sources(
             write_changed(&dest, &rewrite(&package, &text))?;
             Ok(dest)
         })
-        .collect()
+        .collect::<Result<_, String>>()?;
+    Ok(Sources {
+        paths,
+        originals: sources.to_vec(),
+    })
 }
 
 fn rewrite(package: &str, source: &str) -> String {
@@ -78,7 +104,7 @@ fn rewrite(package: &str, source: &str) -> String {
         }
     }
     if !code[start..].trim_start().starts_with("package ") {
-        output.insert_str(start, &format!("package {package}\n"));
+        output.insert_str(start, &format!("package {package}; "));
     }
     output
 }
@@ -96,7 +122,7 @@ mod tests {
         );
         assert_eq!(
             rewrite("exact.module.local.deck", &source),
-            format!("{header}package exact.module.local.deck\nimport exact.app.*\nimport exact.module.local.deck.types.Card\nimport exact.module.local.deck.packages.*\n{body}")
+            format!("{header}package exact.module.local.deck; import exact.app.*\nimport exact.module.local.deck.types.Card\nimport exact.module.local.deck.packages.*\n{body}")
         );
     }
 }
