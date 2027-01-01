@@ -213,7 +213,8 @@ returns `{ destroy, navigate, url }`. It accepts these options:
   the app mounts in the page's own DOM, with styles under `@scope` and a prefix
   on each ID. Write SVG references such as `fill="url(#ink)"` and `use href="#mark"`
   with the IDs from your drawing. Each mount resolves them to its own gradient
-  and shape, even when the app changes them. Each mount also keeps its own
+  and shape, even when the app changes them. An ID that the app does not have means
+  an element of the page around it. Each mount also keeps its own
   styles, `keyframes` and `anchor-name`s. The prefix changes with each mount,
   so the page should find an element by its `data-testid` or text. The name of
   an animation in the page, as in `event.animationName`, has a digest after the

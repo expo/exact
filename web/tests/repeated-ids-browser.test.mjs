@@ -387,6 +387,8 @@ const drawingApp = `component App:
           @media (min-width: 600px):
             stroke="url(#wash)"
         use href=(other ? "#bar" : "#mark")
+        circle r=9 fill="url(#page)"
+        use href="#page"
 `;
 
 // Styles that the publisher moves from the elements to the sheet of the app.
@@ -424,6 +426,9 @@ for (const engine of ['chromium', 'firefox', 'webkit']) {
       await second.getByRole('button').click();
       expect(await drawing(second)).toEqual(['wash', 'wash', 'bar', 20]);
       expect(await drawing(page.locator('#a'))).toEqual(['ink', 'wash', 'mark', 10]);
+      // The drawing does not hold `page`, so its references mean an element of the page around it.
+      expect(await second.evaluate(root => [getComputedStyle(root.querySelector('circle')).fill,
+        root.querySelector('use:last-of-type').getAttribute('href')])).toEqual(['url("#page")', '#page']);
     });
   }, 30000);
 

@@ -688,15 +688,20 @@ function __faces(doc,signal){{\n\
     let external = crate::routes::external_guard(plan, "a");
     // A style can change every frame. Only a new subtree or a change to an id or an
     // IDREF needs the tree walk. A row's URL can be quoted to protect its key.
+    // A name that the mount does not hold means an element of the host page.
     let svg = crate::svg_refs::local_references(plan);
     let drawing = crate::control_emission::pick(
         svg,
-        r##"const __drawing=el=>{
+        r##"const __named=id=>r.querySelector('#'+CSS.escape(instId+'-'+id))?instId+'-'+id:id;
+const __drawing=el=>{
   const href=el.ownerSVGElement&&el.getAttribute('href');
-  if(href?.startsWith('#')&&!href.startsWith('#'+instId+'-'))el.setAttribute('href','#'+instPrefix(href.slice(1)));
+  if(href?.startsWith('#')){
+    const next='#'+__named(href.slice(1));
+    if(next!==href)el.setAttribute('href',next);
+  }
   const css=el.getAttribute('style');
   if(css?.includes('url(')){
-    const next=css.replace(/url\(\s*["']?#/g,(start,i)=>css.startsWith(instId+'-',i+start.length)?start:start+instId+'-');
+    const next=css.replace(/(url\(\s*["']?#)([^\s"')]+)/g,(_,start,id)=>start+__named(id));
     if(next!==css)el.setAttribute('style',next);
   }
 };
