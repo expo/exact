@@ -151,3 +151,67 @@ component Frame(wide: bool):
     assert!(!typed.contains("(.when "), "{typed}");
     assert_eq!(typed.matches("\"label\"").count(), 1);
 }
+
+const EXCLUDED_BUTTON: &str = r#"component App:
+  state n = 0
+  action tap(e):
+    n = e.detail
+  view:
+    column:
+      Control(show=true, act=tap):
+        text "Go"
+component Control(show: bool, act: action):
+  slot
+  view:
+    if show:
+      link href="/help":
+        children
+    else:
+      button press=act:
+        children
+"#;
+
+#[test]
+fn an_excluded_button_can_still_supply_an_actions_event_type() {
+    contract::compile(EXCLUDED_BUTTON).unwrap();
+}
+
+#[test]
+fn an_excluded_button_still_needs_a_row_for_a_list_action() {
+    let source = EXCLUDED_BUTTON
+        .replace("tap(e)", "tap(e: ListActionEvent)")
+        .replace("e.detail", "e.keys.length")
+        .replace("act: action", "act: action(ListActionEvent)");
+    let error = contract::compile(&source).unwrap_err();
+    assert_eq!(
+        (error.id.as_str(), error.span.line),
+        ("lower-handler-type", 16)
+    );
+}
+
+#[test]
+fn an_excluded_link_is_not_a_description_list_group() {
+    let source = r#"component App:
+  view:
+    dl:
+      Control(linked=false):
+        dt:
+          text "Term"
+        dd:
+          text "Description"
+component Control(linked: bool):
+  slot
+  view:
+    if linked:
+      link href="/help":
+        children
+    else:
+      view:
+        children
+"#;
+    let error = contract::compile(source).unwrap_err();
+    assert_eq!(
+        (error.id.as_str(), error.span.line),
+        ("lower-dl-content", 13)
+    );
+}

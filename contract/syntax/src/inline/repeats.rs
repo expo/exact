@@ -21,7 +21,7 @@ pub(super) type Draws = RefCell<BTreeMap<Option<String>, Rc<Drawn>>>;
 /// What an expansion reads of the place where it draws a fill.
 #[derive(PartialEq)]
 pub(super) struct Place {
-    flags: [bool; 11],
+    flags: [bool; 12],
     /// The outlet arm around it, and whether the fill is directly in it.
     visit: Option<(String, u32, usize, bool)>,
     /// The owner of what the fill declares, if a request shares that owner.
@@ -119,6 +119,7 @@ impl Ctx<'_> {
         Place {
             flags: [
                 self.in_element,
+                self.box_parent,
                 self.popover_child,
                 self.first_root,
                 self.tabs,

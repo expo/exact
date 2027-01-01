@@ -766,6 +766,7 @@ fn expand_once<'a>(
         thunks_left_out: false,
         popover_child: false,
         in_element: false,
+        box_parent: false,
         reach: std::cell::OnceCell::new(),
         errors: routes::restoration_errors(file),
         missing_injects: HashMap::new(),
@@ -1000,6 +1001,8 @@ struct Ctx<'a> {
     popover_child: bool,
     /// Whether the current site is a child of an element of the same component and region arm.
     in_element: bool,
+    /// The nearest element accepts any simple slot wrapper, even across a call or fill.
+    box_parent: bool,
     reach: std::cell::OnceCell<arms::Reach<'a>>,
     /// Every instantiation so far, the root first (LLP 1035.005 D3).
     instances: Vec<Instance>,

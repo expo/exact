@@ -84,10 +84,8 @@ pub fn settled(cond: &Expr) -> Option<bool> {
                 (Expr::Bool(a, _), Expr::Bool(b, _)) => a == b,
                 (Expr::None(_), Expr::None(_)) => true,
                 (Expr::Some(value, _), Expr::None(_)) | (Expr::None(_), Expr::Some(value, _))
-                    if matches!(
-                        untyped(value),
-                        Expr::Str(..) | Expr::Number(..) | Expr::Bool(..)
-                    ) =>
+                    if matches!(untyped(value), Expr::Str(..) | Expr::Bool(..))
+                        || untyped(value).numeric_literal().is_some() =>
                 {
                     false
                 }
@@ -234,6 +232,38 @@ pub(super) fn wraps_twice(then: &[Node], otherwise: &[Node], c: &Component) -> b
     wraps(then, c) && wraps(otherwise, c)
 }
 
+/// The chosen element goes through normal checks. The other one must have
+/// no work left for handler inference, row binding or URL admission.
+fn can_omit(node: &Node, c: &Component, subst: &mut Subst<'_, Expr>, file: &File) -> bool {
+    let Node::Element { tag, attrs, .. } = node else {
+        return false;
+    };
+    match (tag.as_str(), attrs.as_slice()) {
+        ("button", [press]) => {
+            let Expr::Ident(name, _) = &press.value else {
+                return false;
+            };
+            matches!(visible_prop(c, name, &[]).and_then(|p| p.ty.as_ref()),
+                Some(TypeExpr::Action(Some(params), _)) if params.is_empty())
+        }
+        ("link", [href]) => {
+            if file.routes.is_some() {
+                return false;
+            }
+            let value = subst_expr(&href.value, subst);
+            let path = match untyped(&value) {
+                Expr::Match { subject, none, .. } if matches!(untyped(subject), Expr::None(_)) => {
+                    none.as_ref()
+                }
+                other => other,
+            };
+            matches!(path, Expr::Str(s, _) if s.strip_prefix('/').is_some_and(|rest|
+                !rest.starts_with(['/', '\\']) && !rest.chars().any(char::is_control)))
+        }
+        _ => true,
+    }
+}
+
 impl Ctx<'_> {
     /// A forwarded slot still belongs to the call that supplied it. Keep the
     /// region if it could own anything declared along that path.
@@ -297,12 +327,16 @@ pub(super) fn wrapper<'n>(
     }
     let name = &ctx.instances[ctx.instance as usize].component;
     let index = ctx.component_index[name.as_str()];
-    let simple = ctx.site_depth > 0 && wraps_twice(then, otherwise, &ctx.file.components[index]);
+    let component = &ctx.file.components[index];
+    let simple = ctx.box_parent && wraps_twice(then, otherwise, component);
     if !simple && ctx.progress_at == usize::MAX {
         return (node, None);
     }
     let selected = settled(&subst_expr(cond, subst)).filter(|_| settled(cond).is_none());
-    let pick = selected.filter(|_| simple);
+    let pick = selected.filter(|&taken| {
+        let excluded = if taken { otherwise } else { then };
+        simple && can_omit(&excluded[0], component, subst, ctx.file)
+    });
     if ctx.progress_at != usize::MAX {
         ctx.count_branch(
             index,

@@ -250,6 +250,20 @@ pub(super) fn inline_element(
     ctx.row_blocked |= made.virtualized;
     let virtual_panel = ctx.virtual_panel;
     ctx.virtual_panel |= made.tabpanel && made.virtualized;
+    let box_parent = ctx.box_parent;
+    ctx.box_parent = matches!(
+        tag,
+        "view"
+            | "column"
+            | "row"
+            | "main"
+            | "section"
+            | "header"
+            | "footer"
+            | "nav"
+            | "article"
+            | "aside"
+    );
     // @ref LLP 1075.003 §9.14 — a tab panel's contents are made
     // when its tab is first selected: they are one arm, which
     // owns child state unless a root request or timer needs it.
@@ -269,6 +283,7 @@ pub(super) fn inline_element(
         ctx.in_element = in_element;
         children
     };
+    ctx.box_parent = box_parent;
     ctx.virtual_panel = virtual_panel;
     ctx.row_blocked = blocked;
     ctx.popover_child = popover;
@@ -564,7 +579,10 @@ pub(super) fn inline_compiled_use(
         Vec::new()
     } else {
         let before = ctx.lifted_work();
+        // The retained body determines the parent of this fill.
+        let box_parent = std::mem::take(&mut ctx.box_parent);
         let fill = inline_children(children, 0, subst, ctx);
+        ctx.box_parent = box_parent;
         ctx.check_fill(name, span, before);
         fill
     };

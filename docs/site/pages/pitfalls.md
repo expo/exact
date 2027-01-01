@@ -667,7 +667,9 @@ component Control(href: string?, onPress: action()):
         children
 ```
 
-A value from state can require both arms. The compiler also expands both when it needs to check more of the view, such as a second component beside `children`. Look for `branches` on the line with `fills`. Each entry names the wrapper, points to its `if` and counts its `callers`. The `settled` count tells you how many calls supply values that decide the condition. The `kept` count tells you how many still expanded both arms in this pass. A call can count in both groups. If callers already know which control they need, two components with one `children` each can save those copies. Keep the branch when the control needs to change at runtime.
+A value from state can require both arms. The compiler also expands both when it needs to check a handler's event type, a link destination, the enclosing element's rules or a second component beside `children`.
+
+When each arm of an `if` draws the unnamed slot once with `children`, look for `branches` on the line with `fills`. It lists the branches that still make the most copies. Each entry names the wrapper, points to its `if` and counts its `callers`. The `settled` count tells you how many calls supply values that decide the condition. The `kept` count tells you how many still expanded both arms in this pass. A call can count in both groups. If callers already know which control they need, two components with one `children` each can save those copies. Keep the branch when the control needs to change at runtime.
 
 For other constant branches, the compiler checks both arms first. At `prune` it releases the full view and action bodies before expanding the chosen arm. A second `lower` after `prune` builds the smaller candidate. An error in the other arm still stops the build.
 

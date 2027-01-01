@@ -339,6 +339,7 @@ fn a_forwarded_literal_picks_the_control_before_drawing_its_children() {
     for (ty, yes, no, cond) in [
         ("bool", "true", "false", "value"),
         ("number", "0", "1", "value == 0"),
+        ("number?", "some(-1)", "none", "value != none"),
         ("string?", "some(\"/help\")", "none", "value != none"),
         ("string?", "none", "some(\"/help\")", "none == value"),
     ] {
@@ -394,5 +395,27 @@ fn a_settled_wrapper_keeps_the_owner_but_only_one_copy_of_state() {
         };
         assert!(then.is_empty() && otherwise.len() == 1);
         assert_eq!(view.instances.len(), 3);
+    }
+}
+
+#[test]
+fn a_fill_in_a_box_and_a_description_list_checks_the_second_parent() {
+    let source = page("      Pair(a=wide)\n        Two(a=true)\n          text \"item\"\n")
+        + "component Pair(a: bool)
+  slot
+  view
+    if a
+      row
+        children
+    else
+      dl
+        children
+";
+    for (view, errors) in expand(&source) {
+        assert!(errors.is_empty(), "{errors:?}");
+        let conditions = crate::Node::walk(&view.root.view)
+            .filter(|n| matches!(n, crate::Node::When { .. }))
+            .count();
+        assert_eq!(conditions, 2);
     }
 }
