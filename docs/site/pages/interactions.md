@@ -575,7 +575,9 @@ For an iOS page menu, give the menu an ID that nothing else on the page has. The
 
 On iOS and macOS, put one image before the label. Use a symbol such as `image "symbol:star"` or a bundled picture such as `image "assets/mark.png" alt="Work"`. The menu fits the picture to the size of a symbol and keeps its colors and proportions. The same rule applies to context menus, menus opened from an iOS bar and the rows of a Mac status menu or menu bar submenu.
 
-Use a fixed path under `assets/` or choose between fixed paths, as in `image (work ? "assets/work.png" : "assets/home.png")`. Native menu rows cannot fetch network pictures. iOS refuses them. On macOS a page button opens a popover instead, and native context and bar menus omit the picture.
+Use a fixed path under `assets/` or choose between fixed paths, as in `image (work ? "assets/work.png" : "assets/home.png")`. A fixed path shows the same picture in light and dark appearances.
+
+Native menu rows cannot fetch network pictures. iOS refuses a network URL. On macOS, if a row names a network URL or the bundled file is missing, a page button opens a popover instead. Context menus, status menus and menu bar submenus keep the row but omit its picture.
 
 Give an image that adds meaning an `alt` name. The item’s accessible name includes it before the text and subtitle. Write `alt=""` for decoration. An `aria-label` on the item replaces the whole name.
 

@@ -126,11 +126,13 @@ fn only_a_picture_in_a_menu_links_the_thumbnail_reader() {
     picked = true
   view:
     column:
-      image "assets/banner.png"
+      button "Info" popovertarget="panel"
+      column id="panel" popover="auto":
+        image "assets/banner.png" alt=""
       button "Open" popovertarget="more"
       column id="more" popover="auto" role="menu":
         button press=pick popovertarget="more" popovertargetaction="hide":
-          image {image}
+          image {image} alt=""
           text "Choose"
 "#
         ))

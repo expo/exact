@@ -416,6 +416,12 @@ pub(super) const MUTATIONS: &[Mutation] = &[
         failure: "wrong menu picture size or rendering mode",
     },
     Mutation {
+        file: "LinkFixture.swift",
+        anchor: "traitCollection.displayScale != previous?.displayScale",
+        replacement: "!$active && traitCollection.displayScale != previous?.displayScale",
+        failure: "a picture kept the old display scale",
+    },
+    Mutation {
         file: "MenuSymbol.swift",
         anchor: "traits.userInterfaceStyle.rawValue",
         replacement: "$active ? 0 : traits.userInterfaceStyle.rawValue",

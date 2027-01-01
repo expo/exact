@@ -663,8 +663,8 @@ final class SessionView: UIView {
     super.traitCollectionDidChange(previous)
     refreshBodyFonts()
     let colourChanged = traitCollection.hasDifferentColorAppearance(comparedTo: previous)
-    if colourChanged {
-      scheduleHatchAppearanceRefresh(self)
+    if colourChanged { scheduleHatchAppearanceRefresh(self) }
+    if colourChanged || traitCollection.displayScale != previous?.displayScale {
       refreshButtonMenus(self)
     }
     #if APPEARANCE

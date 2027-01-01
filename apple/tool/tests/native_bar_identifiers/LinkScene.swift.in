@@ -185,6 +185,9 @@ final class Snapshot {
 }
 @MainActor
 final class SessionView: UIView {
+  // Trait callback
+  func refreshBodyFonts() {}
+  func refreshImages() {}
   var snapshot: Snapshot?
   var layers: [UInt32: CALayer] = [:]
   var recyclePool: AnyObject?
@@ -226,6 +229,9 @@ final class SessionView: UIView {
   }
 }
 
+@MainActor func scheduleHatchAppearanceRefresh(_: SessionView) {}
+@MainActor func refreshButtonMetrics(_: SessionView) {}
+@MainActor func refreshRowRasterTraits(_: SessionView) {}
 @MainActor func materialMountTargetHook(_ host: SessionView, _ view: UIView) -> UIView { host.glass ?? view }
 @MainActor func boxEdgeContent(_ view: UIView) -> UIView { view.subviews.first { $0.tag == 77 } ?? view }
 

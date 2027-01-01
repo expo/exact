@@ -1198,6 +1198,7 @@ fn llp_1258_002_dev_host_hardening_and_release_dsym_contracts_hold() {
     assert!(select_rs.contains("appkit_host: true from true,"));
     let (_, key) = dev_rs.split_once("pub fn dev_host_cache_key(").unwrap();
     assert!(key.contains("url-result/URLPolicy.swift"));
+    assert!(key.contains("scene/MenuPicture.swift"));
     assert!(dev_rs.contains("fs::copy(&template_exec"));
     assert!(dev_rs.contains("codesign failed on dev host"));
     assert!(package_rs.contains("pub fn package_dmg("));

@@ -14,6 +14,11 @@ fn link_menu_tracks_the_opening_and_live_submenu() {
 pub(super) fn link_menu() -> Probe {
     let dir = tempfile::tempdir().unwrap();
     let fixture = dir.path().join("LinkFixture.swift");
+    let applier = include_str!("../../../swift/Applier.swift");
+    let start = applier
+        .find("override func traitCollectionDidChange(")
+        .unwrap();
+    let callback = applier[start..].split_once("\n  }").unwrap().0;
     fs::write(
         &fixture,
         concat!("\n", include_str!("LinkScene.swift.in"), "\n", r#"@main enum Test {
@@ -539,8 +544,15 @@ pub(super) fn link_menu() -> Probe {
     (scene.symbol, scene.alternative) = ("assets/mark.png", "Mark")
     host.overrideUserInterfaceStyle = .light
     host.updateTraitsIfNeeded()
+    host.traitOverrides.displayScale = 2
+    host.updateTraitsIfNeeded()
     let openPictures = OpenMenu(host, button, button)
     let light = UIMenu(children: openPictures.items)
+    var visible = light
+    let update = class_getInstanceMethod(
+      UIContextMenuInteraction.self, #selector(UIContextMenuInteraction.updateVisibleMenu(_:)))!
+    let stand: @convention(block) (AnyObject, (UIMenu) -> UIMenu) -> Void = { visible = $1(visible) }
+    let restoreUpdate = method_setImplementation(update, imp_implementationWithBlock(stand))
     for style in [UIUserInterfaceStyle.light, .dark] {
       host.overrideUserInterfaceStyle = style
       host.updateTraitsIfNeeded()
@@ -552,16 +564,23 @@ pub(super) fn link_menu() -> Probe {
         check(requestsImage(row), "wrong request for the menu image")
       }
     }
-    let dark = openPictures.refresh(host, light)
+    let dark = visible
     check(dark !== light, "a picture kept the old appearance")
-    let marked = (dark.children.first as! UIMenu).children.first as! UIAction
+    let before = (dark.children.first as! UIMenu).children.first as! UIAction
+    host.traitOverrides.displayScale = 1
+    host.updateTraitsIfNeeded()
+    method_setImplementation(update, restoreUpdate)
+    let marked = (visible.children.first as! UIMenu).children.first as! UIAction
+    check(before.image?.cgImage?.width == 40 && marked.image?.cgImage?.width == 20
+          && marked.image?.size == before.image?.size, "a picture kept the old display scale")
     scene.symbol = "assets/other.png"
-    let newPictures = openPictures.refresh(host, dark)
+    let newPictures = openPictures.refresh(host, visible)
     let changed = (newPictures.children.first as! UIMenu).children.first as! UIAction
     check(changed.image != nil && changed.image?.pngData() != marked.image?.pngData(),
           "an open menu kept its old picture")
     UIButton(primaryAction: marked).sendActions(for: .primaryActionTriggered)
     check(host.presses.isEmpty, "a changed picture dispatched its old choice")
+    host.traitOverrides.remove(UITraitDisplayScale.self)
     host.overrideUserInterfaceStyle = .unspecified
     host.updateTraitsIfNeeded()
     scene.hidden = [14]
@@ -1188,7 +1207,7 @@ pub(super) fn link_menu() -> Probe {
     print("Link menu passed")
   }
 }
-"#),
+"#).replace("// Trait callback", &format!("{callback}\n  }}")),
     )
     .unwrap();
     let swift = repo_root().join("apple/swift");
