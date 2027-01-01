@@ -582,7 +582,10 @@ impl Lowerer<'_> {
                 (_, Some(text)) => vec![text],
                 (Expr::Bool(b, _), None) => vec![b.to_string()],
                 (Expr::Call(name, args, _), None) => {
-                    if let Some(calls) = self.chosen_calls(name, args, names) {
+                    if let Some(calls) = self
+                        .chosen_calls(name, args)
+                        .or_else(|| self.template_call(name, args, names))
+                    {
                         for (text, span) in calls {
                             check(&text, span)?;
                         }
@@ -615,9 +618,9 @@ impl Lowerer<'_> {
 
     /// Fold each result of one argument separately. Choices in distinct arguments can
     /// depend on the same condition, so their Cartesian product would invent results.
-    fn chosen_calls(&self, name: &str, args: &[Expr], names: bool) -> Option<Vec<(String, Span)>> {
+    fn chosen_calls(&self, name: &str, args: &[Expr]) -> Option<Vec<(String, Span)>> {
         let lookup = |name: &str| self.fns.get(name).copied();
-        let (decl, body) = lookup(name)?;
+        lookup(name)?;
         let mut choices = args.iter().enumerate().filter(|(_, arg)| {
             style_results(arg)
                 .next()
@@ -632,16 +635,20 @@ impl Lowerer<'_> {
                     crate::keyframes::computed_string(&call, &|name| self.fns.get(name).copied())?;
                 Some((text, result.span()))
             };
-            if let Some(texts) = style_results(arg).map(call).collect::<Option<Vec<_>>>() {
-                return Some(texts);
-            }
-        }
-        if names {
-            if let Expr::Template(parts, _) = body {
-                return self.animation_template(parts, body.span(), Some((decl, args)));
-            }
+            return style_results(arg).map(call).collect();
         }
         None
+    }
+
+    fn template_call(&self, name: &str, args: &[Expr], enter: bool) -> Option<Vec<(String, Span)>> {
+        if !enter {
+            return None;
+        }
+        let (decl, body) = self.fns.get(name).copied()?;
+        let Expr::Template(parts, _) = body else {
+            return None;
+        };
+        self.animation_template(parts, body.span(), Some((decl, args)))
     }
 
     /// Keep the complete words around a run-time time or easing. A hole inside a name
@@ -674,9 +681,12 @@ impl Lowerer<'_> {
                 Expr::Call(name, args, at) => {
                     // Enter a helper from the style, but never follow a cycle
                     // through another helper body.
-                    crate::keyframes::computed_string(e, &|key| self.fns.get(key).copied())
-                        .map(|text| vec![(text, *at)])
-                        .or_else(|| self.chosen_calls(name, args, bindings.is_none()))
+                    self.chosen_calls(name, args)
+                        .or_else(|| {
+                            crate::keyframes::computed_string(e, &|key| self.fns.get(key).copied())
+                                .map(|text| vec![(text, *at)])
+                        })
+                        .or_else(|| self.template_call(name, args, bindings.is_none()))
                 }
                 _ => style_results(e)
                     .map(|result| {
@@ -709,17 +719,16 @@ impl Lowerer<'_> {
                 }
                 continue;
             };
-            // A complete time cannot supply a name. Keep one time without
-            // replacing the name's source span or multiplying the choices.
+            // A complete time cannot supply a name. Zero works as either
+            // duration or delay, even when a choice is negative.
             if suffix == Some("")
                 && starts_word()
                 && choices
                     .iter()
-                    .all(|(word, _)| exact_motion::word::time(word).is_some())
+                    .all(|(word, _)| exact_motion::word::time(word.trim()).is_some())
             {
-                let (time, _) = choices.first()?;
                 for (s, _) in &mut out {
-                    s.push_str(time);
+                    s.push_str("0s");
                 }
                 continue;
             }

@@ -980,6 +980,26 @@ fn style_values_start_or_are_refused_at_the_value() {
             missing(),
         ),
         (
+            r#"animation=`${timed(true ? "breathe" : "pulse")} linear ${seconds}s`"#,
+            missing(),
+        ),
+        (
+            r#"animation=`${timed(true ? "pulse" : "breathe")} linear ${seconds}s`"#,
+            missing(),
+        ),
+        (
+            r#"animation=withTime(on ? "breathe" : "pulse", slow ? "-1s" : "1s")"#,
+            missing(),
+        ),
+        (
+            r#"animation=withTime(on ? "breathe" : "pulse", slow ? " 2s " : "1s")"#,
+            missing(),
+        ),
+        (
+            r#"display="grid" grid-template-columns="calc(33.33% - 1px) 1fr""#,
+            Web("cannot combine"),
+        ),
+        (
             r#"display="grid" grid-template-columns="calc(33.33% + 1px) 1fr""#,
             Web("one percentage or one pixel length"),
         ),

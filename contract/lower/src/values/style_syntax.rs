@@ -353,7 +353,7 @@ pub(super) fn check_grid_percentages(
         let Problem::Precision(n) = problem else {
             return super::err(
                 "lower-attr-value",
-                format!("Native grid tracks cannot add pixels and a percentage in `{name}` (`{text}`). Use one percentage or one pixel length for that track, such as `33.33%` or `120px`."),
+                format!("Native grid tracks cannot combine pixels and a percentage in `{name}` (`{text}`). Use one percentage or one pixel length for that track, such as `33.33%` or `120px`."),
                 span,
             );
         };
