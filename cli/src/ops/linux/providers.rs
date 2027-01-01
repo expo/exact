@@ -196,14 +196,18 @@ impl Sources {
                 "exact_linux::providers::Package::login_item(include_bytes!(\"login.json\"), {id:?}, {name:?})?,\n",
             ));
         }
+        let mut service = "reminders".to_owned();
+        if self.timed {
+            service.push_str(".with_times((), exact_linux::providers::schedule::LocalTime)");
+        }
+        if self.permission {
+            service.push_str(".with_permission(exact_linux::providers::allowed)");
+        }
         if reminders {
-            packages.push_str("reminders");
-            if self.timed {
-                packages.push_str(".with_times((), exact_linux::providers::schedule::LocalTime)");
-            }
-            if self.permission {
-                packages.push_str(".with_permission(exact_linux::providers::allowed)");
-            }
+            packages.push_str(match self.windows {
+                true => "reminders.package()",
+                false => &service,
+            });
             packages.push(',');
         }
         for name in &self.stage.packages {
@@ -227,6 +231,11 @@ impl Sources {
     )"#
         );
         let run = if reminders {
+            // The windows post and withdraw through one service.
+            let run = match self.windows {
+                true => format!("{{\n    let reminders = {service}.shared();\n    {run}\n}}"),
+                false => run,
+            };
             format!(
                 r#"exact_linux::providers::Package::with_reminders(include_bytes!("reminders.json"), |reminders| {run})"#
             )
@@ -446,6 +455,14 @@ opt-level = 2
 panic = "unwind"
 strip = true
 "#;
+
+/// The program that a build makes for the app.
+#[cfg(test)]
+pub(super) fn main(root: &Path, app: &api::App, plan: &Plan) -> String {
+    let (mut sources, _) = Sources::verified(root, plan, app).unwrap();
+    sources.main(b"");
+    String::from_utf8(sources.stage.files["src/main.rs"].clone()).unwrap()
+}
 
 #[test]
 fn seeded_linux_reminder_binds_the_installed_sdk_source() {
@@ -688,9 +705,7 @@ fn an_app_with_modules_or_the_clipboard_links_the_commands_that_it_uses() {
         let main = |source: &str| {
             write("app.contract", source);
             let (app, plan, _) = super::compile(root, false, None).unwrap();
-            let (mut sources, _) = Sources::verified(root, &plan, &app).unwrap();
-            sources.main(b"");
-            String::from_utf8(sources.stage.files["src/main.rs"].clone()).unwrap()
+            self::main(root, &app, &plan)
         };
         let view = "  view:\n    button \"Go\" press=go\n";
         let several = main(&format!("{head}component Reader:\n{opens}{view}"));

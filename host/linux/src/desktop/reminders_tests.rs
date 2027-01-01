@@ -304,14 +304,14 @@ fn seeded_an_action_waits_for_the_focus_that_the_desktop_gives() {
             token: None,
         };
         let (input, actions) = std::sync::mpsc::channel();
-        let listener = receiver.listen(&window, input);
+        let hearing = Clicks::new(receiver).join(&window, input);
         let start = std::time::Instant::now();
         while actions.try_recv().is_err() {
             assert!(start.elapsed() < 5 * FOCUS, "no action");
             context.iteration(false);
         }
         assert_eq!(window.is_active(), !refused);
-        listener.abort();
+        drop(hearing);
         window.destroy();
     }
 }
