@@ -30,6 +30,9 @@ impl SwiftHooks {
         sources: &mut Vec<std::path::PathBuf>,
         header: &mut String,
     ) {
+        if self.resident || self.linked_live {
+            *header += "void exact_live_scroll_pairs(const void *, const void *, void *, void (*)(void *, uint32_t, uint32_t));\n";
+        }
         sources.swift(self.linked_live || saves, "development/SimulatorLaunch");
         if self.linked_live {
             sources.swift(true, "development/LiveReload");
@@ -216,20 +219,6 @@ extension FocusGroup {
             DeliveryHooks::Account { script } => script,
             DeliveryHooks::View | DeliveryHooks::Origin => self.ibex_carrier,
         }
-    }
-
-    pub(in crate::build) fn link_script_sources(
-        &self,
-        dir: &std::path::Path,
-        registry: &mut String,
-    ) -> Result<(), String> {
-        let native = if self.app_code {
-            crate::build::app_code::sources(dir)?.join(" ")
-        } else {
-            String::new()
-        };
-        writeln!(registry, "private let deliveryNativeSources = {native:?}").unwrap();
-        Ok(())
     }
 
     pub(super) fn emit_host_hooks(&self, out: &mut String) {
@@ -639,6 +628,7 @@ func withTabHints(_ host: SessionView, _ scene: Snapshot, _ update: ((UInt32) ->
             self.delivery == DeliveryHooks::Origin && !self.account_windows => [ORIGIN_DELIVERY_HOOKS];
             self.delivery == DeliveryHooks::Origin && self.account_windows => [SCENE_DELIVERY_HOOKS];
             matches!(self.delivery, DeliveryHooks::Account { .. }) => [account_delivery_hooks()];
+            self.delivery != DeliveryHooks::None && self.release_pictures => [include_str!("../../../delivery/swift/Pictures.swift")];
             delivery_vectors => [PLAN_FILE_HOOKS];
         }
         if let Some(hooks) = &self.auth {
@@ -669,9 +659,10 @@ func withTabHints(_ host: SessionView, _ scene: Snapshot, _ update: ((UInt32) ->
             library_http && !library_transfers,
             crate::build::LIBRARY_TRANSFERS_STUB,
         );
-        out.when(
+        crate::build::http_links::background_session_delegate(
+            out,
             library_transfers,
-            crate::build::LIBRARY_TRANSFERS_APP_DELEGATE,
+            self.module_background_sessions,
         );
         out.when(
             library_transfers,

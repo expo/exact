@@ -340,21 +340,64 @@ fn an_account_actor_accepts_separate_compiled_sources_and_refuses_direct_calls()
     assert!(account.is_some());
     let check = || crate::admit::check_build_plan(&plan, dir, &map, true, true, true);
     check().unwrap();
-    fs::write(
-        script,
-        "import { best } from 'exact:app';\nexport function score(): number { return best() }",
-    )
-    .unwrap();
-    let error = check().unwrap_err();
-    let reason = &error[0].message;
-    assert!(
-        reason.contains("exact:app") && reason.contains("Contract"),
-        "{reason}"
-    );
+    for (module, binding, expression) in [
+        ("exact:app", "best", "best()"),
+        ("exact:table", "table", "table.Note([]).length"),
+    ] {
+        fs::write(
+            &script,
+            format!("import {{ {binding} }} from '{module}';\nexport function score(): number {{ return {expression} }}"),
+        ).unwrap();
+        let error = check().unwrap_err();
+        let reason = &error[0].message;
+        assert!(
+            reason.contains(module) && reason.contains("Contract"),
+            "{reason}"
+        );
+    }
 }
 
 #[test]
-fn a_collection_refuses_the_update_manifest_before_linking() {
+fn an_account_library_with_a_stream_has_no_window_worker() {
+    let app = account_app("controls");
+    let dir = app.path();
+    let entry = dir.join("app.contract");
+    let source = fs::read_to_string(&entry)
+        .unwrap()
+        .replace(
+            "  resource wall",
+            "  resource label = title() as shape string\n  resource wall",
+        )
+        .replace(r#"text "Alerts""#, "text label");
+    fs::write(&entry, source).unwrap();
+    fs::write(
+        dir.join("app.cpp"),
+        r#"#include "exact_types.hpp"
+struct Rooms {
+    exact::Task<std::string> title() { co_return "Room"; }
+    exact::Task<void> ticks(exact::EveryStream<double> out) { co_await out.send(1.0); }
+};
+EXACT_EXPORT(Rooms, title, ticks);
+"#,
+    )
+    .unwrap();
+    let compiled = contract::compile_path_collection_mapped(&entry).unwrap();
+    crate::admit::admit_collection(&compiled).unwrap();
+    let presented = compile_presented_app(dir, None, true).unwrap();
+    let mut config = MacosAppConfig::load(dir).unwrap();
+    let manifest = contract::Manifest::read(dir).unwrap();
+    let selected = select_session(&presented, &mut config, true, dir, &manifest.json);
+    assert!(selected.account.is_some() && selected.archive_plan.app_code);
+    assert!(!emit_links(&selected).0.contains("calls_pump_frame("));
+    let sources = host_sources(&selected, dir, false);
+    assert!(!sources
+        .iter()
+        .any(|p| p.ends_with("StreamFramePacer.swift")));
+    assert!(!sources.iter().any(|p| p.ends_with("LibraryServices.swift")));
+}
+
+#[test]
+fn a_collection_refuses_a_malformed_update_manifest_before_linking() {
     let app = login_notes();
     let dir = app.path();
     fs::write(dir.join("delivery.json"), "{}").unwrap();
@@ -363,7 +406,10 @@ fn a_collection_refuses_the_update_manifest_before_linking() {
     let error = crate::admit::check_macos_product(&plan, dir, Some(&map), true, false, true, true)
         .unwrap_err();
     let message = &error[0].message;
-    assert!(message.contains("Remove delivery.json"), "{message}");
+    assert!(
+        message.contains("fix the signed root or delivery.json fields"),
+        "{message}"
+    );
     let build = compile_presented_app(dir, None, true).err().unwrap();
     assert!(build.to_string().contains(message), "{build}");
 }
