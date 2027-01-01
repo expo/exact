@@ -1,10 +1,12 @@
 //! The requests of a page that the game of a Linux window answers: `loadModel` and `unloadModel`
 //! (LLP 1183.007 L6), and `requestPermission("accelerometer", …)`.
 use super::api;
+use exact_plan::{bytecode::instructions_of, Opcode, Plan, StrId, PERMISSION_SEND};
+use exact_plan_analysis::page::skips_command;
 use std::path::Path;
 
 /// Refuses a call that no game of the window can answer.
-pub(super) fn check(root: &Path, plan: &exact_plan::Plan) -> Result<(), String> {
+pub(super) fn check(root: &Path, plan: &Plan) -> Result<(), String> {
     let game = || api::provided(&contract::Manifest::read(root)?.json);
     exact_plan_analysis::arguments::model_call(plan, "linux", |call, canvas| {
         if canvas != "world" {
@@ -19,11 +21,23 @@ pub(super) fn check(root: &Path, plan: &exact_plan::Plan) -> Result<(), String> 
             "{call} needs a Linux game with places for models, and an app's own game has none on Linux. Name \"exact-game-animated-preview\" alone under worlds in app.json, as \"world\", or leave {call} out of the Linux entry."
         ))
     })?;
-    let mut names = plan.sources.iter().map(|source| plan.str(source.name));
-    if names.any(|name| name == exact_plan::PERMISSION_SEND) && game()?.is_none() {
+    if asks_for_motion(plan) && game()?.is_none() {
         return Err("On Linux an app's own game has no motion sensor to ask for. Leave requestPermission(\"accelerometer\", …) out of the Linux entry.".into());
     }
     Ok(())
+}
+
+/// Whether an action sends `requestPermission("accelerometer", …)` on Linux.
+fn asks_for_motion(plan: &Plan) -> bool {
+    plan.actions.iter().any(|action| {
+        let ops = instructions_of(plan.code_at(action.body)).flatten();
+        let ops: Vec<_> = ops.collect();
+        ops.iter().enumerate().any(|(at, op)| {
+            op.op == Opcode::Send
+                && plan.str(StrId(op.args[1] as u32)) == PERMISSION_SEND
+                && !skips_command(plan, &ops, at, "linux")
+        })
+    })
 }
 
 #[cfg(test)]
@@ -96,6 +110,18 @@ component App:
             fs::write(app.path().join("app.contract"), page).unwrap();
             let why = compile(app.path(), false, None).map(drop).unwrap_err();
             assert!(why.contains("no motion sensor to ask for"), "{why}");
+        }
+        // The first plan has no such call. The second has one that Linux never reaches.
+        for read in ["", " else empty()"] {
+            let page = format!(
+                "type Page = {{ platform: string }}\ncomponent App:\n  resource page = exactPage() as shape Page{read}"
+            );
+            let guarded = alone.replace("component App:", &page).replace(
+                "    send answer",
+                "    if page.platform != \"linux\":\n      send answer",
+            );
+            fs::write(app.path().join("app.contract"), guarded).unwrap();
+            compile(app.path(), false, None).map(drop).unwrap();
         }
     }
 }

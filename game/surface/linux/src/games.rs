@@ -101,12 +101,17 @@ impl Playing {
     pub fn input(&mut self, at: HostTime, input: surface::Input<'_>) {
         let event = match input {
             surface::Input::Pointer(pointer) => {
+                // A side button is none of the three below.
+                if pointer.button > 2 {
+                    return;
+                }
                 let phase = match pointer.phase {
                     Phase::Down => PointerPhase::Down,
-                    Phase::Move | Phase::Hover => PointerPhase::Move,
+                    Phase::Move => PointerPhase::Move,
                     Phase::Up => PointerPhase::Up,
                     Phase::Cancel => PointerPhase::Cancel,
-                    Phase::Leave => return,
+                    // A game hears only a pointer that is down.
+                    Phase::Hover | Phase::Leave => return,
                 };
                 let down = phase == PointerPhase::Down;
                 let moves = phase == PointerPhase::Move;

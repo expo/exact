@@ -19,7 +19,8 @@ pub(super) struct Surfaces {
 }
 
 impl Surfaces {
-    /// `games` says whether the host draws the games of `worlds`.
+    /// `games` says whether the host draws the games of `worlds`. Such a host links only the rows
+    /// that a canvas of `plan` names.
     pub(super) fn new(
         map: &contract::SourceMap,
         plan: &exact_plan::Plan,
@@ -31,6 +32,14 @@ impl Surfaces {
         rows.retain(|_, row| games || row.contains("::"));
         if let Some(why) = shared::canvas_refusals(plan, &rows).into_iter().next() {
             return Err(why);
+        }
+        if games {
+            let mounted = plan.surfaces.iter();
+            rows.retain(|name, _| {
+                mounted
+                    .clone()
+                    .any(|surface| plan.str(surface.name) == name)
+            });
         }
         Ok(Self {
             rows,

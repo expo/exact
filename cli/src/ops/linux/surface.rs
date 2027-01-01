@@ -32,3 +32,37 @@ impl Library {
         Ok(read)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::super::compile;
+    use std::fs;
+
+    /// The rows that the build links for a page whose canvas `arena` has this guard.
+    fn linked(guard: &str) -> Vec<String> {
+        let app = tempfile::tempdir().unwrap();
+        let manifest = r#"{"app": {"id": "org.example.game", "name": "Game"},
+            "surfaces": {"meter": "meter::Meter"}, "worlds": {"arena": "my-game", "attic": "other-game"}}"#;
+        fs::write(app.path().join("app.json"), manifest).unwrap();
+        let page = format!(
+            r#"type Page = {{ platform: string }}
+component App:
+  resource page = exactPage() as shape Page
+  view:
+    column:
+      canvas surface=meter() width=100 height=40
+      if {guard}:
+        canvas surface=arena() width=100 height=40
+"#
+        );
+        fs::write(app.path().join("app.contract"), page).unwrap();
+        let (_, _, extras) = compile(app.path(), false, None).unwrap();
+        extras.surfaces.unwrap().rows.into_keys().collect()
+    }
+
+    #[test]
+    fn a_build_links_only_the_games_that_linux_mounts() {
+        assert_eq!(linked(r#"page.platform != "linux""#), ["meter"]);
+        assert_eq!(linked(r#"page.platform != "web""#), ["arena", "meter"]);
+    }
+}

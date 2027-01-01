@@ -19,6 +19,7 @@ from pathlib import Path
 
 import pyatspi as spi
 from Xlib import X, display
+from Xlib.ext import damage
 
 from desktop_test import interaction, request_close, until
 
@@ -353,6 +354,23 @@ class Shown:
         x, y, w, h = self.bounds(name)
         return self.display.screen().root.get_image(x, y, w, h, X.ZPixmap, 0xFFFFFF).data
 
+    def paints(self, seconds):
+        """How often the window is painted in this time, also with the pixels that it has."""
+        def reports():
+            self.display.sync()
+            events = [self.display.next_event() for _ in range(self.display.pending_events())]
+            return sum(e.type == self.display.extension_event.DamageNotify for e in events)
+
+        self.display.damage_query_version()
+        window = self.display.create_resource_object("window", int(self.window))
+        watch = window.damage_create(damage.DamageReportRawRectangles)
+        # The first report is of the window as it is.
+        reports()
+        time.sleep(seconds)
+        count = reports()
+        self.display.damage_destroy(watch)
+        return count
+
     def pixel(self, x, y):
         root = self.display.screen().root
         blue, green, red = root.get_image(x, y, 1, 1, X.ZPixmap, 0xFFFFFF).data[:3]
@@ -665,19 +683,27 @@ def drive_panes(shown):
 GAME = """
 type Marker = { at: number }
 component App:
+  state away = false
   resource marker = exactSurface("arena") as shape Marker
+  action left:
+    postMessage("left", "arena")
   action right:
     postMessage("right", "arena")
+  action hide:
+    away = !away
   view:
     main padding=20 gap=8 display="flex" flex-direction="column":
-      canvas surface=arena() width=320 height=180 aria-label="Board"
+      canvas surface=arena() display=(away ? "none" : "flex") width=320 height=180 aria-label="Board"
       text `At ${marker.at}`
+      button "Left" press=left
       button "Right" press=right
+      button "Hide" press=hide
 """
 
 
 def game(cli):
-    """The app's own game draws, hears the page and a key, answers the page and comes to rest."""
+    """The app's own game draws, hears the page and a key, answers the page, rests and stands still while
+    it is hidden."""
     with tempfile.TemporaryDirectory() as folder:
         folder = Path(folder)
         (folder / "app.contract").write_text(GAME)
@@ -702,12 +728,18 @@ def game(cli):
             shown.send("keydown", "Right")
             shown.get("At 160")
             shown.send("keyup", "Right")
-            still = shown.until("a marker at its stop", lambda: (
-                before := shown.picture("Board")) and time.sleep(0.5) is None
-                and before == shown.picture("Board") and before)
-            shown.click(shown.get("Right"))
-            time.sleep(0.5)
-            assert shown.picture("Board") == still
+            shown.until("a game at rest", lambda: shown.paints(0.5) == 0)
+            stop = puck()
+            shown.click(shown.get("Hide"))
+            shown.until("no canvas", lambda: shown.says("Board") is None)
+            # The game has this message and takes no step for it.
+            shown.click(shown.get("Left"))
+            time.sleep(1)
+            assert shown.says("At ") == "At 160"
+            shown.click(shown.get("Hide"))
+            shown.get("At 156")
+            shown.until("the marker on its way back", lambda: (puck() or stop) < stop)
+            shown.until("a game at rest again", lambda: shown.paints(0.5) == 0)
     print("Game passed")
 
 

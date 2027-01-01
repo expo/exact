@@ -5,7 +5,7 @@ use exact_game_bake::{bake_spec, BakeSpec, RenderShaderDecl, RendererKind, Targe
 use exact_game_host::{Refusal, ViewFacts};
 use exact_game_hosted::HostedWorld;
 use exact_game_web::WebGame;
-use exact_gpu_surface::{Input, Key, Modifiers, Phase, Pointer, Wheel};
+use exact_gpu_surface::{Input, Key, Modifiers, Phase, Pointer, PointerKind, Wheel};
 use exact_linux_surface::ffi::Row;
 use exact_linux_surface::{games::Game, Again, Canvas};
 use std::sync::Arc;
@@ -76,6 +76,11 @@ fn starter_with(hosted: fn(&str, Option<&[u8]>) -> Result<HostedWorld, Refusal>)
 
 /// The starter with a wheel that sends its marker.
 fn wheeled(_: &str, bundle: Option<&[u8]>) -> Result<HostedWorld, Refusal> {
+    bound(bundle, &[("right", "WheelDown")])
+}
+
+/// The starter with more controls, whose record is the stop that its marker goes to.
+fn bound(bundle: Option<&[u8]>, controls: &[(&str, &str)]) -> Result<HostedWorld, Refusal> {
     use exact_game_core::{data, Player};
     use exact_game_session::{Origin, Renderer, Session};
     use exact_game_starter_2d::{bindings, Args, Marker, TheGame, IDENTITY, SEED};
@@ -87,7 +92,9 @@ fn wheeled(_: &str, bundle: Option<&[u8]>) -> Result<HostedWorld, Refusal> {
     let renderer = |generation, lifetime| Renderer::new(Default::default(), generation, lifetime);
     session.make_with(|| Ok(start), renderer).unwrap();
     let mut keys = bindings();
-    keys.bind_action(Player(0), "right", "WheelDown").unwrap();
+    for (action, control) in controls {
+        keys.bind_action(Player(0), action, control).unwrap();
+    }
     session.devices(keys).unwrap();
     let world = HostedWorld::new(session, bundle.map(<[u8]>::to_vec))?;
     Ok(world.with_record(|sim| {
@@ -253,6 +260,36 @@ fn a_wheel_reaches_a_game_that_binds_it() {
     assert_eq!(turn(&mut window, 16.0), "4");
     window.canvas.input(window.at, Input::Focus(false)).unwrap();
     assert_eq!(turn(&mut window, 16.0), "8");
+}
+
+/// The starter with its marker on the left and right buttons of a mouse.
+fn clicked(_: &str, bundle: Option<&[u8]>) -> Result<HostedWorld, Refusal> {
+    bound(bundle, &[("left", "MouseLeft"), ("right", "MouseRight")])
+}
+
+#[test]
+#[ignore = "requires SPIRV-Tools 2025.1 and a Vulkan device"]
+fn a_mouse_wakes_a_game_only_with_a_button_that_games_have() {
+    let mut window = Window::new(starter_with(clicked));
+    window.rest();
+    assert_eq!(window.record(), "0");
+    let mut send = |phase, button| {
+        let mut pointer = Pointer::new(phase, [20.0; 2]);
+        pointer.kind = PointerKind::Mouse;
+        pointer.button = button;
+        let input = Input::Pointer(pointer);
+        window.canvas.input(window.at, input).unwrap();
+        window.frame()
+    };
+    assert_eq!(send(Phase::Hover, 0), Again::Rest);
+    for button in [3, 4] {
+        assert_eq!(send(Phase::Down, button), Again::Rest);
+        assert_eq!(send(Phase::Up, button), Again::Rest);
+    }
+    assert_ne!(send(Phase::Down, 2), Again::Rest);
+    send(Phase::Up, 2);
+    window.rest();
+    assert_eq!(window.record(), "4");
 }
 
 #[test]
