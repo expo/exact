@@ -241,7 +241,29 @@ In a Mac app with a local collection, a [compiled stream](rust.md#stream-values-
 resource caption = transcript("general") as shape string else empty()
 ```
 
-An `app.rs` source with a trailing `out: Stream<String>` can send partial captions as they arrive. Each window shows the latest caption on its next frame. Use `EveryStream<String>` if the reader needs every update in order.
+In `app.rs`, send partial captions as they arrive. Each window shows the latest caption on its next frame. This example sends two captions and keeps the stream open for the next one.
+
+```rust
+use exact_app::{Error, Stream};
+
+#[derive(Default)]
+struct Rooms {
+    feed: std::sync::Mutex<Option<Stream<String>>>,
+}
+
+exact_app::export!(Rooms: transcript);
+
+impl Rooms {
+    async fn transcript(&self, room: String, out: Stream<String>) -> Result<(), Error> {
+        out.send(format!("{room}-draft")).await?;
+        out.send(format!("{room}-done")).await?;
+        *self.feed.lock().unwrap() = Some(out);
+        Ok(())
+    }
+}
+```
+
+Use `EveryStream<T>` if the reader needs every update in order. The [Mac collection example](../../@main/host/macos/tests/app_code_combine.rs) pairs this Rust source with an ordered counter in `app.swift`.
 
 With an account collection, return a single value from each compiled source and call it from Contract. For a live feed, return an async iterator from the window’s TypeScript actor. The actor cannot import `exact:app` or `exact:table`.
 
