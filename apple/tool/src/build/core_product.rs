@@ -242,6 +242,13 @@ impl Selected {
         self.embedded || self.module_host || matches!(self.own, Some(Own::Core | Own::Tier2))
     }
 
+    pub(super) fn supports_worker(&self) -> bool {
+        self.is_core()
+            && !self.has_companions()
+            && !self.packages.selected()
+            && !self.config.native_measure
+    }
+
     /// Whether the product links only its plan's record.
     pub(super) fn is_record(&self) -> bool {
         self.own == Some(Own::Core) && !self.module_host
@@ -278,6 +285,9 @@ impl Selected {
         standalone: bool,
     ) -> std::result::Result<(), String> {
         self.config.kept_mutations = plan.has_kept_mutations();
+        if self.config.picture_cache && standalone {
+            self.own.get_or_insert(Own::Core);
+        }
         self.select_vector_features(plan);
         self.config.uikit.push_wakes = crate::admit::push_wakes(plan, standalone)?;
         self.config.module_emissions = exact_core_plan::host_facts::foreground_events(plan);
@@ -432,6 +442,7 @@ impl Selected {
         if self.module_host {
             self.packages.enable_installed_abi();
         }
+        self.config.native_measure = self.packages.measures_native_views();
         self.config.uikit.control_focus =
             self.links_every_reader(resident) || selection::keyboard_controls(plan, false);
         self.config.uikit.control_events =

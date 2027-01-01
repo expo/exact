@@ -32,9 +32,8 @@ use crate::{plist::render_plan_plist, select, MacosAppConfig, MacosBuildOptions,
 use exact_apple_tool::{
     build::{
         account_origin::{Account, ACCOUNT_SIGNING_REMEDY},
-        app_code, build_target_core_archive,
-        build_target_origin_archive_with_options as build_origin,
-        build_target_world_archive_with_options as build_world, clipboard, compile_macos_release,
+        app_code, build_macos_world_archive as build_world, build_target_core_archive,
+        build_target_origin_archive_with_options as build_origin, clipboard, compile_macos_release,
         core_archive_recipe, delivery, draws_with_gpu, link_swift_product,
         native_views::{local, reuse},
         prebuilt::compile_clock_object,
@@ -286,6 +285,8 @@ pub fn embedded_swift_mapped(
     }
     EmbeddedSwift::check_inputs(app, plan)?;
     let config = MacosAppConfig::load(app)?;
+    reject_if!(config.picture_cache.is_some() =>
+        "Remove host.macos.pictureCache or build a standalone app. An embedded session supplies its own transport.");
     config.validate_workspace(plan)?;
     reject_if!(config.workspace.as_ref().is_some_and(|w| w.save_button.is_some()) =>
         "An embedded session owns its app calls. Remove host.macos.workspace.saveButton or build a standalone app so the Mac can track the save.");
@@ -862,7 +863,10 @@ fn build_compiled(
     } else {
         given.read_shaders(plan, app_dir, standalone)?;
         let world = apple_tool!("build macOS Metal world archive" =>
-            build_world(app_dir, &given, macos_target_triple(), &work_dir, options.release, !options.release));
+        build_world(
+            app_dir, &given, macos_target_triple(), &work_dir,
+            options.release, packages, config.app_code,
+        ));
         if let Some((archive, rows)) = world {
             if let Some(folders) =
                 exact_apple_tool::build::capture_folders(plan, &manifest.json, &rows)?
@@ -895,6 +899,7 @@ fn build_compiled(
     }
     // Origin, stores, worlds and signed updates can supply app-specific host inputs.
     let local_dev = !options.release
+        && selected.picture_cache.is_none()
         && packages.declared_widgets().is_none()
         && ordinary_core
         && manifest.data_actor().is_empty()

@@ -22,6 +22,10 @@ mod bar;
 mod border;
 #[cfg(any(exact_native, exact_box_paint))]
 mod box_paint;
+#[cfg(any(test, exact_platform_paint))]
+mod gradient;
+#[cfg(exact_platform_paint)]
+pub use gradient::mix_gradient;
 #[cfg(all(exact_native, exact_android_slider))]
 mod slider_parts;
 pub use border::inset_rgba;
@@ -965,6 +969,12 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     /// Set the display grid before opening this session. Sibling scenes inherit it.
     pub fn set_border_grid(&mut self, grid: exact_core::style_ir::BorderGrid) {
         self.host.border_grid = Some(grid);
+    }
+
+    /// Supply the selected native view factories before opening the session.
+    #[cfg(exact_native_measure)]
+    pub fn set_native_view_measure(&mut self, measure: exact_core::layout_seam::NativeMeasure) {
+        self.host.native_measure = Some(measure);
     }
 
     /// Install a host preference store before the first open. A store is
