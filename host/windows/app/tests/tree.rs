@@ -1095,9 +1095,117 @@ fn seeded_a_pressed_box_is_what_a_button_of_its_role_is() {
         assert_eq!(says("Box"), says("Button"), "{role}");
         act(&mut display, &watch, "Box", Action::Focus);
         assert!(named(&watch.tree(), "Box").focused, "{role}");
-        for (key, count) in [("Enter", "Count 2"), (" ", "Count 3")] {
+        // As in the links of Windows itself, Space does not press one.
+        let space = if role == "link" { "Count 2" } else { "Count 3" };
+        for (key, count) in [("Enter", "Count 2"), (" ", space)] {
             send(&mut display, Input::Stroke(key, Default::default(), false));
             named(&watch.tree(), count);
         }
     }
+}
+
+/// Each part is what Chromium gives for the same page, without the text inside each item.
+#[test]
+fn seeded_controls_inside_a_control_are_elements_of_their_own() {
+    let mut display = open(
+        r#"component App:
+  state n = 0
+  action press:
+    n = n + 1
+  action inner:
+    n = n + 100
+  view:
+    column:
+      row role="option" press=press height=40:
+        text "Song"
+        button "Share" press=inner testId="share" width=80 height=30
+      row role="button" aria-label="Album" press=press height=40:
+        text "Album"
+        input aria-label="Note" width=80 height=30
+      column role="grid" aria-label="Names":
+        row role="row" aria-selected=(n == 101) press=press height=40:
+          text "Ada" role="gridcell" press=inner
+          text "Lind" role="gridcell"
+      text `Count ${n}`
+"#,
+    );
+    let watch = read(&mut display);
+    let field = Kind::Field { secure: false };
+    assert_eq!(
+        outline(&watch.tree()),
+        [
+            (Kind::Option, "Song Share"),
+            (Kind::Button, "Share"),
+            (Kind::Button, "Album"),
+            (field, "Note"),
+            (Kind::Group, "Names"),
+            (Kind::GridRow, "Ada Lind"),
+            (Kind::Cell, "Ada"),
+            (Kind::Text, "Lind"),
+            (Kind::Text, "Count 0"),
+        ]
+    );
+    // A press also runs the action of the control around it, as a click does.
+    act(&mut display, &watch, "Share", Action::Press);
+    named(&watch.tree(), "Count 101");
+    click(&mut display, "share");
+    for (name, count) in [
+        ("Song Share", "Count 203"),
+        ("Ada", "Count 304"),
+        ("Ada Lind", "Count 305"),
+    ] {
+        act(&mut display, &watch, name, Action::Press);
+        named(&watch.tree(), count);
+    }
+}
+
+#[test]
+fn seeded_an_item_of_a_tree_has_a_level_and_a_position() {
+    let mut display = open(
+        r#"component App:
+  state opened = true
+  action turn:
+    opened = !opened
+  view:
+    column role="tree" aria-label="Files":
+      button "Folder" role="treeitem" aria-expanded=opened press=turn
+      if opened:
+        column role="group":
+          button "Notes" role="treeitem" press=turn
+          button "Plans" role="treeitem" press=turn
+      column role="treeitem" press=turn:
+        text "Fruit"
+        column role="group":
+          text "Apple" role="treeitem" press=turn
+      column role="treeitem" press=turn:
+        text "Trees"
+        text "Elm" role="treeitem" press=turn
+"#,
+    );
+    let watch = read(&mut display);
+    let places = |tree: &Tree| {
+        let all = tree.items.iter().filter(|e| e.kind == Kind::TreeItem);
+        let all = all.map(|e| {
+            let place = e.place.unwrap();
+            (e.name.clone(), [place.level, place.position, place.size])
+        });
+        all.collect::<Vec<_>>()
+    };
+    let own = |name: &str, place| (name.to_owned(), place);
+    let rest = [
+        own("Fruit", [1, 2, 3]),
+        own("Apple", [2, 1, 1]),
+        own("Trees Elm", [1, 3, 3]),
+        own("Elm", [2, 1, 1]),
+    ];
+    let mut all = vec![
+        own("Folder", [1, 1, 3]),
+        own("Notes", [2, 1, 2]),
+        own("Plans", [2, 2, 2]),
+    ];
+    all.extend(rest.clone());
+    assert_eq!(places(&watch.tree()), all);
+    act(&mut display, &watch, "Folder", Action::Press);
+    all.drain(1..3);
+    assert_eq!(places(&watch.tree()), all);
 }

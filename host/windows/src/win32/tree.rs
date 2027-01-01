@@ -463,13 +463,20 @@ impl IRawElementProviderSimple_Impl for Node_Impl {
                 let text = self.editor().and_then(|e| e.text);
                 unsafe { text.ok_or_else(Error::empty)?.GetPatternProvider(id) }
             }
-            (UIA_InvokePatternId, Kind::Button | Kind::Link | Kind::MenuItem) => {
-                self.pattern::<IInvokeProvider>()
-            }
+            (
+                UIA_InvokePatternId,
+                Kind::Button | Kind::Link | Kind::MenuItem | Kind::GridRow | Kind::Cell,
+            ) => self.pattern::<IInvokeProvider>(),
             (UIA_WindowPatternId, Kind::Dialog) if self.id.opening != 0 => {
                 self.pattern::<IWindowProvider>()
             }
             (UIA_TogglePatternId, _) if kind.toggles() => self.pattern::<IToggleProvider>(),
+            // The page does not say that a part of a grid can be selected until it is.
+            (UIA_SelectionItemPatternId, Kind::GridRow | Kind::Cell)
+                if bits & state::SELECTED == 0 =>
+            {
+                Err(Error::empty())
+            }
             (UIA_SelectionItemPatternId, _) if kind.selected_by().is_some() => {
                 self.pattern::<ISelectionItemProvider>()
             }
@@ -527,6 +534,16 @@ impl IRawElementProviderSimple_Impl for Node_Impl {
             },
             UIA_OrientationPropertyId => orientation(e).0.into(),
             UIA_LiveSettingPropertyId => live(e).0.into(),
+            UIA_LevelPropertyId => match e.place {
+                Some(place) => (place.level as i32).into(),
+                None => VARIANT::default(),
+            },
+            UIA_PositionInSetPropertyId if e.place.is_some() => {
+                e.place.map_or(0, |place| place.position as i32).into()
+            }
+            UIA_SizeOfSetPropertyId if e.place.is_some() => {
+                e.place.map_or(0, |place| place.size as i32).into()
+            }
             UIA_PositionInSetPropertyId | UIA_SizeOfSetPropertyId => match (e.kind, e.parent) {
                 (Kind::Row | Kind::Option, Some(list)) => {
                     let rows = &tree.items[list as usize].children;
@@ -612,6 +629,7 @@ fn control(kind: Kind) -> UIA_CONTROLTYPE_ID {
         Kind::Row | Kind::Option => UIA_ListItemControlTypeId,
         Kind::Tree => UIA_TreeControlTypeId,
         Kind::TreeItem => UIA_TreeItemControlTypeId,
+        Kind::GridRow | Kind::Cell => UIA_DataItemControlTypeId,
         Kind::MenuItem | Kind::MenuCheckbox | Kind::MenuRadio => UIA_MenuItemControlTypeId,
         Kind::Dialog => UIA_WindowControlTypeId,
         Kind::Scroller | Kind::Page => UIA_PaneControlTypeId,
