@@ -213,7 +213,7 @@ impl SwiftHooks {
             ),
             (
                 self.search_field && !self.padded_fields,
-                "class LimitedSearchField: UISearchTextField",
+                "class LimitedSearchField: LineSearchField",
             ),
         ];
         for (_, editor) in editors.into_iter().filter(|(linked, _)| *linked) {
@@ -512,7 +512,7 @@ impl SwiftHooks {
             );
             out.when(
                 search && !subclass,
-                "extension SessionView { typealias PlatformSearchField = UISearchTextField }\n",
+                "extension SessionView { typealias PlatformSearchField = LineSearchField }\n",
             );
             if subclass {
                 self.emit_editor_overrides(out);

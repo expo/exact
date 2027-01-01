@@ -12,7 +12,9 @@
 //! wall-clock changes if a plan reads the time and checks the final link.
 //!
 //! Compile the presenters with [Bindings::required_sources] and
-//! [Bindings::required_flags]. For a plan with drawings, embed [Bindings::vectors] as
+//! [Bindings::required_flags]. Compile `FittingWidth.swift` once with the styled measurer,
+//! even when title sizing or vertical text also selects it.
+//! For a plan with drawings, embed [Bindings::vectors] as
 //! `vectors.bin` and select the vector catalogue in the session archive and scene headers.
 //!
 //! ```
@@ -448,7 +450,9 @@ impl Host {
         self.hooks.list_transitions =
             self.hooks.box_transforms && exact_core_plan::presentation::uses_list_transition(plan);
         let mut sources = Vec::new();
-        let typography = selection::inline_paragraphs(plan) || selection::typography(plan);
+        let editor = selection::editor_lines(plan);
+        let typography =
+            editor || selection::inline_paragraphs(plan) || selection::typography(plan);
         (self.hooks.inline_controls, self.hooks.text_controls) =
             swift_link::text_companions(&mut sources, typography, plan, None);
         self.hooks.hrefs = selection::hrefs(plan);
@@ -528,6 +532,17 @@ impl Host {
             sources.swift(hooks.selection_actions, "scene/ActionButtons");
             swift_hooks::window_hooks::attach_text_selection(hooks, plan, false, &mut sources);
         }
+        if editor {
+            // A fixed text area uses the growing editor's line layout. The host
+            // may already supply that presenter for another plan.
+            sources.swift(!hooks.growing_textarea, "swift/GrowingTextArea");
+            hooks.growing_textarea = true;
+            hooks.resize_textarea = exact_core_link::plan_uses_growing_textarea(plan);
+            hooks.font_lines = exact_core_link::plan_uses_custom_fonts(plan);
+            sources.swift(hooks.font_lines, "fonts/NormalBox");
+            sources.swift(hooks.font_lines, "fonts/NormalLine");
+            hooks.select_line_layout(&mut sources);
+        }
         super::system_colours::attach_colours(hooks, plan, false, false, &mut sources);
         let mut selected = Selected::default();
         let vectors = selected
@@ -542,6 +557,7 @@ impl Host {
         let editor_find = hooks.textarea && exact_core_plan::native_tables::editor_find(plan);
         let open_editor_find = editor_find && exact_core_plan::opens_find(plan);
         let language = exact_core_plan::text_language(plan);
+        let input_record = selection::marked_input(plan);
         let mut bindings = Bindings {
             vectors,
             header: String::new(),
@@ -561,7 +577,14 @@ impl Host {
                     "exact_tile_reorder",
                 ),
                 (hooks.owner.insets.opening_display, "exact_screen_turn"),
-                (hooks.paragraph_selection, "exact_selection_events"),
+                (
+                    hooks.paragraph_selection || input_record,
+                    "exact_selection_events",
+                ),
+                (
+                    input_record || selection::composition(plan),
+                    "exact_composition",
+                ),
                 (commands.share_results, "exact_share_results"),
                 (commands.show_file, "exact_show_file"),
                 (commands.url_results, "exact_url_results"),
@@ -599,6 +622,7 @@ impl Host {
                 (hooks.keyboard_context, "exact_keyboard_context"),
                 (hooks.focus_pairs, "exact_focus_pairs"),
                 (hooks.control_focus, "exact_control_focus"),
+                (hooks.choice_keys, "exact_choice_keys"),
                 (number, "exact_number_field"),
                 (editor_find, "exact_editor_find"),
                 (hint_size, "exact_apple_hint_size"),
