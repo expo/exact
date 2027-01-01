@@ -674,7 +674,64 @@ pub(crate) fn paint_part(name: &str) -> bool {
         || crate::route_parts::declares(name)
 }
 
+fn hint_choices(a: &Attr) -> bool {
+    a.name == "placeholder" && matches!(a.value, Expr::List(..))
+}
+
 impl Lowerer<'_> {
+    pub(crate) fn placeholder_choices(
+        &self,
+        tag: &str,
+        attrs: &[Attr],
+        a: &Attr,
+    ) -> Result<Option<Attr>, LowerError> {
+        if !matches!(tag, "input" | "textarea") || !hint_choices(a) {
+            return Ok(None);
+        }
+        if self.profile == crate::Profile::Terminal
+            || !matches!(self.cx.named_host, None | Some("ios"))
+        {
+            return err("lower-attr-tag", "A list of `placeholder` alternatives needs iOS. Use one placeholder string on this host.", a.span);
+        }
+        if tag != "input"
+            || !crate::controls::sized_input(tag, attrs)
+            || contract_syntax::input_control(tag, attrs).is_some()
+            || self.in_header
+            || self.bottom_toolbar_parent
+            || self.menu_parent == Some(crate::menu_rows::Parent::Alert)
+            || attrs.iter().any(|a| {
+                a.name == "-exact-text-axis"
+                    || a.name == "field-sizing"
+                        && !matches!(&a.value, Expr::Str(v, _) if v == "fixed")
+            })
+        {
+            return err("lower-attr-tag", "Use a list of `placeholder` alternatives on a fixed single-line input in the page, or use one placeholder string.", a.span);
+        }
+        let Expr::List(items, span) = &a.value else {
+            unreachable!()
+        };
+        let choices = items
+            .iter()
+            .map(|item| match item {
+                Expr::Str(value, _) if !value.is_empty() && !value.contains(['\r', '\n']) => {
+                    Some(value.as_str())
+                }
+                _ => None,
+            })
+            .collect::<Option<Vec<_>>>();
+        let Some(choices) = choices.filter(|list| !list.is_empty()) else {
+            return err(
+                "lower-attr-value",
+                "Give `placeholder` at least one single-line string literal. Each string must contain text.",
+                a.span,
+            );
+        };
+        Ok(Some(Attr {
+            value: Expr::Str(choices.join("\n"), *span),
+            ..a.clone()
+        }))
+    }
+
     // Resolve fixed lengths before the dataset loses the distinction between
     // numbers and text. The browser can then use the same rules for every arm.
     fn resolve_hint_size(&self, value: &mut Expr, from_class: bool) -> Option<()> {
@@ -703,12 +760,15 @@ impl Lowerer<'_> {
     }
 
     pub(crate) fn check_hint_size(&mut self, attr: &Attr, from_class: bool) -> Option<Attr> {
-        let apple = matches!(self.cx.named_host, Some("ios" | "macos"));
-        let native = self.cx.android_target || apple || self.cx.named_host == Some("linux");
+        let native = self.cx.android_target
+            || matches!(
+                self.cx.named_host,
+                Some("ios" | "macos" | "linux" | "windows")
+            );
         let (id, message) = if !(native || self.cx.web_target)
             || self.profile == crate::Profile::Terminal
         {
-            ("lower-attr-tag", "`::placeholder font-size` requires the web, iOS, macOS, Linux or Android. Remove it to use the field's font size.")
+            ("lower-attr-tag", "`::placeholder font-size` requires the web, iOS, macOS, Linux, Windows or Android. Remove it to use the field's font size.")
         } else {
             let mut resolved = attr.clone();
             if self
@@ -730,7 +790,7 @@ impl Lowerer<'_> {
                 }
             }
             let remedy = if native {
-                "On iOS, macOS, Linux and Android, set `::placeholder font-size` to a fixed whole number from 1 to 127, such as 16."
+                "On iOS, macOS, Linux, Windows and Android, set `::placeholder font-size` to a fixed whole number from 1 to 127, such as 16."
             } else {
                 r#"Set `::placeholder font-size` to a size such as 16 or "0.9rem", a length token with one value across modes and platforms, or a choice such as (compact ? 14 : 16)."#
             };
@@ -1084,6 +1144,16 @@ impl Lowerer<'_> {
             }
         }
         words.extend(hint_size.as_ref());
+        let choices = attrs
+            .iter()
+            .find(|a| tag == "input" && hint_choices(a))
+            .map(|a| Attr {
+                name: "exact-placeholder-choices".into(),
+                value: Expr::Str("true".into(), a.span),
+                span: a.span,
+                written: false,
+            });
+        words.extend(choices.as_ref());
         if words.is_empty() {
             return;
         }

@@ -597,7 +597,7 @@ fn a_placeholder_part_colours_a_text_field_and_nothing_else() {
             "",
             "input\n  ::placeholder\n    font-style=\"italic\"",
             "lower-unknown-attr",
-            "macOS, Linux or Android",
+            "macOS, Linux, Windows or Android",
         ),
         (
             "style S\n  ::placeholder\n    opacity=0.5\n",
@@ -657,6 +657,35 @@ fn a_placeholder_part_colours_a_text_field_and_nothing_else() {
         let e = contract::compile(&app(styles, body)).unwrap_err();
         assert_eq!(e.id, refusal, "{body}: {}", e.message);
         assert!(e.message.contains(says), "{body}: {}", e.message);
+    }
+}
+
+#[test]
+fn placeholder_alternatives_need_a_fixed_input_in_an_ios_page() {
+    let dir = crate::folder::Folder::new();
+    let path = dir.join("app.contract");
+    let field = r#"input aria-label="Catalog" placeholder=["Search by title", "Search"]"#;
+    let refusal = |body: &str, host| {
+        std::fs::write(&path, app("", body)).unwrap();
+        let errors = contract::compile_path_ported_for_target(&path, host).err()?;
+        Some(format!("{errors:?}"))
+    };
+    assert_eq!(refusal(field, "ios"), None);
+    for host in ["android", "linux", "macos", "web", "windows"] {
+        let said = refusal(field, host).expect(host);
+        assert!(said.contains("needs iOS"), "{host}: {said}");
+    }
+    // UIKit makes the field of an alert, so nothing of ours lays out its hint.
+    let prompt = |field: &str| {
+        format!(
+            "dialog id=\"ask\" role=\"alertdialog\"\n  text \"Find a book\"\n  {field}\n  button press=flip commandfor=\"ask\" command=\"close\"\n    text \"Find\"\n  button commandfor=\"ask\" command=\"close\"\n    text \"Cancel\""
+        )
+    };
+    let plain = r#"input aria-label="Catalog" placeholder="Search""#;
+    assert_eq!(refusal(&prompt(plain), "ios"), None);
+    for field in [field.to_owned(), format!("if on\n    {field}")] {
+        let said = refusal(&prompt(&field), "ios").expect("a prompt took alternatives");
+        assert!(said.contains("input in the page"), "{said}");
     }
 }
 
@@ -749,7 +778,7 @@ fn apple_fields_accept_fixed_hint_sizes() {
 }
 
 #[test]
-fn linux_fields_accept_fixed_hint_sizes() {
+fn linux_and_windows_fields_accept_fixed_hint_sizes() {
     let dir = crate::folder::Folder::new();
     let path = dir.join("app.contract");
     let check = |host, tag, size| {
@@ -757,22 +786,21 @@ fn linux_fields_accept_fixed_hint_sizes() {
         std::fs::write(&path, app("", &field)).unwrap();
         contract::compile_path_ported_for_target(&path, host)
     };
-    for tag in ["input", "textarea"] {
-        for size in ["1", "16", r#""127px""#] {
-            check("linux", tag, size).unwrap();
+    for host in ["linux", "windows"] {
+        for tag in ["input", "textarea", "input type=\"password\""] {
+            for size in ["1", "16", r#""127px""#] {
+                check(host, tag, size).unwrap();
+            }
+            for size in ["0", "128", "12.5", r#""1rem""#, "(on ? 12 : 16)"] {
+                let errors = check(host, tag, size).err().unwrap();
+                let named = |e: &contract::CompileError| {
+                    e.id == "lower-attr-value"
+                        && e.message.contains("Linux, Windows")
+                        && e.message.contains("1 to 127")
+                };
+                assert!(errors.iter().any(named), "{host} {tag} {size}: {errors:?}");
+            }
         }
-        for size in ["0", "128", "12.5", r#""1rem""#, "(on ? 12 : 16)"] {
-            let errors = check("linux", tag, size).err().unwrap();
-            let named = |e: &contract::CompileError| {
-                e.id == "lower-attr-value" && e.message.contains("1 to 127")
-            };
-            assert!(errors.iter().any(named), "{errors:?}");
-        }
-        let errors = check("windows", tag, "16").err().unwrap();
-        let named = |e: &contract::CompileError| {
-            e.id == "lower-attr-tag" && e.message.contains("macOS, Linux or Android")
-        };
-        assert!(errors.iter().any(named), "{errors:?}");
     }
 }
 
