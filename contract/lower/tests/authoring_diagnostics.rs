@@ -410,6 +410,11 @@ fn a_server_that_an_argument_names_is_text_before_a_path() {
             "  url \"https://{server}/a\"\n",
             "the URL's origin is written out",
         ),
+        (
+            "string",
+            "  url \"{server}/a\"\n  header \"Authorization\" \"Bearer {secret:api.token}\"\n",
+            "take `{secret:api.token}` out",
+        ),
     ] {
         let (id, message) = compile_err(&source(param, lines));
         assert_eq!(id, "source-line", "{lines}: {message}");

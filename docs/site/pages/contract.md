@@ -1440,7 +1440,7 @@ component App:
 - `body json` leaves the parameter out, as it does one that only a `header` names.
 - The app's grant is `net.fetch https:`, which allows every `https` server. If you declare `app App uses [...]`, include `http("https:")`. Leave `connect-src` out of `host.web.csp`, which takes only the addresses of servers you know.
 - On a page with `render=request`, the browser makes the request. A visitor could otherwise choose an address that only your server can reach.
-- Send a token only to the server that issued it. Keep the two together in state, and clear the token when the server changes.
+- Send a token only to the server that issued it. Keep the two together in state, pass both as arguments, and clear the token when the server changes. The compiler refuses a `{secret:…}` header here, because the argument could send that secret to any server.
 
 #### Keep a list when one item is wrong
 

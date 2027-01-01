@@ -452,6 +452,17 @@ pub(crate) fn check(decl: &SourceDecl, params: &[Ty]) -> Result<Fetch, Vec<Lower
         .flatten()
         .find_map(|e| e.strip_prefix("secret:"))
         .map(str::to_string);
+    // Whoever names the server would choose who receives the secret.
+    if let Some((secret, at)) = header_secrets(decl)
+        .next()
+        .filter(|_| fetch.origin == exact_plan::Plan::ANY_HTTPS_ORIGIN)
+    {
+        errors.push(fail(
+            "source-line",
+            format!("Write the server in the URL of `source {name}`, or take `{{secret:{secret}}}` out of its header. An argument that names the server could send the secret to any server."),
+            at,
+        ));
+    }
     if decl.profile == SourceProfile::RemoteX3rs {
         let is_https = fetch.origin.starts_with("https://");
         let is_loopback = fetch.origin.starts_with("http://127.0.0.1")
