@@ -181,6 +181,8 @@ pub const PASTES: bool = cfg!(any(
 ));
 /// Whether a fixed product can validate sheets and publish dialog rows.
 pub const DIALOG_ROWS: bool = cfg!(exact_dialog_rows);
+/// Whether a corner calculation can read the viewport when the scene is painted.
+pub const CORNER_MATH: bool = cfg!(exact_corner_math);
 /// Whether the host tells the hours that a person chose.
 pub const FORMAT_HOURS: bool = cfg!(exact_format_hours);
 /// Whether the host tells the first day of the week that a person chose.
@@ -1122,7 +1124,7 @@ impl Links {
                         && (apple && !uniform || !matches!(key, "style.text_stroke_width" | "style.text_stroke_color"))
                         && (uniform || matches!(host, AdmissionHost::UIKit | AdmissionHost::AndroidCanvas) || !matches!(rule, Lower::Paint(id) if *id == crate::vocab::StyleId::Filter as u16 || !appkit && *id == crate::vocab::StyleId::TextShadow as u16))
                         && (host != AdmissionHost::Portable || uikit || spacing || !matches!(rule, Lower::Style(p) if p.scroll_spacing()))
-                        && (apple || matches!(host, AdmissionHost::Gtk | AdmissionHost::AndroidCanvas) || !matches!(rule, Lower::Paint(id) if *id == crate::vocab::StyleId::CaretColor as u16))
+                        && (apple || windows_fields || matches!(host, AdmissionHost::Gtk | AdmissionHost::AndroidCanvas) || !matches!(rule, Lower::Paint(id) if *id == crate::vocab::StyleId::CaretColor as u16))
                 })
                 .or_else(|| metadata(appkit && MAC_BEFORE_UNLOAD && key == "handlers.event.beforeunload"))
                 .or_else(|| metadata(clipboard_writer && key == "command.copyText"))

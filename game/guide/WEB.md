@@ -70,6 +70,7 @@ goes to the console. These options belong to the page:
 | `onError(reason)` | Receives a failure after the game has started |
 | `onPublish(name, value)`, `onMessage(name, value)` | Receive the game's publications and messages on a [bridge page](#describe-the-hud-to-the-page) |
 | `keyTarget` | The element whose keys the game hears, on a bridge or device page |
+| `startWorker(url)` | On a page with `embed`, starts a worker of the game and returns it. Use it when the game’s files are on another origin, where `new Worker(url)` fails |
 | `touch(contact)` | Maps [touch contacts](#add-touch-controls) to controls |
 | `onPointerLockLost(reason)` | Runs when a page with captured look loses the pointer |
 
@@ -376,20 +377,17 @@ An app's own source or module named `loadModel` or `unloadModel` keeps its
 meaning. A function that only `app.ts` exports cannot have that name and a
 literal first argument.
 
-iOS, macOS and Android [load a converted model from a direct HTTPS
-URL](SPATIAL.md#load-an-upload-into-a-running-renderer) with the same two calls.
-That section says what the game and the build need. On these hosts, declare the
-mutation as `shape bool` and pass a full `https://` URL. A path such as
-`/uploads/fox.model` fails.
+On iOS, macOS and Android, name the game under `worlds` in `app.json`.
+Declare the mutation as `shape bool` and give `loadModel` a direct HTTPS URL
+for the converted model. A relative path such as `/uploads/fox.model` fails.
+Set `models = true` under `[package.metadata.exact.world]` in the game's
+`Cargo.toml`. On Android, export `places`. See the
+[native setup and example](SPATIAL.md#load-an-upload-into-a-running-renderer)
+for each host.
 
-`exact check` refuses the calls for tvOS, Linux and Windows. In an app for those
-hosts as well, put each `send` under a test that names the hosts that load models,
-where `page` is `exactPage()`:
-
-```text
-if page.platform == "web" || page.platform == "ios" || page.platform == "macos" || page.platform == "android":
-  send shown = loadModel("world", "stage", url)
-```
+`exact check` refuses the calls for tvOS, Linux and Windows. If only the web
+version of your app loads models, put the `send` under
+`if page.platform == "web":`, where `page` is `exactPage()`.
 
 **From a page's own script,** the handle that `mount` or `open` returns has
 `loadModel(place, bytes)` and `unloadModel(place)`. Each promise settles as the
@@ -437,10 +435,11 @@ component App:
 
 The list comes with the answer that says the model is drawn, in the order of the
 file. It is empty for a model with no animations and after `unloadModel`. A load
-that is refused leaves the old model in place, and its list too. Only the web
-answers with the list and runs `sendGameMessage`. For iOS, macOS and Android,
-keep a mutation of `shape bool` and guard `LoadedModel` sends and
-`sendGameMessage` by the `platform` field of `exactPage()`.
+that is refused leaves the old model in place, and its list too.
+[Android](SPATIAL.md#load-an-upload-into-a-running-renderer) returns the
+same list for a converted bundle at a direct HTTPS URL. On iOS and macOS,
+use `shape bool`. Choose between the two mutations by the `platform` field
+of `exactPage()`.
 
 The game plays the one that the app names. The [animated
 preview](../fixtures/model-preview/animated/src/lib.rs) is a whole game for this
@@ -702,8 +701,10 @@ lists the names the page can press and release. Pass `&[]` for none. Keyboard
 bindings stay in `page.mjs`.
 
 For each message the page sends, add `.message_in(TOPIC)` before `.print`. For
-each event it receives, add `.message_out(TOPIC)` and call
-`exact_game_web::export_messages!()` in the game. Declare a topic with
+each event it receives, add `.message_out(TOPIC)`. For an embedded bridge or
+a page that receives events, put `exact_game_web::export_messages!()` beside
+`exact_game_web::export_bridge!()`. An embedding app attaches its listener at
+startup even when the game declares no outgoing events. Declare a topic with
 `Publication::<Payload>::named("topic")`. The
 [counter example](../fixtures/bridge/examples/schema.rs) uses both.
 
