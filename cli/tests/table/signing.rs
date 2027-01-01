@@ -1,5 +1,6 @@
 use super::*;
 use sha2::{Digest, Sha256};
+use std::path::Path;
 
 pub fn offline_signing() -> [String; 3] {
     let config = br#"{"domain":"example.app","channel":"stable","origin":"https://example.org","target":"ios-arm64","runtime_abi":1,"plan_format":7,"schema_version":1}"#;
@@ -594,11 +595,13 @@ fn missed_transfer(option: &str) {
         );
         if seq == 2 {
             for file in renewal.result["release_files"].as_array().unwrap() {
-                let file = file.as_str().unwrap();
-                copy(
-                    &format!("private/{file}"),
-                    &file.replace("release/", "signer/"),
-                );
+                let file = Path::new(file.as_str().unwrap());
+                let inside = file.strip_prefix("release").unwrap();
+                let [from, to] = [
+                    Path::new("private").join(file),
+                    Path::new("signer").join(inside),
+                ];
+                std::fs::copy(dir.0.join(from), dir.0.join(to)).unwrap();
             }
         }
     }

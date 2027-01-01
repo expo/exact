@@ -196,7 +196,8 @@ pub(crate) fn notice(root: &RootMetadata, now: u64, file: &str) -> Option<String
 pub(crate) fn check_current(roots: &Roots, now: u64) -> Result<()> {
     let (text, root) = roots.0.newest();
     if now >= root.expires_at {
-        return Err(notice(root, now, "delivery.json").unwrap().into());
+        let notice = notice(root, now, "delivery.json").unwrap();
+        return Err(format!("{notice} If it was renewed elsewhere, copy the files that `exact keys renew` listed there into this keys folder instead.").into());
     }
     verify_root_self_signature(
         text.as_bytes(),
