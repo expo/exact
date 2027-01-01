@@ -119,8 +119,16 @@ impl Caption {
         }
     }
 
-    /// `ctx` draws in layout pixels with the control's corner at `(x, y)`.
-    pub fn draw(&self, ctx: &cairo::Context, left: i32, top: i32) -> Result<(), cairo::Error> {
+    /// Draw in the colour `ink`. `ctx` has layout pixels, and the control's corner is at
+    /// `(left, top)`.
+    pub fn draw(
+        &self,
+        ctx: &cairo::Context,
+        (left, top): (i32, i32),
+        ink: u32,
+    ) -> Result<(), cairo::Error> {
+        let [r, g, b, a] = ink.to_be_bytes().map(|n| f64::from(n) / 255.);
+        ctx.set_source_rgba(r, g, b, a);
         let (x, y) = (
             f64::from(left + self.origin.0),
             f64::from(top + self.origin.1),
@@ -130,6 +138,6 @@ impl Caption {
             pangocairo::functions::show_layout_line(ctx, line);
         }
         let mut strokes = self.strokes.iter();
-        strokes.try_for_each(|stroke| stroke.draw(ctx, left.into(), top.into()))
+        strokes.try_for_each(|stroke| stroke.draw(ctx, (left.into(), top.into()), ink))
     }
 }

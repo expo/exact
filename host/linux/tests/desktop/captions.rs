@@ -360,6 +360,31 @@ fn bands(pixels: &[u8], width: i32, lead: usize) -> Vec<[i32; 2]> {
     bands
 }
 
+/// The pixels of a control in a window of its own, and their width.
+fn window_picture(c: &Control, selected: bool) -> (Vec<u8>, i32) {
+    let mut native = Native::bind(
+        c,
+        mpsc::channel().0,
+        Rc::default(),
+        &Default::default(),
+        None,
+        #[cfg(feature = "providers")]
+        &Default::default(),
+    )
+    .unwrap();
+    native.apply(c, 0, &mut Default::default());
+    native.widget.set_size_request(c.rect.w, c.rect.h);
+    let window = Window::builder().child(&native.widget).build();
+    window.present();
+    if selected {
+        inline::label(&native.widget).unwrap().select_region(0, -1);
+    }
+    let pixels = composition::picture(&window, &native.widget);
+    let width = native.widget.width();
+    window.close();
+    (pixels, width)
+}
+
 /// Chrome draws the line in the same rows.
 #[gtk4::test]
 #[ignore = "requires a GTK display"]
@@ -369,26 +394,7 @@ fn seeded_every_label_of_a_window_moves_its_underline_by_the_offset() {
         let [c] = &controls[..] else {
             panic!("one label")
         };
-        let mut native = Native::bind(
-            c,
-            mpsc::channel().0,
-            Rc::default(),
-            &Default::default(),
-            None,
-            #[cfg(feature = "providers")]
-            &Default::default(),
-        )
-        .unwrap();
-        native.apply(c, 0, &mut Default::default());
-        native.widget.set_size_request(c.rect.w, c.rect.h);
-        let window = Window::builder().child(&native.widget).build();
-        window.present();
-        if selected {
-            inline::label(&native.widget).unwrap().select_region(0, -1);
-        }
-        let pixels = composition::picture(&window, &native.widget);
-        let width = native.widget.width();
-        window.close();
+        let (pixels, width) = window_picture(c, selected);
         let found = [1, 2].map(|lead| bands(&pixels, width, lead));
         #[cfg(feature = "wayland-desktop")]
         if !selected && c.kind == Kind::Text {
@@ -402,8 +408,7 @@ fn seeded_every_label_of_a_window_moves_its_underline_by_the_offset() {
             let mut image = cairo::ImageSurface::create(cairo::Format::ARgb32, w, h).unwrap();
             {
                 let ctx = cairo::Context::new(&image).unwrap();
-                ctx.set_source_rgb(1., 0., 0.);
-                caption.draw(&ctx, 0, 0).unwrap();
+                caption.draw(&ctx, (0, 0), 0xff0000ff).unwrap();
             }
             let data = image.data().unwrap().to_vec();
             let drawn = [1, 2].map(|lead| bands(&data, w, lead));
@@ -440,5 +445,33 @@ fn seeded_every_label_of_a_window_moves_its_underline_by_the_offset() {
                 assert_eq!(tops, wanted.collect::<Vec<_>>(), "{offset} {selected} {view}");
             }
         }
+    }
+}
+
+#[gtk4::test]
+#[ignore = "requires a GTK display"]
+fn seeded_a_wide_button_keeps_its_moved_underline_under_the_caption() {
+    let caption = "text \"HHHHH\" color=\"#ff0000\" font-size=20 text-decoration=\"underline #00ff00\" text-underline-offset=\"4px\"";
+    for owner in [
+        "button width=200 height=48",
+        "button appearance=\"none\" width=200 height=48",
+        "link href=\"/\" width=200 height=48",
+    ] {
+        let (controls, ..) = decorated(&format!("      {owner}:\n        {caption}\n"));
+        let [c] = &controls[..] else {
+            panic!("one label")
+        };
+        let (pixels, width) = window_picture(c, false);
+        let ends = |lead: usize| {
+            let leads = |p: &[u8]| (0..3).all(|i| i == lead || p[lead] > p[i].saturating_add(60));
+            let found = pixels.chunks_exact(4).enumerate();
+            let found = found
+                .filter(|(_, p)| leads(p))
+                .map(|(i, _)| i as i32 % width);
+            found.fold([i32::MAX, 0], |[a, b], x| [a.min(x), b.max(x)])
+        };
+        let (under, letters) = (ends(1), ends(2));
+        let near = |i: usize| (under[i] - letters[i]).abs() <= 3;
+        assert!(near(0) && near(1), "{under:?} {letters:?} {owner}");
     }
 }

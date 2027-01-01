@@ -229,6 +229,15 @@ pub(super) fn moved(c: &Control) -> Vec<Moved> {
     moved.collect()
 }
 
+/// How far an underline can be from its baseline.
+#[cfg(feature = "wayland-desktop")]
+pub(super) fn most_moved(c: &Control) -> i32 {
+    let offsets = line_looks(c).iter().filter_map(|(_, look)| look.offset);
+    offsets
+        .fold(0., |most, offset| offset.abs().max(most))
+        .ceil() as i32
+}
+
 /// The font size of a field's hint in logical pixels, if it is not that of the field.
 pub(super) fn hint_size(meta: &exact_core_engine::TerminalNodeMeta) -> Option<u8> {
     let data = meta.dataset.as_deref()?;

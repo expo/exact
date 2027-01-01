@@ -234,6 +234,42 @@ mod native {
         }
     }
 
+    /// The first and last column of the pixels that green leads in.
+    #[cfg(feature = "forms")]
+    fn greens(frame: &Frame) -> [usize; 2] {
+        let found = frame.pixels.iter().enumerate().filter(|(_, p)| {
+            let [b, g, r, _] = p.to_le_bytes();
+            g > b.max(r).saturating_add(60)
+        });
+        let columns = found.map(|(i, _)| i % frame.width as usize);
+        columns.fold([usize::MAX, 0], |[a, b], x| [a.min(x), b.max(x)])
+    }
+
+    #[cfg(feature = "forms")]
+    #[test]
+    fn seeded_a_line_takes_neither_the_lines_of_other_runs_nor_those_of_another_kind() {
+        let shown = |first: &str, second: &str| {
+            let source = format!(
+                r##"component App:
+  view:
+    column width=300 height=80 background-color="#ffffff" color="#ff0000" font-size=20 line-height="40px":
+      text:
+        text "HHHHH" {first}
+        text "HHHHH" {second}
+"##
+            );
+            render_at(&source, (300, 80), 96)
+        };
+        let strike = "text-decoration=\"line-through #00ff00\"";
+        let alone = shown("", strike);
+        assert_eq!(bands(&alone, 1).len(), 1);
+        for other in ["underline", "line-through", "underline line-through"] {
+            let beside = shown(&format!("text-decoration=\"{other}\""), strike);
+            assert_eq!(bands(&beside, 1), bands(&alone, 1), "{other}");
+            assert_eq!(greens(&beside), greens(&alone), "{other}");
+        }
+    }
+
     #[test]
     fn seeded_directwrite_repaints_ranges_on_cached_text() {
         let program = compile(super::MATCHES).with_directwrite();

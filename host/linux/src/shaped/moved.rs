@@ -10,6 +10,23 @@ pub(crate) fn px(units: i32) -> f64 {
     f64::from(units) / f64::from(pango::SCALE)
 }
 
+/// The colours of a run in RGBA order.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Ink {
+    line: Option<u32>,
+    /// Without one, the letters have the colour that the presenter gives the whole text.
+    letters: Option<u32>,
+}
+
+impl Ink {
+    /// Like the lines of Pango, an underline is as opaque as the letters.
+    fn over(self, text: u32) -> u32 {
+        let letters = self.letters.unwrap_or(text);
+        self.line
+            .map_or(letters, |line| line & !255 | letters & 255)
+    }
+}
+
 /// The underline of some bytes of a text.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct Moved {
@@ -17,26 +34,26 @@ pub(crate) struct Moved {
     end: i32,
     /// From the baseline to the top of the line, in layout pixels.
     offset: f32,
-    /// In RGBA order, or the colour of the whole text. Like the lines of Pango, it is as opaque as
-    /// the letters.
-    ink: Option<u32>,
+    ink: Ink,
 }
 
 impl Moved {
     pub fn new(look: &LineLook, bytes: std::ops::Range<u32>, letters: Option<u32>) -> Option<Self> {
-        let own = look.inks[0].map(|ink| ink & !255 | letters.map_or(255, |ink| ink & 255));
         Some(Self {
             start: bytes.start as i32,
             end: bytes.end as i32,
             offset: look.offset?,
-            ink: own.or(letters),
+            ink: Ink {
+                line: look.inks[0],
+                letters,
+            },
         })
     }
 }
 
 /// A part of an underline in one line of a text, in layout pixels.
 pub(crate) struct Stroke {
-    pub ink: Option<u32>,
+    ink: Ink,
     left: f64,
     right: f64,
     top: f64,
@@ -88,15 +105,23 @@ impl Stroke {
         [left.round(), top, right.round(), top + thickness]
     }
 
-    /// Draw it from the corner `(x, y)` of its control, in the colour that `ctx` has if it has none.
+    /// Its colour in a text of this one.
+    pub fn ink(&self, text: u32) -> u32 {
+        self.ink.over(text)
+    }
+
+    /// Draw it from the corner `(x, y)` of its control, in a text of the colour `ink`.
     #[cfg(any(feature = "wayland-desktop", feature = "frames"))]
-    pub fn draw(&self, ctx: &cairo::Context, x: f64, y: f64) -> Result<(), cairo::Error> {
+    pub fn draw(
+        &self,
+        ctx: &cairo::Context,
+        (x, y): (f64, f64),
+        ink: u32,
+    ) -> Result<(), cairo::Error> {
         let [left, top, right, bottom] = self.edges(|dx, dy| ctx.user_to_device(x + dx, y + dy));
         ctx.save()?;
-        if let Some(ink) = self.ink {
-            let [r, g, b, a] = ink.to_be_bytes().map(|n| f64::from(n) / 255.);
-            ctx.set_source_rgba(r, g, b, a);
-        }
+        let [r, g, b, a] = self.ink(ink).to_be_bytes().map(|n| f64::from(n) / 255.);
+        ctx.set_source_rgba(r, g, b, a);
         ctx.identity_matrix();
         ctx.rectangle(left, top, right - left, bottom - top);
         ctx.fill()?;

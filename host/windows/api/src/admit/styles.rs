@@ -273,6 +273,13 @@ impl Report<'_> {
             }
             self.controls = true;
         }
+        // The plain program draws every line where the font puts it, in the colour of the letters.
+        if matches!(
+            style,
+            StyleId::TextDecorationColor | StyleId::TextUnderlineOffset
+        ) {
+            self.controls = true;
+        }
         let name = css(style);
         let drawn = |(nodes, styles): &(&[NodeType], &[StyleId])| {
             styles.contains(&style).then(|| {

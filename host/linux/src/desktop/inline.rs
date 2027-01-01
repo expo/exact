@@ -391,6 +391,9 @@ impl ParagraphData {
         }
         let surface = label.native().and_then(|native| native.surface());
         let scale = surface.map_or(1., |surface| surface.scale());
+        let color = label.color();
+        let parts = [color.red(), color.green(), color.blue(), color.alpha()];
+        let text = u32::from_be_bytes(parts.map(|part| (part * 255.).round() as u8));
         let mut strokes = Vec::new();
         for (line, x, y) in lines {
             Stroke::collect(line, (*x, *y), &moved, &mut strokes);
@@ -398,7 +401,7 @@ impl ParagraphData {
         for stroke in strokes {
             let edges = stroke.edges(|x, y| (x * scale, y * scale));
             let [left, top, right, bottom] = edges.map(|edge| (edge / scale) as f32);
-            let ink = stroke.ink.map_or_else(|| label.color(), raster::rgba);
+            let ink = raster::rgba(stroke.ink(text));
             let rect = graphene::Rect::new(left, top, right - left, bottom - top);
             snapshot.append_color(&ink, &rect);
         }

@@ -1460,3 +1460,25 @@ fn seeded_an_underline_keeps_the_distance_from_the_baseline_that_the_app_gives()
         }
     }
 }
+
+#[test]
+fn a_button_moves_the_underline_of_its_text_in_the_colour_of_the_line() {
+    let shown = |style: &str| {
+        let source = format!(
+            "component App\n  view\n    column width=200 height=120 background-color=\"#ffffff\" padding=10\n      button width=180 height=80\n        text \"HHHHH\" font-size=20 {style}\n"
+        );
+        let mut frames = sized(&source, 200, 120, 1.).unwrap();
+        frames.advance(STEP).unwrap();
+        bands(&frames.frame(), [200, 120], 1)
+    };
+    assert_eq!(shown("text-decoration=\"underline\""), [[0; 2]; 0]);
+    let top = |offset: &str| {
+        let style =
+            format!("text-decoration=\"underline #00ff00\" text-underline-offset=\"{offset}\"");
+        let found = shown(&style);
+        assert_eq!(found.len(), 1, "{offset}: {found:?}");
+        found[0][0]
+    };
+    let baseline = top("0");
+    assert_eq!([top("4px"), top("10%")], [baseline + 4, baseline + 2]);
+}

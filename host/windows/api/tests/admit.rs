@@ -513,8 +513,12 @@ fn the_colour_and_the_place_of_a_line_are_admitted_on_a_text() {
         r##"text "a" text-decoration="line-through light-dark(#ff0000, #00ff00)""##,
         "column text-underline-offset=\"-2px\":\n        text \"a\" text-decoration=\"underline\"",
     ] {
-        assert_eq!(refused(&view(body)), "", "{body}");
+        // The plain program cannot draw them.
+        let runner = admit(&view(body), &App::default()).unwrap();
+        assert_eq!(runner, Runner::Standard, "{body}");
     }
+    let plain = view(r#"text "a" text-decoration="underline line-through""#);
+    assert_eq!(admit(&plain, &App::default()).unwrap(), Runner::Plain);
 }
 
 #[test]

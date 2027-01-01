@@ -244,9 +244,7 @@ impl Labels {
             let (left, top) = self.grid.origin();
             ctx.translate(-f64::from(left + area.x), -f64::from(top + area.y));
             ctx.scale(sx.into(), sy.into());
-            let [r, g, b, a] = label.ink.to_be_bytes().map(|n| f64::from(n) / 255.);
-            ctx.set_source_rgba(r, g, b, a);
-            caption.draw(&ctx, label.rect.x, label.rect.y)?;
+            caption.draw(&ctx, (label.rect.x, label.rect.y), label.ink)?;
             ctx.status()?;
         }
         surface.flush();

@@ -43,14 +43,21 @@ pub(super) fn rules(
             if !wanted || range.length == 0 {
                 continue;
             }
-            let lines = ComObject::new(Lines::default());
+            let lines = ComObject::new(Lines {
+                over,
+                found: RefCell::default(),
+            });
             unsafe {
                 let mark = |on: bool| match over {
                     true => layout.SetStrikethrough(on, *range),
                     false => layout.SetUnderline(on, *range),
                 };
                 mark(true)?;
+                // DirectWrite hands the effect of a range to the callbacks of its lines. Any effect
+                // tells them from the lines of the other runs.
+                layout.SetDrawingEffect(&lines.to_interface::<IUnknown>(), *range)?;
                 let drawn = layout.Draw(None, &lines.to_interface::<IDWriteTextRenderer>(), 0., 0.);
+                layout.SetDrawingEffect(None, *range)?;
                 mark(false)?;
                 drawn?;
             }
@@ -99,10 +106,12 @@ impl Rule {
     }
 }
 
-/// Notes each line as its left end, baseline, width, offset and thickness.
+/// Collects the lines of one kind that have a drawing effect.
 #[implement(IDWriteTextRenderer)]
-#[derive(Default)]
 struct Lines {
+    /// The lines through the letters and not those under them.
+    over: bool,
+    /// The left end, baseline, width, offset and thickness of each.
     found: RefCell<Vec<[f32; 5]>>,
 }
 
@@ -142,9 +151,9 @@ impl IDWriteTextRenderer_Impl for Lines_Impl {
         x: f32,
         y: f32,
         line: *const DWRITE_UNDERLINE,
-        _: Ref<IUnknown>,
+        effect: Ref<IUnknown>,
     ) -> Result<()> {
-        if let Some(l) = unsafe { line.as_ref() } {
+        if let Some(l) = unsafe { line.as_ref() }.filter(|_| !self.over && effect.is_some()) {
             let found = [x, y, l.width, l.offset, l.thickness];
             self.found.borrow_mut().push(found);
         }
@@ -157,9 +166,9 @@ impl IDWriteTextRenderer_Impl for Lines_Impl {
         x: f32,
         y: f32,
         line: *const DWRITE_STRIKETHROUGH,
-        _: Ref<IUnknown>,
+        effect: Ref<IUnknown>,
     ) -> Result<()> {
-        if let Some(l) = unsafe { line.as_ref() } {
+        if let Some(l) = unsafe { line.as_ref() }.filter(|_| self.over && effect.is_some()) {
             let found = [x, y, l.width, l.offset, l.thickness];
             self.found.borrow_mut().push(found);
         }
