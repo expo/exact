@@ -1035,6 +1035,7 @@ pub fn target_archive(plan: &CoreArchivePlan, script: bool, vectors: bool) -> Re
 #[derive(Clone, Copy)]
 pub(super) struct AccountArchive<'a> {
     pub app_modules: bool,
+    pub native_measure: bool,
     pub uniform: bool,
     pub opening_display: bool,
     pub app_socket: bool,
@@ -1146,6 +1147,7 @@ fn archive_variant(
             "-refusals",
         ),
         (stage.script, "-script"),
+        (stage.origin, "-origin"),
         (stage.vectors, "-vectors"),
         (account.is_some_and(|a| a.app_modules), "-app-modules"),
         (account.is_some_and(|a| a.update_script), "-update-script"),
@@ -1288,6 +1290,7 @@ fn archive_variant(
             account.is_some_and(|a| a.origin.account_windows),
             "-windows",
         ),
+        (account.is_some_and(|a| a.native_measure), "-native-measure"),
         (account.is_some_and(|a| a.uniform), "-uniform"),
         (account.is_some_and(|a| a.app_code), "-app-code"),
         (http, "-app-http"),
@@ -1429,6 +1432,7 @@ fn archive_variant(
             (account.archive.list_selection, "exact_list_selection"),
             (account.archive.list_primary, "exact_list_primary"),
             (account.archive.geometry, "exact_geometry_observers"),
+            (account.native_measure, "exact_native_measure"),
             (account.uniform, origin_product::TEXT),
             (account.app_code, "exact_app_library"),
             (http, "exact_app_http"),

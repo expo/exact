@@ -318,6 +318,13 @@ fn delivery_links_only_the_lookups_the_app_uses() {
         // Only an app with a collection looks for its plan under that name.
         assert!(args.iter().any(|a| a == "origin"));
         hooks.delivery = swift_hooks::DeliveryHooks::View;
-        assert!(!archive(&hooks).iter().any(|a| a == "origin"));
+        let view = archive(&hooks);
+        assert!(!view.iter().any(|a| a == "origin"));
+        // Two builds at a time must not replace each other's archive.
+        let folder = |args: &[String]| {
+            let at = args.iter().position(|a| a == "--target-dir").unwrap();
+            args[at + 1].clone()
+        };
+        assert_ne!(folder(&args), folder(&view));
     }
 }

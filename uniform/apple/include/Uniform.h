@@ -70,6 +70,9 @@ void exact_uniform_fonts(void *view, void *context,
 // a size in the engine's lines of glyphs. Null for a font of the platform.
 const void *exact_uniform_own_font(uint32_t face, uint32_t size);
 
+// The same for the font in place of the system's, or of its `fixed` one, in a weight of CSS.
+const void *exact_uniform_system_font(uint32_t weight, bool italic, bool fixed, uint32_t size);
+
 // Says how to get the CALayer of the view that shows a node, which `layer` returns, or null. The view
 // calls it with `context` during exact_uniform_refresh, for a node that the platform shows itself and
 // that the page paints something over.
@@ -79,8 +82,12 @@ void exact_uniform_views(void *view, void *context, void *(*layer)(void *, uint3
 // view decode it for each size that it is shown in. Replaces the last one.
 void exact_uniform_picture(void *view, const uint8_t *source, size_t count, void *image);
 
-// Has the picture of the image `node`, which the view was just given, come in so many seconds over the
-// one that stood in for it.
+// Lets go of the pictures that the scene no longer names, but for the last few. Calls `gone` with the source
+// of each.
+void exact_uniform_forget(void *view, void *context, void (*gone)(void *context, const uint8_t *source, size_t count));
+
+// Has the picture of the image `node`, which the view is given next, come in so many seconds over the
+// one that stood in for it, or over the one before.
 void exact_uniform_arrives(void *view, uint32_t node, float seconds);
 
 // Shows a node and what is in it in the sublayers of another CALayer, and no longer in the page. For
