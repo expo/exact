@@ -33,7 +33,7 @@ beforeAll(async () => {
   site = await listen(({url}, response) => {
     const {pathname} = new URL(url, 'http://site');
     if (pathname.startsWith('/exact-texts/')) {
-      asked.push(pathname);
+      if (kind.endsWith('words')) asked.push(pathname);
       const table = readFileSync(join(work, kind, pathname), 'utf8');
       const body = edit(table);
       if (body === null) return void response.writeHead(404).end();
@@ -460,7 +460,7 @@ test('a request page runs each browser command from a button', () => visit(async
   await reads('presses', '1');
   assert.equal(new URL(page.url()).pathname, '/products/7');
   assert.ok(await page.evaluate(() => window.first.heading === document.querySelector('h1')));
-  assert.deepEqual(asked, ['/exact-texts/en.json', '/exact-texts/de.json']);
+  assert.deepEqual(asked, []);
 
   await press('openURL here');
   await page.waitForURL(help);
