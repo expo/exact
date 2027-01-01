@@ -81,34 +81,33 @@ impl Loader<'_, '_> {
                     .chars()
                     .map(|c| if c.is_ascii_alphanumeric() { c } else { '_' })
                     .collect();
+                let provider = unit.file.modules.first().filter(|m| m.compiled_provider);
                 let mut own = HashMap::new();
                 for (kind, name) in declarations(&unit.file) {
                     let key = (kind, name.to_owned());
                     if own.contains_key(&key) {
                         continue;
                     }
-                    if kind == Kind::Call {
-                        if let Some(m) = unit
+                    if let Some(provider) = provider.filter(|_| kind == Kind::Call) {
+                        // A provider generates bindings in its own namespace. Two modules
+                        // can expose different records under the same local name.
+                        let exported = unit
                             .file
                             .modules
                             .iter()
-                            .find(|m| m.compiled_provider && m.name == name)
-                        {
+                            .find(|m| m.name == name)
+                            .map(|m| m.declared.as_str())
+                            .or_else(|| {
+                                unit.file
+                                    .shapes
+                                    .iter()
+                                    .any(|s| s.name == name)
+                                    .then_some(name)
+                            });
+                        if let Some(exported) = exported {
                             own.insert(
                                 key,
-                                exact_library_build::qualified_source(&m.package, &m.declared),
-                            );
-                            continue;
-                        }
-                    }
-                    // A provider generates bindings in its own namespace. Two modules
-                    // can each export a different record under the same local name.
-                    if kind == Kind::Call && unit.file.shapes.iter().any(|shape| shape.name == name)
-                    {
-                        if let Some(m) = unit.file.modules.iter().find(|m| m.compiled_provider) {
-                            own.insert(
-                                key,
-                                exact_library_build::qualified_source(&m.package, name),
+                                exact_library_build::qualified_source(&provider.package, exported),
                             );
                             continue;
                         }

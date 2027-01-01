@@ -50,6 +50,18 @@ fn check_build(lang: Language) {
         env: &[],
         plans: Some(&plans),
     };
+    if lang == Language::Rust {
+        fs::write(app.join("app.json"), "{}").unwrap();
+        let why = package
+            .build_all(false)
+            .err()
+            .expect("unlisted include_str!");
+        assert!(
+            why.contains("label.txt") && why.contains("app.json"),
+            "{why}"
+        );
+        fs::write(app.join("app.json"), manifest.to_string()).unwrap();
+    }
     package.build_all(false).unwrap();
     let built = digest();
     fs::write(app.join("README.md"), "example").unwrap();
