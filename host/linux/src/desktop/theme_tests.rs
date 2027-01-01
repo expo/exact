@@ -23,7 +23,9 @@ const PAGE: &str = r#"component App
     column width=500 height=440 gap=8 padding=8
       text "Words"
       input bind=draft aria-label="Draft" width=160 height=36
-      button "Press" width=100
+      row gap=8
+        button "Press" width=100
+        button "Plain" buttonStyle="plain" width=100
       select aria-label="Size" width=100 height=36
         option "Large" value="l"
       row gap=8
@@ -48,8 +50,8 @@ const PAGE: &str = r#"component App
 "#;
 
 /// "Late" is in a box that is always dark. GTK alone draws the list that says "Large".
-const PARTS: [&str; 7] = [
-    "Words", "Typed", "Press", "Inside", "Late", "Rename", "Large",
+const PARTS: [&str; 8] = [
+    "Words", "Typed", "Press", "Plain", "Inside", "Late", "Rename", "Large",
 ];
 
 /// A theme whose name does not say that it is dark, and that has no light look.
@@ -272,7 +274,9 @@ component App:
     column width=400 height=200 gap=8 padding=8:
       text `Page ${top(nav).url}`
       input bind=draft aria-label="Draft" width=160 height=36
-      button "Press" width=100
+      row gap=8:
+        button "Press" width=100
+        button "Plain" buttonStyle="plain" width=100
       select aria-label="Size" width=100 height=36:
         option "Large" value="l"
       row gap=8:
@@ -291,10 +295,10 @@ async fn choose_in_one_window() {
     };
     first.eventually(|_| note().is_some()).await;
     let other = Hand(note().unwrap());
-    let parts = ["Page /note", "Typed", "Press", "Large"];
+    let parts = ["Page /note", "Typed", "Press", "Plain", "Large"];
     shows(&other, "at first", &parts, [false, false]).await;
     press(&first, "Dark");
-    let own = ["Page /", "Typed", "Press", "Large"];
+    let own = ["Page /", "Typed", "Press", "Plain", "Large"];
     shows(&first, "a dark window", &own, [true, true]).await;
     shows(&other, "beside a dark window", &parts, [false, true]).await;
     first.0.close();
@@ -336,4 +340,34 @@ fn seeded_a_window_hears_that_another_one_changed_the_theme() {
     assert_eq!(hears(), (false, Some(true)));
     asks.pin(None);
     assert_eq!(hears(), (false, None));
+}
+
+/// GTK's own preference can change while an app has a choice, and it decides again after that.
+#[gtk4::test]
+#[ignore = "requires a GTK display"]
+fn seeded_a_preference_of_gtk_outlasts_the_choice_of_a_window() {
+    let gtk = Settings::default().unwrap();
+    for count in [1, 2] {
+        let theme = Rc::<Theme>::default();
+        let windows: Vec<_> = (0..count).map(|_| Window::new()).collect();
+        let watched = windows.iter().map(|window| {
+            let (send, _) = std::sync::mpsc::channel();
+            Watch::start(window, &send, &theme, current(window, &theme))
+        });
+        let watched: Vec<_> = watched.collect();
+        let settle = || while glib::MainContext::default().iteration(false) {};
+        watched[0].pin(Some(false));
+        gtk.set_gtk_application_prefer_dark_theme(true);
+        settle();
+        assert!(
+            !draws_dark(&windows[0]),
+            "the app's choice, {count} windows"
+        );
+        watched[0].pin(None);
+        settle();
+        assert!(draws_dark(&windows[0]), "GTK's preference, {count} windows");
+        gtk.set_gtk_application_prefer_dark_theme(false);
+        settle();
+        assert!(!draws_dark(&windows[0]), "at last, {count} windows");
+    }
 }

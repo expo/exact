@@ -1172,15 +1172,22 @@ impl Native {
         let prominent = look == ButtonLook::Prominent && c.enabled && !c.meta.destructive;
         let tinted = prominent && c.palette.accent.is_some();
         // GTK draws the face without an accent of the app, and the face of a disabled button.
-        let themed = !tinted && (look == ButtonLook::Prominent || look == ButtonLook::Flat);
+        // A flat button has the page for its ground, so its letters are the page's in the other scheme.
+        let bare = look == ButtonLook::Flat && c.palette.apart();
+        let themed = !tinted && !bare && look != ButtonLook::Raised;
         if !themed && (c.palette.styled || (c.kind == Kind::Button && c.palette.accent.is_some())) {
             use exact_scene::ColourRole;
             let (face, label) = match c.kind {
                 _ if tinted => (Some(ColourRole::AccentColor), ColourRole::AccentColorText),
+                _ if bare && !c.enabled => (None, ColourRole::GrayText),
+                _ if bare => (None, ColourRole::CanvasText),
                 Kind::Button => (Some(ColourRole::ButtonFace), ColourRole::ButtonText),
                 Kind::Field => (Some(ColourRole::Field), ColourRole::FieldText),
                 _ => (None, ColourRole::CanvasText),
             };
+            if bare {
+                properties.push_str("background: none;");
+            }
             if let Some(fill) = face.and_then(|role| c.palette.role(role)) {
                 write!(properties, "background: #{fill:08x};").unwrap();
             }

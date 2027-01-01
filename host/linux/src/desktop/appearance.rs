@@ -78,10 +78,15 @@ pub(super) fn resolve(preference: u8, system: System) -> Palette {
 }
 
 impl Palette {
+    /// GTK draws the other scheme here.
+    pub(super) fn apart(&self) -> bool {
+        self.dark != self.toolkit
+    }
+
     /// The ground and the ink of a surface that GTK would draw in the other scheme.
     pub(super) fn surface(&self) -> Option<String> {
         let (ground, ink) = (self.canvas(), self.canvas_text());
-        (self.dark != self.toolkit)
+        self.apart()
             .then(|| format!("background: #{ground:08x}; color: #{ink:08x};"))
     }
 
@@ -159,17 +164,18 @@ pub(super) struct Theme {
     own: Cell<Option<bool>>,
     /// The choices of the open windows, in the order in which they were made.
     pins: RefCell<Vec<(*const Ear, bool)>>,
-    asking: Cell<bool>,
+    /// The look that was last asked for. GTK's setting has another value only when somebody else
+    /// wrote it.
+    asked: Cell<Option<bool>>,
     /// The preference and the theme's name, and whether that theme is dark without a pin.
     known: RefCell<Option<((bool, Option<glib::GString>), bool)>>,
 }
 
 impl Theme {
     fn ask(&self, gtk: &Settings, dark: bool) {
+        self.asked.set(Some(dark));
         if gtk.is_gtk_application_prefer_dark_theme() != dark {
-            self.asking.set(true);
             gtk.set_gtk_application_prefer_dark_theme(dark);
-            self.asking.set(false);
         }
     }
 
@@ -336,12 +342,13 @@ impl Watch {
         let prefer = {
             let ear = ear.clone();
             gtk.connect_gtk_application_prefer_dark_theme_notify(move |gtk| {
-                // One window asks, and the others see what came of it.
-                if ear.theme.asking.get() {
+                // One window asks, and the others see what came of it. GObject runs a handler again
+                // when it writes the setting, so the value tells who wrote it.
+                let now = Some(gtk.is_gtk_application_prefer_dark_theme());
+                if ear.theme.asked.get() == now {
                     return later();
                 }
-                let own = gtk.is_gtk_application_prefer_dark_theme();
-                ear.theme.own.set(Some(own));
+                ear.theme.own.set(now);
                 ear.hear();
             })
         };
