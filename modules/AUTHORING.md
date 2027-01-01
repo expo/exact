@@ -3846,6 +3846,11 @@ Each module can use a compiled language available to the app. Put
 `app.c`, `app.cpp`, `app.zig`, `app.lsr`, `app.blood`, `app.swift`,
 or `app.kt` in the same position as `app.rs`. The language's
 build inputs, runtime requirements and target restrictions apply there too.
+An app and its modules can each have an `app.kt`. Leave out the package
+declaration and use the usual `exact.app`, `exact.types` and `exact.packages`
+imports. Exact assigns each module its own Kotlin package, so two modules
+can both call their class `Hand`.
+
 Put the module's compiler settings in `module.json` beside `module.contract`.
 For example, `{"code":{"c":{"libraries":["z"]}}}` links the system library
 `z` to this C provider. Resolve paths from the module directory. Declare

@@ -179,7 +179,8 @@ call `normalize(value=" ab ")` to get `"AB"`. Exact generates
 the options record from the named arguments. Each module builds as a
 separate library with its own state per session. The build qualifies the
 operation as `local/item-code.normalize`. Two modules can export the same
-name. Import them with different aliases when you use both in one file.
+name, even if they use different [compiled languages](compiled-app-code.md).
+Import them with different aliases when you use both in one file.
 Put each module's compiler settings in `module.json` beside the declaration.
 Approve grants in the app's `app.json`. A web build includes the WebAssembly
 library automatically.

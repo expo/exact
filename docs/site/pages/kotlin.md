@@ -6,6 +6,12 @@ Use it when you want Kotlin's coroutines, Android SDK APIs, or JVM/Android Maven
 
 `app.kt` changes only with a new release of the app. If a function has to change in an [update over the air](../../@main/toolchain/guides/app.md#opt-a-build-into-signed-updates), write that function in `app.ts`.
 
+## Share a Kotlin module
+
+An app and any of its modules can each have an `app.kt`. Put the module's file beside its `module.contract`, for example in `modules/deck`. List `"local/deck"` in the app's `packages`. Put the module's compiler settings under `code` in `module.json`.
+
+Leave out the Kotlin package declaration in `app.kt`. Use the same imports as in the app. Exact gives each module its own package. If both `local/deck` and `local/hand` declare `deal`, use `use deal as firstCard from "local/deck"` and `use deal as nextCard from "local/hand"` in the same Contract file. Both Kotlin files export `"deal"`.
+
 ## Write a function
 
 In this example, one resource lists trips, a second one summarizes them over a zero-copy table, and a button adds a trip.
