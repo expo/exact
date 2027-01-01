@@ -326,10 +326,10 @@ component App:
     touring = e.newState == "open"
   view:
     column padding=16 gap=12 align-items="flex-start":
+      button (touring ? "Next" : "Start") press=next testId="next"
       row gap=16:
         for name in ["inbox", "search", "archive"] key=name:
           text name id=name
-      button (touring ? "Next" : "Start the tour") press=next testId="next"
       column id="tour" popover="manual" toggle=told padding=12 gap=8 testId="tour":
         text `This is ${place}` testId="here"
         button "Stop" press=stop testId="stop"

@@ -320,3 +320,37 @@ fn popovers_of_actions_and_of_buttons_share_one_stack() {
     let name = "popovers_of_actions_and_of_buttons_share_one_stack";
     run(name, MIXED, mix_actions_and_buttons());
 }
+
+/// The page that the window shows next already has what `toggle` changed, whatever opened or
+/// closed the popover.
+#[test]
+fn toggle_is_heard_before_the_next_frame() {
+    let source = r#"component App:
+  state now = "closed"
+  action told(e: ToggleEvent):
+    now = e.newState
+  view:
+    column width=300 height=300:
+      button "Open" popovertarget="menu" testId="open"
+      row contextPopover="menu" testId="row":
+        text "Words"
+      text now testId="now"
+      column id="menu" popover="auto" role="menu" toggle=told:
+        button "Act" role="menuitem"
+"#;
+    let plan = contract::compile(source).unwrap();
+    let mut host: crate::Host =
+        crate::Host::boot_product(plan, "/", (), (), (360, 400), api::desktop_links()).unwrap();
+    host.frame().unwrap();
+    let [open, row] = ["open", "row"].map(|id| host.find(id).unwrap());
+    let now = |host: &crate::Host| host.text("now").unwrap();
+    host.press(open).unwrap();
+    assert_eq!(now(&host), "open");
+    host.frame().unwrap();
+    backend::Backend::input(&mut host, Action::Dismiss(0, 0, 0)).unwrap();
+    assert_eq!(now(&host), "closed");
+    host.frame().unwrap();
+    let ask = crate::host::shortcut::Ask::at([40, 50, 0, 0]);
+    host.ask_context(row, &ask).unwrap();
+    assert_eq!(now(&host), "open");
+}

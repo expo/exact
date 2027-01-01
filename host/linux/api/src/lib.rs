@@ -824,7 +824,12 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Resul
                     && (!button
                         || prop_value(PropId::Href).is_some()
                         || prop_value(PropId::Command).is_some()))
-                || (action && (!target || !panels::action(text(PropId::Popovertargetaction))))
+                || (action
+                    && (!target
+                        || !literal(PropId::Popovertargetaction, "hide")
+                            && !(cfg!(feature = "popover-commands")
+                                && (literal(PropId::Popovertargetaction, "show")
+                                    || literal(PropId::Popovertargetaction, "toggle")))))
                 || (popup && (!target || !literal(PropId::AccessibilityHasPopup, "menu")))
             {
                 return Err(panels::REPAIR.into());
