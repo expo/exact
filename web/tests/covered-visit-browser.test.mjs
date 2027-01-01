@@ -248,13 +248,19 @@ const restored = replace(replace(again('replaceCovered(nav, draftVisit, url)', '
   '      h1 "Draft"', '      h1 "Draft"\n      link "Details" href="#details"');
 const onward = replace(source, '      button "Leave" press=leave',
   '      link "More" href=path("document", "8")\n      button "Leave" press=leave');
-const tabs = `routes nav:
+const tabs = guarded => `routes nav:
   tab inbox "/":
     draft "/draft"
-    contact "/contact"
-  tab settings "/settings"
+    contact "/contact"${guarded ? '\n      when unlocked else redirect verify' : ''}
+  tab settings "/settings":
+    profile "/profile"
+    alerts "/alerts"
+  verify "/verify" ?next: string = ""
 
 component App:
+  state unlocked = true
+  action lock:
+    unlocked = false
   action follow(url: string):
     nav = go(nav, url)
   action settings:
@@ -265,6 +271,18 @@ component App:
       link "Draft" href=path("draft")
       link "Contact" href=path("contact")
       button "Settings" press=settings
+      link "Profile" href=path("profile")
+      link "Alerts" href=path("alerts")
+      button "Lock" press=lock
+      for entry in stack(nav) key=entry.id:
+        column navigationKey=entry.id.toString():
+          if entry.name == "draft":
+            Draft()
+
+component Draft:
+  state note = ""
+  view:
+    input bind=note aria-label="Note"
 `;
 const verbs = ['replaceCovered', 'replace', 'go', 'open', 'push', 'reset'];
 const refused = `routes nav:
@@ -345,23 +363,67 @@ for (const engine of ['chromium', 'firefox', 'webkit']) for (const [mode, files]
     expect(new URL(page.url()).hash).toBe('#details');
     expect((await router(page)).stack.at(-1)[5]).toBe('details');
   });
-  check('tab-jump', tabs, async page => {
+  async function openSettings(page) {
     await page.getByRole('link', {name: 'Draft'}).click();
     await shows(page, 'draft');
     const draft = await router(page);
+    await page.getByLabel('Note').fill('Call at six');
     await page.getByRole('link', {name: 'Contact'}).click();
     await shows(page, 'contact');
+    const recorded = await router(page);
     await page.getByRole('button', {name: 'Settings'}).click();
     await shows(page, 'settings');
+    return [draft.stack, recorded.stack];
+  }
+  check('tab-jump', tabs(false), async page => {
+    const [draft] = await openSettings(page);
     await page.evaluate(() => history.go(-2));
     await shows(page, 'draft');
     expect((await router(page)).tab).toBe('inbox');
-    expect((await router(page)).stack).toEqual(draft.stack);
+    expect((await router(page)).stack).toEqual(draft);
     await page.reload();
     await page.evaluate(() => history.go(2));
     await shows(page, 'settings');
     expect((await router(page)).tab).toBe('settings');
   });
+  if (mode === 'shell') for (const guarded of [false, true])
+    check(guarded ? 'tab-stack-guard' : 'tab-stack', tabs(guarded), async page => {
+      const jump = async (delta, name) => {
+        await page.evaluate(n => history.go(n), delta);
+        await shows(page, name);
+        expect(path(page)).toBe(name === 'inbox' ? '/' : '/' + name);
+        return router(page);
+      };
+      const [draft, contact] = await openSettings(page);
+      await page.getByRole('link', {name: 'Profile'}).click();
+      await shows(page, 'profile');
+      await page.getByRole('link', {name: 'Alerts'}).click();
+      await shows(page, 'alerts');
+      const alerts = await router(page);
+
+      // Shorten both stacks to their roots before jumping over the intermediate entries.
+      await jump(-2, 'settings');
+      const inbox = await jump(-3, 'inbox');
+      await page.reload();
+      await shows(page, 'inbox');
+      const forward = await jump(5, 'alerts');
+      expect(forward.tab).toBe('settings');
+      expect(forward.stack).toEqual(alerts.stack);
+      expect(forward.tabs.find(([tab]) => tab === 'inbox')[1]).toEqual(inbox.stack);
+      if (guarded) {
+        await page.getByRole('button', {name: 'Lock'}).click();
+        await jump(-3, 'verify');
+        expect(new URL(page.url()).searchParams.get('next')).toBe('/contact');
+      } else {
+        const back = await jump(-3, 'contact');
+        expect(back.tab).toBe('inbox');
+        expect(back.stack).toEqual(contact);
+        expect(back.tabs.find(([tab]) => tab === 'settings')[1]).toEqual(alerts.stack);
+        expect((await jump(-1, 'draft')).stack).toEqual(draft);
+        expect(await page.getByLabel('Note').inputValue()).toBe('Call at six');
+        expect((await jump(1, 'contact')).stack).toEqual(contact);
+      }
+    });
   check('unmatched-replace', refused, async page => {
     await page.getByRole('link', {name: 'New draft'}).click();
     await page.getByRole('button', {name: 'Save'}).click();
