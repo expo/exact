@@ -29,11 +29,13 @@ mod face;
 mod fields;
 mod fixed;
 mod inline;
+#[cfg(any(feature = "line-looks", feature = "desktop"))]
+mod lines;
 mod native;
 mod palette;
 pub use inline::{fill_inline, Run};
 #[cfg(any(feature = "line-looks", feature = "desktop"))]
-pub use palette::LineLook;
+pub use lines::{Around, LineLook, Lined, Underline};
 pub use palette::{Contrast, Desktop, Palette, Tone};
 mod offsets;
 #[cfg(feature = "pages")]
@@ -133,7 +135,12 @@ impl Control {
 
     /// Whether pointer input at a point of the frame reaches this control.
     pub fn covers(&self, x: i32, y: i32) -> bool {
-        !self.pointer_ignored && self.rect.intersect(self.clip).contains(x, y)
+        !self.pointer_ignored && self.holds(x, y)
+    }
+
+    /// Whether its visible part holds a point of the frame.
+    pub(crate) fn holds(&self, x: i32, y: i32) -> bool {
+        self.rect.intersect(self.clip).contains(x, y)
     }
 }
 
@@ -524,6 +531,9 @@ pub(crate) fn veil(view: &View<'_>, id: u32, own: Palette, blur: impl FnOnce(f32
 struct Inherited {
     sampling: crate::frame::Sampling,
     palette: Palette,
+    /// The palette of the whole scene.
+    #[cfg(feature = "line-looks")]
+    page: Palette,
     surface: Option<Surface>,
     moving: bool,
     #[cfg(feature = "poses")]
@@ -1100,7 +1110,7 @@ fn node<'scene, const HARDWARE: bool>(
     #[cfg(feature = "drawn-elsewhere")]
     let hovers = hovers || native.hovers(id);
     #[cfg(feature = "pointing")]
-    if !ignored && (hovers || !out.hovers.is_empty()) {
+    if hovers || !ignored && !out.hovers.is_empty() {
         let mut hit = target();
         hit.cover_only = !hovers;
         // A pose can move a box over a listener when its layer closes.
@@ -1143,7 +1153,7 @@ fn node<'scene, const HARDWARE: bool>(
         let own = palette.window && flags & flag::FIELDBARE != 0;
         let field = (idle && (own || from.surface.is_some())).then(|| (palette, label_ink()));
         radii = face::<HARDWARE>(
-            view, out, id, kind, rect, from.clip, alpha, flags, field, palette, batch, native,
+            view, out, id, kind, rect, &from, alpha, flags, field, palette, batch, native,
         );
     } else if kind == Kind::Text && !delegated {
         let shapes = native.shapes();
@@ -1172,7 +1182,7 @@ fn node<'scene, const HARDWARE: bool>(
             composed = joined.is_some() || shapes && !item.children.is_empty();
             #[cfg(feature = "line-looks")]
             if let Some(text) = flat.filter(|_| shapes) {
-                let colours = (palette, faded(label_ink(), alpha));
+                let colours = (from.page, palette, faded(label_ink(), alpha), alpha);
                 joined = inline::inked(view, id, text, white_space, colours);
             }
             if let Some(text) = joined.as_ref().map(|p| p.text.as_str()).or(flat) {
