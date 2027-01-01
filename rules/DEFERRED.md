@@ -423,7 +423,8 @@ than the beta still needs that reason answered.
   the four touch handlers and context menus, including the target, contact
   size, movement and lock keys. This includes Scroll Lock on a pointer on
   Android, Windows and the web. The owner also released `MouseEvent.isTrusted`
-  on Windows and the web under the same waiver.
+  on all six hosts, and the pointer record of `contextmenu` on Linux and
+  Windows, under the same waiver.
   On Windows the owner released `PointerEvent` and `HoverEvent` after the boolean on `hover`,
   and the target, contact size, movement and lock keys of a `PointerEvent`.
 
@@ -745,7 +746,7 @@ than the beta still needs that reason answered.
   The owner waiver of 2026-12-23 covers `-exact-video-start="best"` for HLS recordings in those apps, on Android, on Linux and on Windows.
   In Linux and Windows apps it also covers a start by recent throughput and the limit of the rendition to the box.
   It also covers `poster`, `playbackRate` and addresses from data for a `video` in Linux apps.
-  The owner released `-exact-video-cuts` for local video on the web, in standalone iOS and macOS apps and in Android and Linux apps under the same waiver.
+  The owner released `-exact-video-cuts` for local video on the web, in standalone iOS and macOS apps and in Android, Linux and Windows apps under the same waiver.
   The owner released Windows video feeds with posters and MP4 and HLS addresses from data under the same waiver.
   The owner released automatic picture in picture for inline video on the web, in standalone iOS apps and on Android under the same waiver.
 - **Cross-platform background tasks (`@exact/background`, `background_tasks` manifest, and host adapters)**

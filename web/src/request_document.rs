@@ -18,8 +18,9 @@ pub(super) struct Recipe {
     title: String,
     /// The resources whose failures the app reads, not only that they failed.
     failure_reads: BTreeSet<usize>,
-    /// The resources that only the browser can ask for.
-    browser_asks: BTreeSet<String>,
+    /// The resources that the browser asks for when no host answers a public source, and when one
+    /// does.
+    browser_asks: [BTreeSet<String>; 2],
     digest: String,
     /// Whether a published script reads answers for this plan, in a document or in a file.
     reads: bool,
@@ -54,6 +55,7 @@ impl Recipe {
         census: &Census,
         shared: &route_documents::Shared,
         files: &BTreeMap<String, Vec<u8>>,
+        public: BTreeSet<String>,
     ) -> Self {
         let digest = crate::web_keep::plan_digest12(plan);
         let check = request_answers::check(&digest);
@@ -70,12 +72,12 @@ impl Recipe {
             turn_candidate: shared.turn_candidate,
             title: shared.title.into(),
             failure_reads: request_answers::failure_reads(plan),
-            browser_asks: plan
-                .resources
-                .iter()
-                .filter(|row| needs_browser(plan, row))
-                .map(|row| plan.str(row.name).to_owned())
-                .collect(),
+            browser_asks: [BTreeSet::new(), public].map(|public| {
+                let rows = plan.resources.iter();
+                rows.filter(|row| needs_browser(plan, row, &public))
+                    .map(|row| plan.str(row.name).to_owned())
+                    .collect()
+            }),
         }
     }
 
@@ -237,7 +239,7 @@ pub(super) fn sent(plan: &exact_plan::Plan, request: &Request, reply: &Reply) ->
                 named.map(|(_, value)| value.as_str()).collect::<Vec<_>>()
             };
             let mut rows = plan.resources.iter();
-            let row = rows.find(|row| plan.str(row.name) == request.target);
+            let row = rows.find(|row| plan.str(row.name) == request.target());
             if row.is_some_and(|row| row.keep) {
                 for (key, header) in [("cc", "cache-control"), ("vary", "vary")] {
                     sent[key] = json!(named(header).join(","));
@@ -252,22 +254,23 @@ pub(super) fn sent(plan: &exact_plan::Plan, request: &Request, reply: &Reply) ->
         }
         Reply::Response { status, .. } => json!({"status": status}),
         Reply::Failed { kind, .. } => json!({"kind": format!("{kind:?}")}),
-        Reply::Called(_) | Reply::CalledTable(_) | Reply::Durable(_) => {
-            unreachable!("a request reads over HTTP")
+        Reply::Called(_) => json!({"kind": "Called"}),
+        Reply::CalledTable(_) | Reply::Durable(_) => {
+            unreachable!("a request reads over HTTP or from its host")
         }
     }
 }
 
 impl Answers {
-    pub(super) fn new(recipe: &Recipe) -> Self {
+    pub(super) fn new(recipe: &Recipe, resolves: bool) -> Self {
         Self {
-            browser_asks: recipe.browser_asks.clone(),
+            browser_asks: recipe.browser_asks[usize::from(resolves)].clone(),
             failure_reads: recipe.failure_reads.clone(),
             ..Self::default()
         }
     }
 
-    /// Whether the browser asks for `target`, whose request depends on its window or clock.
+    /// Whether the browser asks for `target`, as [`needs_browser`] decided at preparation.
     pub(super) fn needs_browser(&mut self, target: &str) -> bool {
         let asks = self.browser_asks.contains(target);
         if asks {
@@ -285,9 +288,12 @@ impl Answers {
         reply: &Reply,
     ) -> bool {
         let long = matches!(reply, Reply::Response { status: 200..=299, body, .. }
-            if body.len() > ANSWER_BYTES && engine.reads_body(&request.capability, body));
+        if body.len() > ANSWER_BYTES && match request {
+            Request::Get(work) => engine.reads_body(&work.capability, body),
+            Request::Ask(_) => true,
+        });
         if long {
-            self.left_out.insert(request.target.clone());
+            self.left_out.insert(request.target().into());
         }
         long
     }
@@ -303,7 +309,7 @@ impl Answers {
     ) {
         let plan = engine.plan();
         let mut rows = plan.resources.iter();
-        let Some(index) = rows.position(|r| plan.str(r.name) == request.target) else {
+        let Some(index) = rows.position(|r| plan.str(r.name) == request.target()) else {
             return;
         };
         if let Some(failure) = &engine.reply_failure {
@@ -320,7 +326,7 @@ impl Answers {
             }
         }
         let replies = self.replies.entry(index).or_default();
-        replies.insert(request.url.clone(), sent);
+        replies.insert(request.address().into(), sent);
     }
 
     fn script(&self, digest: &str, url: &str) -> String {

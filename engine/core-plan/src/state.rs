@@ -26,6 +26,8 @@ mod host_reads;
 mod image;
 mod list;
 use list::forest::Payload;
+#[cfg(exact_list_text)]
+pub use list::{HeldRows, RowText};
 pub use list::{ListName, WindowFeedback};
 pub(crate) use list::{WindowReader, Windows};
 pub use list::{PLACEMENT_PIXEL, PLACES};
@@ -130,6 +132,9 @@ struct State {
     project_fields: bool,
     order_members: bool,
     visit_inputs: Option<visits::Reader>,
+    /// The slots that tell the status of each visit's request.
+    #[cfg(exact_visit_status)]
+    visit_status: Box<[visits::StatusSlot]>,
     schedule: bool,
     mutation_start: usize,
     region: Option<MountedRegion>,

@@ -71,6 +71,38 @@ pub(crate) fn fixed_role_pair(plan: &Plan, role: &str) -> Option<[u32; 2]> {
         .and_then(|r| literal_role(plan, plan.str(r.name)))
 }
 
+/// Only a literal in the plan may supply a platform name. Keep its identity
+/// through the cascade, even when two declarations have the same fallback.
+pub(super) fn platform_paint(
+    plan: &Plan,
+    binding: &BindingsRow,
+    css: &str,
+    roles: super::Roles,
+) -> Option<crate::Declaration> {
+    use crate::{Declaration, StyleValue};
+    use exact_core_plan::{paint::PaintOp, BindingKey};
+    let key = u16::try_from(exact_core_plan::platform_paints(plan).position(|s| s == css)?).ok()?;
+    let pair = colour_pair(plan, css)?;
+    let text = binding.is_style(StyleId::TextColor);
+    #[cfg(any(not(exact_core_product), exact_platform_paint))]
+    if let super::Roles::Accent { macos } = roles {
+        let host = if macos { "macos" } else { "ios" };
+        if exact_core_plan::platform_name(css, host).is_some() {
+            return Some(if text {
+                Declaration::Set(StyleValue::PlatformColor(key, pair))
+            } else {
+                Declaration::Paint(PaintOp::platform_background(key, pair))
+            });
+        }
+    }
+    let _ = (roles, key);
+    Some(if text {
+        Declaration::Set(StyleValue::ColorPair(pair))
+    } else {
+        Declaration::Paint(PaintOp::background(pair))
+    })
+}
+
 /// The fallback of a token that is a platform colour. The kernel's table has it too, except
 /// that of `AccentColor`.
 pub(crate) fn platform_token<'p>(plan: &'p Plan, name: &str) -> Option<&'p str> {

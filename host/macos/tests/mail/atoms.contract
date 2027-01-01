@@ -28,6 +28,9 @@ component App:
       text picked testId="picked"
       text "Up [x](tall:1)" markup="markdown" atoms="tall" atomFaces=[AtomFace(source="[x](tall:1)", label="", icon="symbol:sf/square.fill", title="", color="", backgroundColor="", direction="", ariaLabel="")] testId="tall" color="#aa0000" width=62
       text "[1](rank:key)[1](rank:key)" markup="markdown" atoms="rank" atomFaces=faces testId="twice" color="#aa0000" user-select="text"
+      column user-select="text":
+        text "Team" testId="team"
+        text "By [Sam](who:1)[Sam](who:1)" markup="markdown" atoms="who" atomFaces=faces
       button "Promote" press=promote testId="promote"
       list id="rows" virtualized=true listStyle="none" width=320 height=180 estimated-item-height=24:
         for i in rows key=i:

@@ -89,7 +89,11 @@ fn every_reader_gives_the_bodies_in_full() {
         Plan::decode(&wire).unwrap(),
         Plan::decode_admitted::<{ table_id::ALL_MASK }>(&wire).unwrap(),
         Plan::decode_static(lasting).unwrap(),
-        Plan::decode_admitted_mapped::<{ table_id::ALL_MASK }>(lasting).unwrap(),
+        crate::input::PlanInput::decode_mapped::<{ table_id::ALL_MASK }>(lasting)
+            .unwrap()
+            .plan()
+            .as_ref()
+            .clone(),
     ] {
         assert!(read.shares_code_shapes());
         assert_eq!(read.encode(), wire);

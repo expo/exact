@@ -925,11 +925,14 @@ let models = worker.expect("a made world ran its preparation")?;
 
 Give the worker `models` once the mount is ready. The preview game reserves a rigid model. For a skinned model like Fox, use `animated_models` as above and return the animation state from the reservation. To load the converted file, call `let shown = models.read_model("stage", file, 96 << 20)?;` on the worker. This allows a file of up to 96 MiB. Dropping the world stops the stream before the next read. Set a timeout on the source so a read already in progress can finish.
 
-The [Android adapter check](../android/tests/models.rs) encodes frames without opening a display. Run it from the repository root.
+The [Android adapter check](../android/tests/models.rs) uses the preview’s own constructors. It loads a converted triangle into `stage`, waits for the frame that draws it and clears it. Run it from the repository root. The second command also exercises the Android worker channel.
 
 ```sh
 cargo test --manifest-path game/Cargo.toml -p exact-game-android --test models
+cargo test --manifest-path game/Cargo.toml -p exact-game-android --features models --test models
 ```
+
+To use the [preview](../fixtures/model-preview/src/hosted.rs) in your own Android host, register `exact_game_model_preview::hosted_world` and set `hosted_with_assets` to `Some(exact_game_model_preview::hosted_world_with_assets)`. Call `make_with_assets` with the device’s capabilities. Pass `exact_game_model_preview::places` to `reserve_models` once, during preparation. The shader bake uses the same producers and reservation.
 
 **A Java worker with an embedded Android world.** For a custom host with one game, enable the `models` feature on `exact-game-android`. In the game's `impl Library`, set `const PLACES: Option<exact_game_android::Places> = Some(places);`. Compile [WorldModels.java](../../android/shell/models/dev/exact/shell/WorldModels.java) with the shell. Keep its class name and native methods when shrinking the app.
 
@@ -946,7 +949,9 @@ class Preview {
 }
 ```
 
-Pass `null` to clear the place. The call waits for the frame that encodes the change and returns `true` for a load or `false` for a clear. It throws `IllegalStateException` if the world closes or refuses the operation. Bound the download before reading it into memory. The bridge copies at most 96 MiB from Java. A hidden world may wait for its next visible frame. Contract buttons on Android still need a host adapter.
+Pass `null` to clear the place. The call waits for the frame that encodes the change and returns `true` for a load or `false` for a clear. It throws `IllegalStateException` if the world closes or refuses the operation. Bound the download before reading it into memory. The bridge copies at most 96 MiB from Java. A hidden world may wait until it becomes visible again. Even after the reply, the display may still show the previous frame.
+
+Android Contract buttons cannot call `loadModel` or `unloadModel` yet. In a shared app, guard web calls with `if page.platform == "web"` where `page` comes from `exactPage()`. The Android build looks for the game under `worlds.world` in `app.json`. A drawing surface named `world` under `surfaces` cannot receive a model.
 
 For downloads, compile [ModelDownloads.java](../../android/shell/models/dev/exact/shell/ModelDownloads.java) alongside the bridge and give the app the Android `INTERNET` permission. Create one controller after `onReady`. A button can replace a preview with a converted bundle at a direct HTTPS URL.
 

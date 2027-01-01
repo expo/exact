@@ -41,3 +41,21 @@ fn only_a_plan_with_atom_faces_links_its_pills() {
         }
     }
 }
+
+#[test]
+fn only_a_selection_group_with_pills_links_their_pasteboard_writer() {
+    let config = MacosAppConfig::defaults_for("Atoms");
+    for (source, linked) in [
+        (include_str!("../mail/selection-group.contract"), false),
+        (include_str!("../mail/atoms.contract"), true),
+    ] {
+        let plan = contract::compile(source).unwrap();
+        for release in [false, true] {
+            let (_, links) = emit_links(&select_for_plan(&plan, &config, release));
+            assert_eq!(
+                links.contains(include_str!("../../swift/PagePills.swift")),
+                linked
+            );
+        }
+    }
+}

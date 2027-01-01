@@ -101,7 +101,7 @@ pub(crate) fn compile_mapped(
     let has_ts = dir.join("app.ts").is_file();
     reject_if!(origin && local::has_browser(plan) =>
         "Use Browser in a standalone app without collections.");
-    reject_if!(origin && local::has_calls(plan) =>
+    reject_if!(origin && !local::runs_beside_collection(plan) =>
         "macOS Origin collections cannot run app-owned Swift calls yet");
     let account_actor = origin
         && map
@@ -261,6 +261,9 @@ pub(crate) fn compile_mapped(
     reject_if!(id.as_str().is_none_or(|id| id.trim().is_empty()) && calls::imports_secrets(dir) =>
         "exact:secrets needs an app identity, because macOS keeps each secret under it. Set app.id and app.name in app.json beside app.contract.");
     manifest.declare_actor_reads(signatures, &mut types);
+    if let Some(map) = map {
+        map.declare_stream_reads(signatures, &mut types);
+    }
     let actor = manifest.data_actor();
     // The account door keeps its own secrets. `exact:secrets` keeps the other names.
     let reserved = calls::Reservations {

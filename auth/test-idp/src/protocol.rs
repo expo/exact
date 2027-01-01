@@ -43,6 +43,7 @@ pub struct Provider {
     default_account: Option<String>,
     mount: &'static str,
     api_key: Option<&'static str>,
+    picture: Option<&'static [u8]>,
     allowed_callback_schemes: Vec<String>,
     codes: HashMap<String, Code>,
     refresh: HashMap<String, (String, String)>,
@@ -75,6 +76,7 @@ impl Provider {
             default_account,
             mount: config.mount,
             api_key: config.api_key,
+            picture: config.picture,
             allowed_callback_schemes: config.allowed_callback_schemes,
             code_ttl: config.code_ttl.unwrap_or(Duration::from_secs(60)),
             access_ttl: config.access_ttl.unwrap_or(Duration::from_secs(3600)),
@@ -104,12 +106,15 @@ impl Provider {
                     "subject"
                 };
                 self.log.me_count += 1;
-                let access = request.bearer.and_then(|token| self.access.get(&token));
-                access
-                    .filter(|_| !faults.reject_bearer)
-                    .filter(|(_, expires)| Instant::now() < *expires)
-                    .map(|(subject, _)| Response::json("200 OK", json!({(key):subject})))
+                self.bearer(&request, faults)
+                    .map(|subject| Response::json("200 OK", json!({(key):subject})))
                     .unwrap_or_else(|| self.error("401 Unauthorized", "invalid_token"))
+            }
+            ("GET", path) if self.picture.is_some() && path.starts_with("/api/pictures/") => {
+                match self.bearer(&request, faults).and(self.picture) {
+                    Some(picture) => Response::Picture(picture),
+                    None => self.error("401 Unauthorized", "invalid_token"),
+                }
             }
             ("GET", "/fixture/log") => return Response::json("200 OK", &self.log),
             _ => self.error("404 Not Found", "not_found"),
@@ -120,6 +125,12 @@ impl Provider {
             status: response.code(),
         });
         response
+    }
+
+    /// The account of a live access token.
+    fn bearer(&self, request: &Request, faults: FaultConfig) -> Option<&str> {
+        let (subject, expires) = self.access.get(request.bearer.as_ref()?)?;
+        (!faults.reject_bearer && Instant::now() < *expires).then_some(subject)
     }
 
     pub fn served(&self) -> &[Served] {

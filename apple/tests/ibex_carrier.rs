@@ -1490,3 +1490,7 @@ fn reminder_show_runs_only_in_view_and_never_as_an_activation() {
 #[cfg(feature = "app-modules")]
 #[path = "ibex_carrier/push.rs"]
 mod push;
+
+#[cfg(feature = "script-streams")]
+#[path = "ibex_carrier/streams.rs"]
+mod streams;

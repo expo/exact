@@ -238,7 +238,9 @@ import UIKit
       finish()
       return
     }
-    let expected = ["🌊 @sam", "🌊 @sam7", "🌊 @sam", "🌊 @sam", "🌊 @あam"][lineStep]
+    let expected =
+      ["🌊 @sam", "🌊 @sam7", "🌊 @sam", "🌊 @sam", "🌊 @あam"][lineStep]
+      + (lineStep == 1 ? "" : " بَّْٰٓ")
     let id = UInt32(line.tag)
     guard host.fieldValues[id] == expected, line.text == expected, host.dirtyFields[id] == nil
     else {
@@ -250,7 +252,25 @@ import UIKit
       }
       return
     }
+    if lineStep == 0 {
+      // A controlled write can paint the new spans before UIKit lays out the new line.
+      line.text = "Hg"
+      line.layoutIfNeeded()
+      line.text = expected
+      line.applyDecorations()
+    }
+    line.layoutIfNeeded()
     let ink = controlColour(0xd520_52ff, 0xff85_adff).resolvedColor(with: line.traitCollection)
+    func checkTag(_ change: String, _ foreground: UIColor?) {
+      line.layoutIfNeeded()
+      let tag = line.attributedText!.attributes(at: 3, effectiveRange: nil)
+      if (tag[.foregroundColor] as? UIColor)?.resolvedColor(with: line.traitCollection)
+        != foreground
+        || tag[.backgroundColor] == nil
+      {
+        failures.append("line lost tag during \(change)")
+      }
+    }
     for index in 0..<expected.utf16.count {
       let attributes = line.attributedText!.attributes(at: index, effectiveRange: nil)
       let color = (attributes[.foregroundColor] as? UIColor)?.resolvedColor(
@@ -303,8 +323,13 @@ import UIKit
         failures.append("missing header search window")
       }
       line.becomeFirstResponder()
-      line.selectedTextRange = line.textInputRange(NSRange(location: 7, length: 0))
+      let font = line.font
+      line.font = font?.withSize(40)
+      checkTag("resize", ink)
+      line.font = font
+      line.selectedTextRange = line.textInputRange(NSRange(7..<expected.utf16.count))
       line.insertText("7")
+      checkTag("deletion before repaint", ink)
     case 1:
       if line.textInputSelection != NSRange(location: 8, length: 0) {
         failures.append("line caret")
@@ -319,6 +344,11 @@ import UIKit
         failures.append("line selection or copy")
       }
       line.undoManager?.undo()
+      // UIKit can restore its own foreground on undo. Layout must keep what it restored.
+      // The next step checks the app's colours after repaint.
+      let restored = line.attributedText!.attribute(.foregroundColor, at: 3, effectiveRange: nil)
+      checkTag(
+        "undo before repaint", (restored as? UIColor)?.resolvedColor(with: line.traitCollection))
     case 2:
       // The first set of ranges arrives while the candidate is marked.
       line.attributedText = NSAttributedString(string: expected)

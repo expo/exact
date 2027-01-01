@@ -1,7 +1,7 @@
 import Foundation
 import ObjectiveC
 
-#if canImport(UIKit)
+#if os(iOS)
   import UIKit
 #elseif canImport(AppKit)
   import AppKit
@@ -857,7 +857,7 @@ private final class LibraryTransferHandle {
 }
 
 private func currentTransfersHost() -> ExactLibraryTransfersHost? {
-  #if canImport(UIKit)
+  #if os(iOS)
     if Thread.isMainThread {
       return MainActor.assumeIsolated {
         UIApplication.shared.delegate.map { ExactLibraryTransfersHost.attached(to: $0) }

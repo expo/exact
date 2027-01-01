@@ -32,6 +32,16 @@ impl CssList {
     }
 }
 
+/// A reduced-motion rule with no base transition selects an absent value
+/// on the other branch (LLP 1223.001 D2).
+pub fn transition_text(value: &Value) -> Option<&str> {
+    match value.as_str().map(str::trim) {
+        Some(text) if text.eq_ignore_ascii_case("none") => Some("none"),
+        None if matches!(value, Value::Option(None)) => Some("none"),
+        text => text,
+    }
+}
+
 pub(crate) fn transitions(text: &str) -> Option<Transitions> {
     if !cfg!(exact_transitions) {
         return None;

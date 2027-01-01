@@ -81,6 +81,7 @@ pub(super) fn host_sources(s: &SelectedPlan, work: &Path, calls: bool) -> Vec<Pa
         (s.tier2, "GlyphText"),
         (s.uniform, "Uniform"),
         (s.uniform, "DrawnTexts"),
+        (s.uniform && s.archive_plan.images, "DrawnImages"),
         (s.uniform && s.paragraph_links, "DrawnParagraph"),
         (s.character_ranges, "CharacterRange"),
         (s.definitions, "Definitions"),

@@ -1075,6 +1075,10 @@ impl<'a> Lowerer<'a> {
                 let style = |name: &str| self.styles.get(name).map(Vec::as_slice);
                 components_slots::places(component, &self.file.components, &style)
             };
+            if places.iter().any(|place| place.window) {
+                self.check_window_rows(children, span)?;
+                self.check_supplied_keys(children, scope)?;
+            }
             let in_list = !sectioned && places.iter().any(|place| place.rows);
             let swiped = self.swiped_rows(children, in_list, || {
                 !places.is_empty() && places.iter().all(|place| place.cards)

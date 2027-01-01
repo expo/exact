@@ -29,8 +29,8 @@ fn an_update_opens_only_with_what_the_window_shows() {
     }
     let video = open("video src=\"/a.mp4\" width=20 height=20").unwrap_err();
     assert!(video.contains("video"), "{video}");
-    let popover = open("div popover=\"auto\" id=\"p\":\n        text \"b\"").unwrap_err();
-    assert!(popover.contains("menus"), "{popover}");
+    let popover = open("div popover=\"auto\":\n        text \"b\"").unwrap_err();
+    assert!(popover.contains("menu"), "{popover}");
 }
 
 /// GTK marks the suggestions of a slider and has none for a text field.
@@ -127,6 +127,31 @@ fn an_update_with_decorations_needs_a_presenter_that_paints_them() {
             assert_eq!(opened.map(drop), refused, "{}", provider.runner());
         }
     }
+}
+
+/// The installed window draws no panel, so it keeps the version that it has.
+#[test]
+fn an_update_cannot_add_a_panel() {
+    use api::{delivery, Provider};
+    let dir = project();
+    let plan = |shown: &str| {
+        let source = format!("component App:\n  view:\n    column:\n      {shown}\n");
+        contract::compile(&source).unwrap()
+    };
+    let app = delivery::updated_product(dir.path(), &plan("text \"Old\""), Some(RELEASE)).unwrap();
+    let opens = |shown: &str| {
+        let package = api::encode_update(&app, &plan(shown))?;
+        delivery::package::decode(&package, Provider::Plain, "test.app").map(drop)
+    };
+    opens("text \"New\"").unwrap();
+    let panel = "button \"More\" popovertarget=\"p\"\n      column id=\"p\" popover=\"auto\":\n        text \"b\"";
+    opens(panel).unwrap_err();
+    opens(
+        &panel
+            .replace("popover=\"auto\"", "popover=\"auto\" role=\"menu\"")
+            .replace("text", "button"),
+    )
+    .unwrap();
 }
 
 /// The app is checked once, for the window that opens it.

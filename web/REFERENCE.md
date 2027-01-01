@@ -211,8 +211,11 @@ returns `{ destroy, navigate, url }`. It accepts these options:
   opens the page's own address and ignores this option.
 - `shadow` is `true` by default and mounts in an open ShadowRoot. With `false`,
   the app mounts in the page's own DOM, with styles under `@scope` and a prefix
-  on each ID. There, `keyframes` of one name in two apps, or in two versions of an
-  app, are one animation for both: that of the app that mounted last.
+  on each ID. Several apps, or versions of one app, can share a page this way: each
+  keeps its own IDs, styles, `keyframes` and `anchor-name`s. The prefix is another
+  one at each visit, so the page should find an element by its `data-testid` or
+  text. The name of an animation in the page, as in `event.animationName`, has a
+  digest after the name that the app wrote, such as `fade-56cbb83a`.
 - `storageKey` separates the saved column widths of a `split` from those of
   other mounts of the same app.
 - `signal` is an `AbortSignal` that ends the mount.
@@ -262,6 +265,28 @@ the rules and the folder of `index.js` after it, such as
 with their own `Brand`, and so does a page that has a font of that name. The page
 itself cannot use the app's font as `Brand`. The name of an installed font, such as
 `Georgia`, stays as it is.
+
+`host` can also stand in a frame of the page that has the same origin, such as
+`frame.contentDocument.body`. The app then uses the styles, fonts, focus, window
+size and scroll offsets of that frame. With `hash` or `document` history it follows
+the address of the page, not of the frame. Mount it after the frame has loaded, and
+do not move it to another document.
+
+If the page has a `Content-Security-Policy`, it has to admit the app. For the
+`index.js` above, these directives admit its script, styles, fonts and pictures:
+
+```text
+script-src https://cdn.example;
+style-src 'unsafe-inline';
+font-src https://cdn.example;
+img-src https://cdn.example
+```
+
+`mount()` writes `<style>` elements and `style` attributes, which need
+`'unsafe-inline'`. Without `font-src` the text falls back to the next family. Add
+`media-src` for videos and sounds, `connect-src` for the addresses that the app
+reads, and `'wasm-unsafe-eval'` in `script-src` for an app that loads WebAssembly,
+such as one with a `gesture`.
 
 A click on a link to a path of the app first dispatches `exact-navigate` on
 `host`, with the path in `detail.url`. Call `preventDefault()` on that event to
@@ -333,6 +358,23 @@ If nothing changed since the last run, `exact dev` serves the site of that run
 at once and prints `from the last run`. It builds the app behind it and reloads
 the page only if the result differs. After an edit, or with another value for a
 setting in `app.json`, the first page waits for the build.
+
+### Edit a translation while the page runs
+
+To try a translation edit, run `exact dev web` in the [texts
+example](../apps/web-fixture/texts) with German (`de`) first in the browser.
+Press **Mehr** once. In `strings/de.json`, change `"add":"Mehr"` to
+`"add":"Weiter"` and save. The button changes to **Weiter** and the count
+stays at **2 Dinge**.
+
+A page showing English skips the download. The development server can reuse
+the page for a wording change that keeps the same placeholders and needs no
+change to shared strings or generated code. Pages that keep separate copies of
+list rows or individual text nodes reload on save. Changing the base table,
+adding or removing a language, or changing a plural rule runs the full build.
+The same applies if a route selects its language with `lang=`, a module
+imports a translation table or a message could affect the generated code,
+styles or assets. Use `exact check web` to check the whole app.
 
 ### Preview through a reverse proxy
 
@@ -827,10 +869,38 @@ fetches none of those answers again until a `refresh`.
 - Send each interactive document only for the address it was rendered for. At another address the browser starts a client page, and a guarded page stays out of sight until its guard is asked there.
 - An interactive page with a paginated resource holds its first page, and the browser asks for the next one when the list needs it. A `live` resource shows its answer, and the browser asks again a second later. If the reply had an `ETag`, that request sends it. In an app with `web_routes.client_shell`, a route with `render=request` starts from the shell's document, with its own markup.
 - The browser preloads up to two images that the rendered page shows with `fetchpriority="high"`. Their sources can come from the answers.
-- Serve the published files of the same build beside interactive documents. `None` also means that the app has no HTTP data, so the published page is complete.
-- Documents from `render_compiled` contain no activation script. If a page with a script can open the route without loading a document, they carry about 100 bytes for Back after a reload. Use ordinary links. A view with button handlers needs `render_interactive`. A guard that reads persisted state or an account runs in the browser. The renderer refuses an app with app calls or account data even when the page does not display them, and `render_compiled` also one with persisted state, timers, viewport or clock reads.
+- Serve the published files of the same build beside interactive documents. `None` also means that the app reads neither HTTP nor `app.ts`, so the published page is complete.
+- Documents from `render_compiled` contain no activation script. If a page with a script can open the route without loading a document, they carry about 100 bytes for Back after a reload. Use ordinary links. A view with button handlers needs `render_interactive`. A guard that reads persisted state or an account runs in the browser. The renderer refuses an app with account data, package operations, or sources in `app.rs` or `modules/web` even when the page does not display them, and `render_compiled` also one with `app.ts` reads, persisted state, timers, viewport or clock reads.
 - `render_interactive` cannot know the reader's window, time zone or stored state. The document shows their first values, as a `render=build` page does, and the browser settles them. It also fetches a resource whose arguments, `for` list or `when` read `exactViewport()`, `exactTime()` or `exactPage()`. `answer.left_out` names it if the first view asks for it.
 - Handle an unavailable answer on the page you send with `failed(first) ? "Unavailable" : first.value` to keep the page status. For details, match `failure(first)` and read its `code` and `reason` fields. If only a covered page or an unselected tab handles the failure, the server returns 502.
+
+#### Answer `app.ts` reads from the server
+
+If your server already has the data that a function of `app.ts` fetches for the browser, let it answer that
+read in its own process. Take a page with `resource item = lookup(route.params.id) when open as shape Detail else empty()`,
+as in the [public read fixture](tests/request-public/app.contract). Name the source once, at preparation, and give
+each request its own resolver:
+
+```rust
+use exact_static_web::request::{self, CallFailure, CallFailureKind};
+
+let server = request::prepare_public(app, &["lookup"])?;
+
+let answer = request::render_public(&server, url, limits, fetch, |ask| {
+    // `ask.args` holds the arguments as JSON, in declared order.
+    match ask.args[0].as_str().and_then(|id| titles.get(id)) {
+        Some(title) => Ok(serde_json::json!({ "title": title })),
+        None => Err(CallFailure::new(CallFailureKind::Unavailable, "no such detail")),
+    }
+});
+```
+
+- Name only sources whose answer any visitor may read. The server never runs `app.ts`. The browser starts with the answer in the document and calls `app.ts` on a `refresh`, for other arguments and on a later visit.
+- The document holds the declared fields of the answer and drops every other field. An answer of another shape is a failure with code `shape`. To give a failure a code of your own, use `CallFailure::with_source_code`. The page can show its `code`. Its message stays on the server, so `failure(item).message` is empty. A list marked `skip invalid` leaves out the items that do not match.
+- Each read counts against `Limits` as a GET does. Return before `ask.deadline`: the server waits for the resolver, and a later answer is a failure with code `timeout`. Independent reads can call the resolver on several threads.
+- For an app without HTTP sources, pass a `fetch` that is never called: `|_| Err::<request::Upstream<std::io::Empty>, _>(std::io::ErrorKind::Unsupported.into())`.
+- The browser asks for every `app.ts` source that you do not name, and `answer.left_out` lists those of the first view. `render_interactive` leaves all of them to the browser. A guard that reads `app.ts` keeps the published page (`None`).
+- Preparation refuses a source with `pages`, a source of `dataActor`, a function that can return an iterator, and any source of an app with `app.rs` or `modules/web`. If `app.ts` imports a stream of the app's own module, declare the function `async`.
 
 ### URL snapshots
 
@@ -1251,14 +1321,11 @@ the requests and root derives of an app with a paged resource. The count of a
 development page can be lower than theirs, since it leaves out the steps of
 `range` and starts again at each outermost list call. It is never higher.
 
-Exact evaluates a link's `href` when the view opens, before anyone presses
-the link. If a reply supplies the item ID, wait for it before building the
-path. Keep the controls that request the item outside the guard.
-
-```contract
-if id != "":
-  link "Open item" href=path("item", id)
-```
+A path argument cannot be empty, equal `.` or `..`, or contain `/`, `\` or NUL.
+A link with a refused `href` keeps its label and regains its destination when
+the value becomes valid. For a compound ID, declare `repo "/repo/:owner/:name"`
+and use `path("repo", owner, name)`. To keep the whole ID, declare
+`note "/note" ?id: string identity` and use `path("note", id="team/notes")`.
 
 ## Viewport
 

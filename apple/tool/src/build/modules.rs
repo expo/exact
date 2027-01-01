@@ -27,6 +27,7 @@ pub use surface::{
 };
 mod uniform;
 pub use uniform::uniform_archive;
+pub mod tvos;
 mod world;
 mod world_target;
 pub use canvas::typecheck_caltrain_canvas_inputs;
@@ -152,7 +153,7 @@ pub mod seed_patches;
 pub mod sounds;
 pub mod streams;
 mod system_colours;
-pub use system_colours::emit_backdrop_colours;
+pub use system_colours::{emit_backdrop_colours, emit_platform_paint};
 mod vectors;
 pub mod wakelock;
 pub mod wall_clock;

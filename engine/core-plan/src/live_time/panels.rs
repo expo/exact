@@ -165,6 +165,14 @@ impl Panels {
             let running = timing.is_some() && !self.reduced && !(still && values.contains_key(&id));
             #[cfg(exact_visibility_keyframes)]
             if let Some(Timing::Fade(track)) = timing {
+                if panel.mount.is_none() && crate::visibility::needs_opacity_start(track) {
+                    // Reuse the session start read by both layer players. A reveal
+                    // can create a new layer long after the slot was mounted.
+                    if let Some(start) = crate::paint::session_ms(now) {
+                        turn.set_style_choice(id, StyleId::AnimationStartTime as u16, start)?;
+                        mutated = true;
+                    }
+                }
                 let mount = *panel.mount.get_or_insert(now);
                 if let Some(value) = values.get(&id) {
                     panel.target = Some(*value);
@@ -291,8 +299,9 @@ fn sample(
     if now < start && !matches!(a.fill, FillMode::Both | FillMode::Backwards) {
         return (None, wait(start));
     }
-    // The stop itself has its declared value. The open interval between
-    // stops shows if either endpoint shows, in either playback direction.
+    // Visibility changes at the first positive eased progress toward visible
+    // and at full progress toward hidden. Reverse playback crosses the same
+    // step strictly after its boundary.
     let mut visible = shows(frame(0)).unwrap();
     for i in 0..last {
         let left = frame(i);
@@ -301,14 +310,34 @@ fn sample(
             |f: &exact_motion::animation::Keyframe| if reverse { 1. - f.offset } else { f.offset };
         let at = |t| start + duration * (iteration + t);
         let next = shows(right).unwrap();
+        let boundary = at(offset(right));
+        let jump = match a.easing {
+            exact_motion::Easing::Steps { count, .. } => {
+                let span = (offset(right) - offset(left)) / f64::from(count);
+                Some(at(if reverse {
+                    offset(right) - span
+                } else {
+                    offset(left) + span
+                }))
+            }
+            _ => None,
+        };
         if !visible && next {
-            let reveal = at(offset(left)).next_up();
+            let reveal =
+                if reverse { None } else { jump }.unwrap_or_else(|| at(offset(left)).next_up());
             if now < reveal {
                 return (Some(false), wait(reveal));
             }
             visible = true;
         }
-        let boundary = at(offset(right));
+        if visible && !next && reverse {
+            if let Some(edge) = jump {
+                if now <= edge {
+                    return (Some(true), wait(edge.next_up()));
+                }
+                visible = false;
+            }
+        }
         if now < boundary && (visible != next || i + 1 == last) {
             return (Some(visible), wait(boundary));
         }

@@ -348,7 +348,8 @@ impl<C: Calls, H: Http, const D: bool, const E: bool, const R: bool, const S: u3
     /// Cursor and hover regions alone cannot change the destination of a queued press.
     #[cfg(feature = "windows-cursor")]
     pub fn takes_pointer(&self, node: u32) -> bool {
-        self.handlers(node).any()
+        let hears = self.handlers(node);
+        hears.any() || hears.menu
     }
 
     pub(super) fn handlers(&self, node: u32) -> PointerHandlers {

@@ -486,7 +486,7 @@ pub(crate) fn with_handlers(plan: &Plan, selection: bool, mask: u8) -> u8 {
                 .iter()
                 .any(|n| crate::presentation::template_scale(plan, &n).is_some())
             || (selection && crate::uses_selection_group(plan, false));
-        let field = mask & FIELD != 0 || editor_find(plan);
+        let field = mask & FIELD != 0 || editor_find(plan) || hint_size(plan);
         mask | (u8::from(presentation) * PRESENTATION) | (u8::from(field) * FIELD)
     }
     #[cfg(exact_core_no_std)]
@@ -691,7 +691,7 @@ macro_rules! native_readers {
 
 native_readers! {
     features {
-        "desktop-audio" => [desktop_audio, desktop_video, video_parts, media_time, media_seek, media_volume, media_rate],
+        "desktop-audio" => [desktop_audio, desktop_video, video_parts, video_cuts, media_time, media_seek, media_volume, media_rate],
         "text-export" => [text_export],
         "range-text" => [range_text],
         "scroll-spacing" => [scroll_spacing],
@@ -703,6 +703,7 @@ native_readers! {
         "intersections" => [intersections],
         "frame-moves" => [frame_moves],
         "gtk-video" => [gtk_video],
+        "window-sounds" => [window_sounds],
         "before-unload" => [before_unload],
         "gtk-live" => [live_delivery],
     }
@@ -738,6 +739,8 @@ impl NativeTables {
             "command.fastSeek" if self.gtk_video => true,
             #[cfg(feature = "gtk-video")]
             _ if self.gtk_video && PLAYER_EVENTS.iter().any(|row| row.1 == key) => true,
+            #[cfg(feature = "window-sounds")]
+            _ if self.window_sounds && crate::support::sound(key) => true,
             #[cfg(feature = "desktop-audio")]
             "handlers.event.ended" | "handlers.event.error" => self.desktop_audio,
             #[cfg(feature = "desktop-audio")]
@@ -814,6 +817,13 @@ impl NativeTables {
         self.desktop_audio = true;
         self.desktop_video = true;
         self.video_parts = true;
+        self
+    }
+
+    /// The presenter joins cuts of a local video on one clock.
+    #[cfg(feature = "desktop-audio")]
+    pub const fn with_video_cuts(mut self) -> Self {
+        self.video_cuts = self.video_parts;
         self
     }
 
@@ -935,6 +945,13 @@ impl NativeTables {
     #[cfg(feature = "gtk-video")]
     pub const fn with_gtk_video(mut self) -> Self {
         self.gtk_video = true;
+        self
+    }
+
+    /// A presenter that plays the declared sounds.
+    #[cfg(feature = "window-sounds")]
+    pub const fn with_sounds(mut self) -> Self {
+        self.window_sounds = true;
         self
     }
 

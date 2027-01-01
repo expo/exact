@@ -42,6 +42,9 @@ struct Window {
     process: PROCESS_INFORMATION,
     data: tempfile::TempDir,
     delivered: usize,
+    seen: Option<receipt::State>,
+    /// The preceding step's frame before it sent input, so a resize during a drag survives.
+    since: usize,
     /// A key can outlive the element that took its press.
     pressed: std::collections::BTreeMap<u16, (String, u32)>,
     /// How many times the driver asked for a still window.
@@ -110,6 +113,8 @@ impl Window {
                 process: Default::default(),
                 data,
                 delivered: 0,
+                seen: None,
+                since: 0,
                 pressed: Default::default(),
                 holds: 0,
             };
@@ -139,7 +144,10 @@ impl Window {
 
     /// Count input transitions even when they change no pixels. `read` gives a reason
     /// for what the frame lacks, or none when it has only to wait.
-    fn wait<T>(&self, read: impl Fn(&Frame) -> Result<T, Option<String>>) -> Result<T, Problem> {
+    fn wait<T>(
+        &mut self,
+        read: impl Fn(&Frame) -> Result<T, Option<String>>,
+    ) -> Result<T, Problem> {
         let deadline = Instant::now() + LIMIT;
         let path = self.data.path().join("shown");
         let mut mismatch = None;
@@ -152,15 +160,16 @@ impl Window {
             }
             match fs::read(&path) {
                 Ok(bytes) => {
-                    let frame: Frame = serde_json::from_slice(&bytes).map_err(|e| e.to_string())?;
-                    let Some(delivered) = frame.delivered else {
-                        return Err(Problem::Failed(
-                            "Windows refused the input. Check the target, its focus and its editing limits.".into(),
-                        ));
-                    };
+                    let mut frame: Frame =
+                        serde_json::from_slice(&bytes).map_err(|e| e.to_string())?;
+                    frame.since = self.since;
+                    let delivered = frame.delivery(self.seen.as_ref())?;
                     if delivered == self.delivered {
                         match read(&frame) {
-                            Ok(value) => return Ok(value),
+                            Ok(value) => {
+                                self.seen = frame.state;
+                                return Ok(value);
+                            }
                             Err(None) => (),
                             Err(Some(reason)) => {
                                 if receipt::unchanged(&mut mismatch, reason, Instant::now()) {
@@ -242,7 +251,7 @@ impl Window {
     }
 
     /// Read the crop while the window presents nothing. None if the page changed meanwhile.
-    fn still(&self, seen: &Frame, id: &str, rect: [u32; 4]) -> Result<Option<Shot>, Problem> {
+    fn still(&mut self, seen: &Frame, id: &str, rect: [u32; 4]) -> Result<Option<Shot>, Problem> {
         let request = self.holds;
         self.post(seen.window, seen.hold, request, 0)
             .map_err(Problem::Incomplete)?;
@@ -388,7 +397,9 @@ impl WindowsTestHost for Window {
         } = input
         {
             if let Some(&(_, node)) = self.pressed.get(&code).filter(|(name, _)| name == id) {
-                let (window, keyboard) = self.wait(|frame| Ok((frame.window, frame.keyboard)))?;
+                let (window, keyboard, count) =
+                    self.wait(|frame| Ok((frame.window, frame.keyboard, frame.change_count())))?;
+                self.since = count;
                 self.transition(window, keyboard, node as usize, -(code as isize))?;
                 self.pressed.remove(&code);
                 return Ok(());
@@ -406,6 +417,7 @@ impl WindowsTestHost for Window {
             Ok((frame.clone(), tap))
         };
         let (mut frame, tap) = self.wait(|frame| read(frame, false))?;
+        self.since = frame.change_count();
         if tap {
             self.input(id, WindowsInput::Tap)?;
             frame = self.wait(|frame| read(frame, true))?.0;
@@ -438,13 +450,14 @@ impl WindowsTestHost for Window {
         id: &str,
         check: &dyn Fn(&str, bool, bool) -> Option<String>,
     ) -> Result<(), Problem> {
-        self.wait(|frame| {
+        self.since = self.wait(|frame| {
             let t = receipt::target(frame, id)?;
             match check(&t.text, t.focused, t.disabled) {
-                None => Ok(()),
+                None => Ok(frame.change_count()),
                 why => Err(why),
             }
-        })
+        })?;
+        Ok(())
     }
 
     fn screenshot(&mut self, id: &str, rect: [u32; 4]) -> Result<Shot, Problem> {
@@ -461,6 +474,7 @@ impl WindowsTestHost for Window {
             let shot = self.still(&seen, id, rect);
             hold.release().map_err(|e| e.to_string())?;
             if let Some(shot) = shot? {
+                self.since = seen.change_count();
                 return Ok(shot);
             }
             if Instant::now() >= deadline {

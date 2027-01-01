@@ -56,12 +56,12 @@ pub(super) fn check_target(
     let known = exact_core_plan::closed_words(plan, target, |id| hint |= hints.contains(id));
     if hint {
         return Err(
-            "On Linux, only `interestfor` opens a hint. Give `popovertarget` the id of a menu."
+            "On Linux, only `interestfor` opens a hint. Give `popovertarget` the id of a menu or a panel."
                 .into(),
         );
     }
     if !known {
-        return Err("This computed `popovertarget` can name a hint, and on Linux only `interestfor` opens one. Choose between literal menu ids.".into());
+        return Err("This computed `popovertarget` can name a hint, and on Linux only `interestfor` opens one. Choose between the literal ids of menus and panels.".into());
     }
     Ok(())
 }

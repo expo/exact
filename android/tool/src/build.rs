@@ -108,7 +108,7 @@ pub(crate) fn build_with(
 /// new development key, giving the signed APK.
 pub(crate) fn sign(sdk: &Sdk, stage: &Path, files: &[&str]) -> Result<PathBuf> {
     let key = stage.join("development.p12");
-    development_key(sdk, &key, "365")?;
+    development_key(sdk, &key, "365", "development")?;
     sign_with(sdk, stage, files, &key)
 }
 
@@ -152,15 +152,21 @@ pub(crate) fn sign_with(sdk: &Sdk, stage: &Path, files: &[&str], key: &Path) -> 
         "store APK entries",
     )?;
     align(sdk, stage)?;
-    sign_aligned(sdk, stage, key)
+    sign_aligned(sdk, stage, key, None)
 }
 
-pub(crate) fn sign_aligned(sdk: &Sdk, stage: &Path, key: &Path) -> Result<PathBuf> {
+pub(crate) fn sign_aligned(
+    sdk: &Sdk,
+    stage: &Path,
+    key: &Path,
+    alias: Option<&str>,
+) -> Result<PathBuf> {
     let signed = stage.join("signed.apk");
     run(
         sdk.command(&sdk.apksigner)
             .args(["sign", "--ks"])
             .arg(key)
+            .args(alias.into_iter().flat_map(|name| ["--ks-key-alias", name]))
             .args([
                 "--ks-pass",
                 &format!("pass:{DEVELOPMENT_PASSWORD}"),
@@ -658,8 +664,44 @@ pub(crate) fn artifact_paths<'a>(
         .filter_map(|file| file.as_str().map(Path::new))
 }
 
+#[cfg(windows)]
+pub(crate) mod key_access;
+
+/// Publish a complete key without replacing one that a concurrent build kept first.
+pub(crate) fn keep_key(keystore: &Path, make: impl FnOnce(&Path) -> Result<()>) -> Result<PathBuf> {
+    #[cfg(unix)]
+    use std::os::unix::fs::PermissionsExt;
+
+    let parent = keystore.parent().ok_or("Missing keystore directory")?;
+    #[cfg(unix)]
+    let made = io(
+        tempfile::Builder::new()
+            .permissions(fs::Permissions::from_mode(0o700))
+            .tempdir_in(parent),
+        "stage the development key",
+    )?;
+    #[cfg(windows)]
+    let made = key_access::stage(parent)?;
+    // GetShortPathNameW needs the directory that exists before keytool runs.
+    let key = crate::sdk::tool_path(made.path())?.join("development.p12");
+    make(&key)?;
+    #[cfg(windows)]
+    key_access::protect_key(&key)?;
+    #[cfg(unix)]
+    io(
+        fs::set_permissions(&key, fs::Permissions::from_mode(0o600)),
+        "restrict the development key to its owner",
+    )?;
+    match fs::hard_link(&key, keystore) {
+        Err(error) if error.kind() != std::io::ErrorKind::AlreadyExists => {
+            Err(format!("keep the development key: {error}"))
+        }
+        _ => Ok(keystore.to_path_buf()),
+    }
+}
+
 /// Makes a development key valid for `days` in the keystore `key`.
-pub(crate) fn development_key(sdk: &Sdk, key: &Path, days: &str) -> Result<()> {
+pub(crate) fn development_key(sdk: &Sdk, key: &Path, days: &str, alias: &str) -> Result<()> {
     run(
         sdk.command(&sdk.keytool)
             .arg("-genkeypair")
@@ -669,7 +711,7 @@ pub(crate) fn development_key(sdk: &Sdk, key: &Path, days: &str) -> Result<()> {
                 "-storepass",
                 DEVELOPMENT_PASSWORD,
                 "-alias",
-                "development",
+                alias,
                 "-keyalg",
                 "RSA",
                 "-validity",

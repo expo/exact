@@ -1,6 +1,8 @@
 //! Context menus of the rows of a collection.
 
 use super::*;
+#[cfg(feature = "context-menus")]
+use crate::host::shortcut::Ask;
 
 #[cfg(feature = "context-menus")]
 const ROW_MENUS: &str = r#"type Note = {
@@ -84,7 +86,11 @@ fn seeded_collection_rows_have_context_menus_after_scrolling() {
             assert_ne!(*row, first);
 
             input
-                .send(Action::Context(first, [9, 9, 0, 0], None))
+                .send(Action::Context(
+                    first,
+                    Box::new(Ask::at([9, 9, 0, 0])),
+                    None,
+                ))
                 .unwrap();
             frame = after(input, pages, Action::Size(539, 480), |f| f.size.0 == 539);
             assert!(!open(&frame) && target(&frame, "Asked none").is_some());
@@ -93,7 +99,7 @@ fn seeded_collection_rows_have_context_menus_after_scrolling() {
             frame = after(
                 input,
                 pages,
-                Action::Context(*row, [9, 200, 0, 0], None),
+                Action::Context(*row, Box::new(Ask::at([9, 200, 0, 0])), None),
                 open,
             );
             assert!(target(&frame, &asked).is_some());
@@ -118,7 +124,7 @@ fn seeded_collection_rows_have_context_menus_after_scrolling() {
             frame = after(
                 input,
                 pages,
-                Action::Context(row, [9, 200, 0, 0], None),
+                Action::Context(row, Box::new(Ask::at([9, 200, 0, 0])), None),
                 |f| target(f, &asked).is_some(),
             );
             assert!(!open(&frame), "`preventDefault()` keeps the menu closed");
@@ -146,7 +152,7 @@ fn seeded_a_collection_menu_opens_for_what_its_action_left() {
     assert!(shown.find("Options").is_some());
     assert_eq!(menus(&shown), 0);
 
-    let context = |t| Action::Context(t, [9, 9, 0, 0], None);
+    let context = |t| Action::Context(t, Box::new(Ask::at([9, 9, 0, 0])), None);
     let note = shown.find("Note").unwrap();
     shown.input(context(note));
     assert_eq!(menus(&shown), 1);
@@ -184,7 +190,11 @@ fn seeded_text_in_a_collection_window_can_open_its_own_menu() {
     let mut free = |text: &str, said: &str| {
         let (answer, mut free) = futures_channel::oneshot::channel();
         let text = shown.find(text).unwrap();
-        shown.input(Action::Context(text, [9, 9, 0, 0], Some(answer)));
+        shown.input(Action::Context(
+            text,
+            Box::new(Ask::at([9, 9, 0, 0])),
+            Some(answer),
+        ));
         assert!(shown.find(said).is_some());
         // A window that drops the question gives the text no menu.
         free.try_recv().unwrap_or(Some(false))
@@ -203,4 +213,57 @@ fn seeded_text_in_a_collection_window_can_open_its_own_menu() {
         Some(false),
         "a dialog covers it"
     );
+}
+
+#[cfg(feature = "context-menus")]
+const ADDER: &str = r#"collection notes: Note key id origin:
+  order (id)
+type Note = {
+  id: string,
+  title: string,
+}
+component Notebook:
+  state added = 0
+  action add:
+    write notes.add(Note(title=`Note ${added}`))
+    added = added + 1
+  view:
+    column:
+      button "More" popovertarget="more"
+      button "Close" popovertarget="more" popovertargetaction="hide"
+      list virtualized=true height=96 estimated-item-height=48:
+        for note in notes:
+          button note.title height=48 press=add
+      column id="more" popover="manual" width=200:
+        text `Added ${added}`
+        button "Add" press=add
+"#;
+
+#[cfg(feature = "context-menus")]
+#[test]
+fn a_panel_beside_a_collection_stays_until_a_button_closes_it() {
+    let root = tempfile::tempdir().unwrap();
+    device(root.path(), ADDER, LaunchUrl::default(), |input, pages| {
+        let open = |f: &Frame| target(f, "Add").is_some();
+        let command = |f: &Frame, name: &str| {
+            let button = f.controls.iter().find(|c| c.name == name).unwrap();
+            Action::Menu(button.target, button.menu.clone().unwrap(), None)
+        };
+        let mut frame = after(input, pages, Action::Wake, |f| target(f, "More").is_some());
+        assert!(!open(&frame));
+        for closer in ["More", "Close"] {
+            frame = after(input, pages, command(&frame, "More"), open);
+            let press = target(&frame, "Add").unwrap();
+            let count = if closer == "More" {
+                "Added 1"
+            } else {
+                "Added 2"
+            };
+            frame = after(input, pages, Action::Press(press), |f| {
+                target(f, count).is_some()
+            });
+            assert!(open(&frame));
+            frame = after(input, pages, command(&frame, closer), |f| !open(f));
+        }
+    });
 }

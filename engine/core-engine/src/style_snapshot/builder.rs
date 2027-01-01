@@ -223,33 +223,38 @@ impl<'a> Builder<'a> {
                     self.slot_links.pop();
                     self.pop_frame();
                 }
-                Site::Slot(id) => {
-                    let slot = ComponentSlotsId(id);
-                    let def = self.plan.component_slot(slot).def;
-                    let Some(pos) = self.slot_links.iter().rposition(|l| l.0 == def) else {
-                        continue;
-                    };
-                    let Some(slot_arm) = self.slot_links[pos].1 else {
-                        continue;
-                    };
-                    let (mut saved_frames, caller_use) =
-                        (self.slot_links[pos].2.clone(), self.slot_links[pos].3);
-                    let shown = Rc::from(&self.frames[saved_frames.len()..]);
-                    saved_frames.push(Rc::new(DevFrame::new(FrameKind::Fill { slot, shown })));
-                    let saved_cached = self.frames_cached.take();
-                    let tail = self.slot_links.split_off(pos);
-                    std::mem::swap(&mut self.frames, &mut saved_frames);
-                    self.enter("s", id);
-                    self.collect_children_into(None, Some(slot_arm), tuple, caller_use, out);
-                    std::mem::swap(&mut self.frames, &mut saved_frames);
-                    self.frames_cached = saved_cached;
-                    self.slot_links.extend(tail);
-                }
+                Site::Slot(id) => self.fill(id, |this, fill, caller_use| {
+                    this.collect_children_into(None, Some(fill), tuple, caller_use, out);
+                }),
             }
             if let Some((reads, start, first)) = scope {
                 reads.finish(start, &out[first..]);
             }
         }
+    }
+
+    /// Run `enter` where the innermost call that supplies the slot wrote its `children`.
+    fn fill(&mut self, id: u32, enter: impl FnOnce(&mut Self, ArmsId, Option<ComponentUsesId>)) {
+        let slot = ComponentSlotsId(id);
+        let def = self.plan.component_slot(slot).def;
+        let Some(pos) = self.slot_links.iter().rposition(|l| l.0 == def) else {
+            return;
+        };
+        let Some(slot_arm) = self.slot_links[pos].1 else {
+            return;
+        };
+        let (mut saved_frames, caller_use) =
+            (self.slot_links[pos].2.clone(), self.slot_links[pos].3);
+        let shown = Rc::from(&self.frames[saved_frames.len()..]);
+        saved_frames.push(Rc::new(DevFrame::new(FrameKind::Fill { slot, shown })));
+        let saved_cached = self.frames_cached.take();
+        let tail = self.slot_links.split_off(pos);
+        std::mem::swap(&mut self.frames, &mut saved_frames);
+        self.enter("s", id);
+        enter(self, slot_arm, caller_use);
+        std::mem::swap(&mut self.frames, &mut saved_frames);
+        self.frames_cached = saved_cached;
+        self.slot_links.extend(tail);
     }
 
     fn init_arm_slots(&mut self, arm: ArmsId) {
@@ -647,10 +652,46 @@ impl<'a> Builder<'a> {
         use_id: Option<ComponentUsesId>,
         children: &mut Vec<ViewId>,
     ) {
-        let Some(&region_id) = self.index.window_regions.get(&node_id) else {
+        if let Some(&region) = self.index.window_regions.get(&node_id) {
+            let site = (Some(node_id), None);
+            return self.emit_window(region, site, list_view, tuple, use_id, children);
+        }
+        let slot = match self.index.children(Some(node_id), None) {
+            [only] if exact_core_plan::lists::enabled(self.plan, node_id) => match only.unpack() {
+                Site::Slot(id) => Some(id),
+                _ => None,
+            },
+            _ => None,
+        };
+        let Some(slot) = slot else {
             self.collect_children_into(Some(node_id), arm, tuple, use_id, children);
             return;
         };
+        let place = self.place();
+        self.step(
+            place,
+            Some(node_id),
+            self.index.children(Some(node_id), None),
+            0,
+        );
+        self.fill(slot, |this, fill, caller_use| {
+            if let Some(&region) = this.index.window_fills.get(&fill) {
+                let site = (None, Some(fill));
+                this.emit_window(region, site, list_view, tuple, caller_use, children);
+            }
+        });
+    }
+
+    /// Emit the first rows of the windowed loop `region_id`, which is alone at `site`.
+    fn emit_window(
+        &mut self,
+        region_id: RegionsId,
+        site: (Option<NodesId>, Option<ArmsId>),
+        list_view: ViewId,
+        tuple: u32,
+        use_id: Option<ComponentUsesId>,
+        children: &mut Vec<ViewId>,
+    ) {
         let r = self.plan.region(region_id);
         let (mut count, mut rows) = (0, Vec::new());
         if let Ok(Value::List(items)) = self.eval.eval_in(self.plan, r.subject, &self.frames) {
@@ -663,10 +704,10 @@ impl<'a> Builder<'a> {
                 rows.reserve(cap);
                 children.reserve(cap);
                 let mut counts = self.row_ordinals.then(HashMap::new);
-                let sites = self.index.children(Some(node_id), None);
+                let sites = self.index.children(site.0, site.1);
                 let rows_at = |site: &PackedSite| site.unpack() == Site::Branch(region_id.0);
                 let position = sites.iter().position(rows_at).unwrap_or_default();
-                self.step(self.place(), Some(node_id), sites, position);
+                self.step(self.place(), site.0, sites, position);
                 let (place, mut keys) = (self.place(), RowKeys::default());
                 for (index, item) in items.iter().take(cap).enumerate() {
                     let at = (place, &mut keys);

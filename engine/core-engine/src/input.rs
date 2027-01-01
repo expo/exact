@@ -406,7 +406,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                     None
                 }
                 #[cfg(feature = "context-input")]
-                FieldAction::ContextMenu => None,
+                FieldAction::ContextMenu(_) => None,
                 FieldAction::Hover(..) => None,
                 FieldAction::Control(ControlEdit::Adjust { .. } | ControlEdit::Commit(_)) => {
                     Some(Kind::Range)

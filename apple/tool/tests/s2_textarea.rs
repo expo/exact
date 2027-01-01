@@ -93,6 +93,20 @@ fn seeded_sources(
         "expected one mixed textarea completion",
     );
     seed(
+        "plain-hint",
+        "HintSize.swift",
+        "guard size > 0 else",
+        "guard size > 0, !$active || row.coloured != 0 else",
+        "uncoloured search hint",
+    );
+    seed(
+        "hint-line",
+        "HintSize.swift",
+        "setHintFont(label, face.withSize(size))",
+        "if $active { label.font = face.withSize(size) } else { setHintFont(label, face.withSize(size)) }",
+        "wrapped hint kept the editor’s line height",
+    );
+    seed(
         "kept-spacing",
         "Typography.swift",
         "editor.textStorage.removeAttribute(.kern, range: range)",
@@ -824,6 +838,9 @@ fn textarea_shared_protocol_ime_readonly_and_w1_seeds_on_simulator_1245_s2() {
     sources.push(manifest.join("../keyboard/LeavingField.swift"));
     sources.push(manifest.join("../keyboard/FieldAccessory.swift"));
     sources.push(manifest.join("../fonts/FaceOptionsStub.swift"));
+    sources.push(manifest.join("../fonts/NormalBox.swift"));
+    sources.push(manifest.join("../fonts/NormalLine.swift"));
+    sources.push(manifest.join("../controls/HintSize.swift"));
     sources.push(manifest.join("../controls/FieldLength.swift"));
     sources.push(manifest.join("../controls/FieldLimit.swift"));
     sources.push(manifest.join("../controls/FieldGraphemes.swift"));
@@ -835,6 +852,7 @@ fn textarea_shared_protocol_ime_readonly_and_w1_seeds_on_simulator_1245_s2() {
     sources.push(manifest.join("tests/s2_textarea/SplitSelection.swift"));
     sources.push(manifest.join("tests/s2_textarea/MarkdownCommands.swift"));
     sources.push(manifest.join("tests/s2_textarea/Spacing.swift"));
+    sources.push(manifest.join("tests/s2_textarea/HintPixels.swift"));
     sources.push(manifest.join("../selection/TextReplacement.swift"));
     sources.push(manifest.join("../selection/WaitingFormats.swift"));
     sources.push(manifest.join("../selection/MarkdownEdit.swift"));
