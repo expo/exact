@@ -186,11 +186,19 @@ impl ByWord {
     }
 
     /// The nodes that `word` can name, or every node for a word that is not fixed.
-    pub(super) fn may_be(&self, word: Option<&str>) -> impl Iterator<Item = NodesId> + use<'_> {
-        let known = word.and_then(|word| self.fixed.get(word)).into_iter();
-        let named = word.is_some();
-        let all = self.fixed.values().filter(move |_| !named);
-        let fixed = known.chain(all).flatten();
+    pub(super) fn may_be<'a>(
+        &'a self,
+        word: Option<&str>,
+        visit: impl Fn() + Copy + 'a,
+    ) -> impl Iterator<Item = NodesId> + 'a {
+        let known = word
+            .and_then(|word| self.fixed.get(word))
+            .into_iter()
+            .inspect(move |_| visit());
+        let all = word
+            .is_none()
+            .then(|| self.fixed.values().inspect(move |_| visit()));
+        let fixed = known.chain(all.into_iter().flatten()).flatten();
         fixed.chain(&self.open).copied()
     }
 }
@@ -204,7 +212,7 @@ mod tests {
         let words = [Some("a"), None, Some("b"), Some("a")];
         let word = |id: NodesId| words[id.0 as usize].map(str::to_owned);
         let index = ByWord::new((0..4).map(NodesId), word);
-        let may_be = |word| index.may_be(word).map(|id| id.0).collect::<Vec<_>>();
+        let may_be = |word| index.may_be(word, || {}).map(|id| id.0).collect::<Vec<_>>();
         assert_eq!(may_be(Some("a")), [0, 3, 1]);
         assert_eq!(may_be(Some("c")), [1]);
         assert_eq!(may_be(None), [0, 3, 2, 1]);

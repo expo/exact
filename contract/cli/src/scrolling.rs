@@ -121,9 +121,8 @@ impl SourceMap {
 /// The site and the text of each finding, and what an inspection found besides.
 type Findings<E> = (Vec<(AdmissionSite, String)>, E);
 
-/// Each inspection reads the whole plan, so boxes share them. A box changes the findings on
-/// itself and inside it. Boxes that do not enclose each other can therefore be inspected
-/// together, and the site of a finding tells which of them the host refuses.
+/// Each inspection reads the whole plan. Try boxes together, separating nested
+/// boxes if a refusal could come from either the child or its parent.
 fn admit_scroll_boxes<E: Eq>(
     plan: &mut Plan,
     ids: &[NodesId],
@@ -176,17 +175,13 @@ fn admit_scroll_layer<E: Eq>(
         let (Node(id) | Handler(id, _) | NodeBinding(id, _)) = *site else {
             continue;
         };
-        let mut around = above(id);
-        around.push(id);
-        around.retain(|id| boxes.contains(id));
-        match around[..] {
-            [only] => refused.insert(only),
-            // A component used in several boxes does not say which of them it means.
-            _ => {
-                unsure.extend(around);
-                false
-            }
-        };
+        if boxes.contains(&id) {
+            refused.insert(id);
+        } else {
+            // A menu can cause a refusal on its opener in another box.
+            // Retry that box even when it is the opener's only scroll ancestor.
+            unsure.extend(above(id).into_iter().filter(|id| boxes.contains(id)));
+        }
     }
     unsure.retain(|id| !refused.contains(id));
     let left: Vec<_> = refused.union(&unsure).copied().collect();

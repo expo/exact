@@ -338,6 +338,15 @@ fn menu_nodes(
     inactive_site: fn(&Plan, NodesId) -> bool,
     page_anchors: &mut BTreeSet<NodesId>,
 ) -> BTreeSet<NodesId> {
+    collect_menu_nodes(mounts, inactive_site, page_anchors, || {})
+}
+
+fn collect_menu_nodes(
+    mounts: &Mounts<'_>,
+    inactive_site: fn(&Plan, NodesId) -> bool,
+    page_anchors: &mut BTreeSet<NodesId>,
+    visit: impl Fn() + Copy,
+) -> BTreeSet<NodesId> {
     use exact_plan::{EventKind, Opcode};
     use exact_schema::StyleId;
     use PropId::*;
@@ -348,7 +357,11 @@ fn menu_nodes(
     let word = |n, key| prop(n, key).and_then(|b| single_constant_word(plan, &b));
     let has = |n, key| prop(n, key).is_some();
     let button = |id| is_button(plan, &plan.node(id)) && standalone(plan, &plan.node(id));
-    let ids = || (0..plan.nodes.len()).map(|i| NodesId(i as u32));
+    let ids = || {
+        (0..plan.nodes.len())
+            .map(|i| NodesId(i as u32))
+            .inspect(|_| visit())
+    };
     let (by_parent, shared) = menu_children(mounts);
     let child_ids = |id: NodesId| by_parent[id.0 as usize].as_slice();
     let children = |id| child_ids(id).iter().copied();
@@ -777,7 +790,7 @@ fn menu_nodes(
             [IdPiece::Lit(name)] => Some(name.as_str()),
             _ => None,
         };
-        return_if!(named.may_be(fixed).any(|other| {
+        return_if!(named.may_be(fixed, visit).any(|other| {
             other != root
                 && may_have_id(other, &name)
                 && !elsewhere(other)
@@ -796,7 +809,7 @@ fn menu_nodes(
                 && under(&|at| node_scope(plan, at).is_some_and(|at| at.1.ends_with(&scope.1)))
         };
         let mut openers = opening
-            .may_be(word(root, Id).as_deref())
+            .may_be(word(root, Id).as_deref(), visit)
             .filter(|&id| {
                 let link = || contextual(id) && names(id, ContextPopover);
                 let button = || {
