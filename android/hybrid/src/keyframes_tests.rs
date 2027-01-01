@@ -355,7 +355,7 @@ fn knee_range_keeps_the_width_until_the_next_swipe() {
         s.register_dsl(CARD, "swipe(both, knee=25%, haptic=both)"),
         0
     );
-    follow_range(&mut s, CARD as u32, true, 3, 100.);
+    follow_range(&mut s, CARD as u32, true, wire::KNEE_MASK, 100.);
     let sample = |s: &mut HybridGestureSession, phase, x, t| {
         s.step_pointer(1, phase, x, 0., t, 400., 100., &[CARD]);
         shown(s, t).0[5]

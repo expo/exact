@@ -172,7 +172,9 @@ pub(super) fn read<const DATA: bool, const SELECT: u32>(
             horizontal: t.horizontal,
             scope: t.scope.into(),
             consumer: t.consumer,
-            knee: t.range.is_some_and(|(_, mask)| mask == 3),
+            knee: t
+                .range
+                .is_some_and(|(_, mask)| mask == exact_scene::motion::KNEE_MASK),
             range: t.range.unwrap_or_default().0,
         })
     });

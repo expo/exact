@@ -61,8 +61,8 @@ struct TimelineBinding {
 
 extension MotionTimeline {
   func dragProgress(_ points: Double, knee: @autoclosure () -> Double) -> Double? {
-    guard percentMask == 0 || percentMask == 3 else { return nil }
-    let at = percentMask == 3 ? knee() : points
+    guard percentMask == 0 || percentMask == Self.kneeMask else { return nil }
+    let at = percentMask == Self.kneeMask ? knee() : points
     let (a, b) = (Double(start), Double(end))
     // A descending range runs forwards as the drag moves left or up.
     return a == b ? (at < a ? -1 : 1) : (at - a) / (b - a)
