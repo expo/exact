@@ -127,7 +127,8 @@ pub struct CoreLayoutDriver {
     /// Recheck these boxes even without a solver receipt. A new leaf can move
     /// its first line and a change of controller can move the local origin.
     releafed: Vec<SlotId>,
-    /// Whether a box has begun or ceased to be fixed or to contain fixed boxes, or a controller has
+    /// Whether a box has begun or ceased to be fixed or to contain fixed boxes, a fixed box has
+    /// gained or lost an inset, a box has shifted into a safe area or back, or a controller has
     /// come or gone. Boxes can stay where they are in the layout and still be published elsewhere
     /// (`moved_right`, `dom_offset`).
     refixed: bool,
@@ -929,7 +930,11 @@ impl LayoutDriver for CoreLayoutDriver {
         system_spacing! { self.mark_spacing(id); }
         let old = self.job.tree().style(key);
         let redisplayed = old.display != box_style.display;
-        let contained = |style: &BoxStyle| (style.position, style.contains_fixed);
+        let contained = |style: &BoxStyle| {
+            let fixed = style.position == Position::Fixed;
+            let insets = fixed.then(|| style.inset.map(|inset| inset.is_auto()));
+            (style.position, style.contains_fixed, insets)
+        };
         let refixed = contained(&old) != contained(&box_style);
         self.refixed |= refixed;
         let renested = redisplayed || refixed;
