@@ -231,7 +231,67 @@ export function modalLiveRows({publish, published, test}) {
     expect(await page.evaluate(() => scrollY)).toBe(5020);
     await moveBehind(page);
   };
+  // Hold the app's frame while the browser restores history and handles input.
+  const holdPlacement = page => page.evaluate(() => {
+    const frame = requestAnimationFrame, pending = [];
+    window.requestAnimationFrame = f => pending.push(f);
+    window.painted = () => new Promise(resolve => frame(() => frame(resolve)));
+    window.release = () => {
+      window.requestAnimationFrame = frame;
+      for (const f of pending) frame(f);
+    };
+  });
+  const sheets = nested.replace('scroll document id="page"', 'scroll testId="bottom"')
+    .replace('"/viewer" Viewer', '"/viewer" modal Viewer')
+    .replace('"/second" Second', '"/second" modal Second')
+    .replaceAll('navigationPresentation="modal" ', '')
+    .replace('      button "Reprice"', `      scroll height=120 testId="box":
+        text "End" height=2000
+      button "Reprice"`);
   for (const engine of engines) {
+    published(`closing the top sheet without traverseTo keeps the first sheet in place in ${engine}`,
+      `modal-sheets-${engine}`, sheets, '/', async page => {
+        await page.evaluate(() => Object.defineProperty(navigation, 'traverseTo', {value: undefined}));
+        const bottom = page.getByTestId('bottom');
+        await bottom.evaluate(node => node.scrollTop = 240);
+        await press(page, 'Open Viewer');
+        const box = page.getByTestId('box');
+        const position = () => box.evaluate(node => [node.closest('dialog:modal')?.inert, node.scrollTop]);
+        await box.evaluate(node => node.scrollTop = 320);
+        await press(page, 'Open Second');
+        expect(await page.locator('dialog:modal').count()).toBe(2);
+        expect(await position()).toEqual([true, 320]);
+        // The page below both sheets still belongs at its saved position.
+        await bottom.evaluate(node => node.scrollTop = 640);
+        expect(await bottom.evaluate(node => node.scrollTop)).toBe(640);
+        await press(page, 'Close Second');
+        expect(await bottom.evaluate(node => node.scrollTop)).toBe(240);
+        expect(await position()).toEqual([false, 320]);
+      }, [], {}, engine);
+
+    embedded('a new host entry owns the window before the placement frame', engine, 'entry',
+      nested.replace(' navigate=open', ''), async page => {
+        await openViewer(page);
+        await holdPlacement(page);
+        // The host takes over the entry before the scroll event or the placement frame.
+        await page.evaluate(() => {
+          addEventListener('popstate', () => {
+            history.pushState({host: true}, '');
+            window.positions = [];
+            addEventListener('scroll', () => positions.push(scrollY));
+          }, {once: true});
+        });
+        await page.goBack();
+        await page.evaluate(async () => {
+          await painted();
+          scrollTo(0, 5020);
+          release();
+        });
+        await settle(page);
+        expect(await page.evaluate(() => positions)).not.toContain(12020);
+        expect(await page.evaluate(() => [history.state?.host, scrollY])).toEqual([true, 5020]);
+      });
+
     for (const direct of [true, false]) {
       const how = direct ? 'from its own address' : 'without traverseTo';
       embedded(`closing a modal ${how} keeps the window in place`, engine, direct ? 'cold' : 'fallback', nested, async page => {
@@ -270,19 +330,13 @@ export function modalLiveRows({publish, published, test}) {
 
     embedded('a wheel step after Back moves the window from the last visible position', engine, 'step', nested, async page => {
       await openViewer(page);
-      // Hold the app's placement frame while the browser restores history and handles real input.
       await page.mouse.move(300, 300);
-      await page.evaluate(() => {
-        const frame = requestAnimationFrame, pending = [];
-        window.requestAnimationFrame = f => pending.push(f);
-        window.painted = () => new Promise(resolve => frame(() => frame(resolve)));
-        window.release = () => {
-          window.requestAnimationFrame = frame;
-          for (const f of pending) frame(f);
-        };
-      });
+      await holdPlacement(page);
+      // A host can notify scroll listeners before the browser restores the opening position.
+      await page.evaluate(() => addEventListener('popstate', () => window.dispatchEvent(new Event('scroll')), {once: true}));
       await page.goBack();
       await page.evaluate(() => painted());
+      expect(await page.evaluate(() => scrollY)).toBe(12020);
       await page.mouse.wheel(0, 100);
       await page.waitForFunction(() => scrollY > 12020, undefined, {polling: 50, timeout: 5000});
       await page.evaluate(() => release());

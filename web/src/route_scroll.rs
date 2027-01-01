@@ -143,10 +143,9 @@ pub(crate) fn entry_depth(plan: &Plan, code: Code) -> Option<u64> {
 // dialog or popover at the origin (LLP 1172.007.000 D5).
 // Hoist what routeMove needs before publication, when nav stands in for published.
 // Under an overlay the last uncovered visit in routePagesSeen owns the page's position.
-// An embedder can scroll the window while a modal is open. When Back exposes the same page,
-// keep its last visible position in the entry too, so retries and reloads agree with Back.
-// History can scroll back to the opening position after popstate. Correct that scroll before
-// a wheel step builds on it, even if input has cancelled the rest of the frame.
+// The host can scroll under a modal. Save that position for retries and reloads.
+// Back can jump to the opening position after popstate. Correct the jump before a
+// wheel step builds on it, even if input has cancelled the rest of the frame.
 // backFrame lets a pane yield before the first placement without starting retries.
 pub(crate) const SCROLL_RUNTIME: &str = r#"
 /*scroll-peers{*/let movedPanes/*pending-panes{*/,backFrame/*}else{*//*}pending-panes*/;/*}else{*//*}scroll-peers*/let routeScrollEpoch=0,routeScrollWaiting=null;/*split-top{*/let routeScrollPreserved,scrollOutside/*split-placement{*/,routeScrollKeep/*}else{*//*}split-placement*/;/*}else{*//*}split-top*/const routeScrollObserver=new MutationObserver(retryScroll);
@@ -200,11 +199,16 @@ function routeScrollRestore(restore/*scroll-task{*/,task/*}else{*//*}scroll-task
 if(saved&&routePagesLeft?.position&&routeTop()[0]===routePageVisit&&routePagesLeft.has(routePages()[0])){
   const page=routePagesLeft,position=page.position,[x,y]=saved.window;
   if(position[0]!==x||position[1]!==y){
-    correct=()=>{
-      if(page===routePagesLeft&&r.isConnected&&scrollX===x&&scrollY===y)
+    const owner=historyEntry().key;
+    correct=event=>{
+      const jumped=scrollX===x&&scrollY===y;
+      if(event&&!jumped)return;
+      window.removeEventListener('scroll',correct);
+      correct=null;
+      if(jumped&&page===routePagesLeft&&r.isConnected&&owner===historyEntry().key)
         window.scrollTo({left:position[0],top:position[1],behavior:'instant'});
     };
-    addEventListener('scroll',correct,{once:true});
+    addEventListener('scroll',correct);
     saved={...saved,window:position};
     /*private-rows{*/savePaths/*}else{*/writeRecord/*}private-rows*/({scroll:saved});
   }
@@ -235,10 +239,7 @@ function placeNow(apply){
  if(/*scroll-task{*/task||/*}else{*/!restore&&node!==window||/*}scroll-task*/move(p.scrollLeft,left,p.scrollWidth-p.clientWidth)||move(p.scrollTop,top,p.scrollHeight-p.clientHeight))node.scrollTo({left,top,behavior:'instant'});
 }
 /*scroll-task{*/(task?placeNow:requestAnimationFrame)/*}else{*/requestAnimationFrame/*}scroll-task*/(()=>{/*kept{*/if(r._kept===kept)r._kept=null;
-/*}else{*//*}kept*//*embed-presenter{*/if(correct){
-  window.removeEventListener('scroll',correct);
-  correct();
-}
+/*}else{*//*}kept*//*embed-presenter{*/correct?.();
 /*}else{*//*}embed-presenter*/if(/*scroll-task{*/!task&&(/*}else{*//*}scroll-task*/epoch!==routeScrollEpoch||/*native-pop{*/entry.key/*}else{*/key/*}native-pop*/!==historyEntry().key||!r.isConnected/*scroll-task{*/)/*}else{*//*}scroll-task*/)return;let waiting/*scroll-task{*//*}else{*/=false/*}scroll-task*//*split-top{*/,outside=false;
 const listPath=saved?.nodes?.length&&routeSplitShown?routePath(routeSplitPane):null;
 const waitAt=path=>{waiting=true;outside||=!listPath?.length||!listPath.every((key,i)=>key===path[i]);};
@@ -606,13 +607,12 @@ pub(crate) fn scroll_session(
     let session = crate::routes::session_template()?;
     let mut session = select_template(&session, "modal-place", modal);
     if modal {
-        let presenter = if crate::page_scroll::modal_presenter(plan) {
-            "[data-route-presenter]".into()
-        } else {
-            let covered = crate::output::covered_under_modals(plan);
-            format!(r#"[data-route-pane=""][inert]:not({covered})"#)
-        };
-        session = session.replace("$presenter", &presenter);
+        let presenter = choose(
+            crate::page_scroll::modal_presenter(plan),
+            "[data-route-presenter]",
+            crate::output::MODAL_PRESENTER,
+        );
+        session = session.replace("$presenter", presenter);
     }
     let source = [
         paths.as_deref().unwrap_or_default(),
