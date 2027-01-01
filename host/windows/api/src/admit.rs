@@ -119,7 +119,7 @@ impl From<String> for Refusal {
 struct Report<'a> {
     plan: &'a Plan,
     refusals: Vec<Refusal>,
-    /// The page has a control that the plain program does not draw.
+    /// The page has a control or a style that the plain program does not draw.
     controls: bool,
     head: bool,
     /// Some box has a transform.
@@ -459,17 +459,6 @@ impl Report<'_> {
             {
                 continue;
             }
-            // Contract marks the group when a radio paints itself, and a list with
-            // `listStyle="none"`. Windows draws nothing of its own for either.
-            if binding.is_style(StyleId::Appearance)
-                && binding.direct_text(self.plan) == Some("none")
-                && (kind == NodeType::List
-                    || kind == NodeType::View
-                        && literal(self.plan, node, PropId::AccessibilityRole)
-                            == Some("radiogroup"))
-            {
-                continue;
-            }
             if binding.is_prop(PropId::Name)
                 && kind == NodeType::Control
                 && literal(self.plan, node, PropId::Type) == Some("radio")
@@ -507,6 +496,17 @@ impl Report<'_> {
                 if !exact_core_plan::is_own_spinbutton(self.plan, node) {
                     self.refuse(why, Some(site));
                 }
+                continue;
+            }
+            if let Some(why) =
+                exact_core_plan::swipes::delete_refusal(self.plan, &binding, "Windows")
+            {
+                self.refuse(why, Some(site));
+                continue;
+            }
+            // A grouped list names a size for the switch in a row. Only the Mac has a smaller one
+            // there, and Windows draws its one size.
+            if exact_core_plan::implicit_control_size(&binding) {
                 continue;
             }
             match MENU.iter().any(|p| binding.is_prop(*p)) {
@@ -566,7 +566,14 @@ impl Report<'_> {
                     }
                 }
                 Some(PropId::Decorations | PropId::DecorationStyles) => (),
-                Some(PropId::ButtonStyle) if on == NodeType::Control && b.direct_text(self.plan) == Some("bordered-prominent") => (),
+                Some(PropId::ButtonStyle)
+                    if on == NodeType::Control
+                        && exact_core_plan::binding_closed_values(self.plan, b, |v| {
+                            exact_schema::button_style(v.as_str()?).map(|_| ())
+                        }).is_some() =>
+                {
+                    self.controls = true;
+                }
                 Some(PropId::Refreshing) if cfg!(feature = "pull-refresh") => (),
                 Some(prop) if PROPS.contains(&prop) => (),
                 // A slider marks its suggestions. A text field cannot offer any.
@@ -781,9 +788,7 @@ pub fn admit(plan: &Plan, app: &App) -> Result<Runner, Vec<Refusal>> {
                     && exact_core_plan::node_bindings(plan, &plan.node(n))
                         .any(|b| b.is_prop(PropId::Popover))
             });
-            // `showModal` can open a dialog too, and sends no `toggle`.
-            let modal = |n| literal(plan, &plan.node(n), PropId::SemanticTag) == Some("dialog");
-            if popover.is_some_and(|n| report.menus.holds(n) && !modal(n)) {
+            if popover.is_some_and(|n| report.menus.holds(n)) {
                 continue;
             }
             if handler.event == EventKind::Paste {
@@ -830,6 +835,8 @@ pub fn admit(plan: &Plan, app: &App) -> Result<Runner, Vec<Refusal>> {
     let commands = [
         PropId::MenuPlacement,
         PropId::Popovertarget,
+        PropId::ContextPopover,
+        PropId::Popover,
         PropId::AccessibilityKeyShortcuts,
         PropId::Interestfor,
     ];
@@ -948,7 +955,7 @@ pub fn admit(plan: &Plan, app: &App) -> Result<Runner, Vec<Refusal>> {
             let known = COMMANDS.iter().any(|(command, _)| *command == name);
             let message = match known {
                 _ if matches!(name, "canOpenURL" | "openURL") => format!("Windows cannot report a result for `{name}`. Use `openURL(url)` with the web link."),
-                true if name.ends_with("Popover") => menus::PART_OF_SOURCE.into(),
+                true if name.ends_with("Popover") => menus::RANGE_OF_SOURCE.into(),
                 true => format!("Windows does not run `{name}` with these arguments yet."),
                 false if name == "captureScreenshot" => "Windows does not run the command `captureScreenshot` without a Rust surface. Give it the id of a `canvas` whose drawer is listed in `surfaces` in app.json.".into(),
                 false => {
@@ -1149,11 +1156,12 @@ pub fn admit(plan: &Plan, app: &App) -> Result<Runner, Vec<Refusal>> {
         [NodeType::Image as u8, NodeType::Svg as u8].contains(&n.node_type)
     };
     let art = plan.nodes.iter().any(drawn);
-    let saved = plan.root_settings_required();
+    let saved = plan.root_settings_required() || plan.has_kept_mutations();
     let controls = report.controls;
     // The plain program has no reader for font files.
     let fonts = !plan.faces.is_empty();
-    let page = video
+    let page = exact_core_plan::uses_text_selection(plan)
+        || video
         || surfaces
         || !plan.fetches.is_empty()
         || fields

@@ -380,7 +380,10 @@ fn set(
     };
     use exact_kernel_style::{style::relative::Unit, RowValue, StyleId as K};
     let id = K::from_bit(u32::from(binding.id))?;
-    if matches!(id, K::TextColor | K::BackgroundColor) {
+    if matches!(
+        id,
+        K::TextColor | K::BackgroundColor | K::TextDecorationColor
+    ) {
         if let Some(css) = value.as_str().and_then(|name| {
             theme_batch::platform(plan, name).filter(|_| !allow_roles.keeps_name(plan, name))
         }) {
@@ -486,7 +489,7 @@ fn set(
         let mut patch = StyleProps::default();
         set_binding_style(&mut patch, binding, value, plan).ok()?;
         if id == K::BackgroundImage {
-            return paint_values::gradient(&patch.background_image, || {
+            return paint_values::gradient(&patch.background_image, allow_roles, || {
                 value
                     .as_str()
                     .and_then(|text| plan.strings.iter().position(|s| s == text))
@@ -767,7 +770,11 @@ fn set(
         return box_values::lower(p, id, &patch, value)
             .filter(|v| match v {
                 StyleValue::Math(id) if p.underline_offset() => math::font_length(*id),
-                StyleValue::Math(_) => !p.scroll_spacing(),
+                StyleValue::Math(id) if p.scroll_spacing() => {
+                    math::font_length(*id)
+                        && !math::in_lines(*id)
+                        && math::dimension(*id).is_some_and(|d| !d.has_percent())
+                }
                 StyleValue::Inset(_) => !p.underline_offset(),
                 _ => true,
             })
@@ -838,6 +845,9 @@ fn set(
             }
         }
         K::LetterSpacing => match patch.relative.get(id) {
+            Some((Unit::Viewport(axis), amount)) => StyleValue::Math(math::intern(
+                exact_kernel_style::Dimension::Viewport(axis, amount),
+            )),
             Some((Unit::Rem, n)) if n.is_finite() => StyleValue::Rem(n.to_bits()),
             Some((Unit::Em, n)) => StyleValue::Em(n.to_bits()),
             Some(_) => return None,
@@ -1188,8 +1198,9 @@ pub(super) fn set_binding_style(
     });
     let _profiles = (has_profile_fn || (!plan.theme.is_empty() && !plan.profiles.is_empty()))
         .then(|| bind_profiles(plan));
-    let _theme = (!plan.theme.is_empty() && value.is_str()).then(|| theme_batch::bind(plan));
     let style = StyleId::from_bit(u32::from(binding.id)).ok_or(())?;
+    let _theme = (!plan.theme.is_empty() && value.is_str())
+        .then(|| theme_batch::bind_paint(plan, style == StyleId::BackgroundImage));
     let input = match value {
         Value::Number(n) => {
             if style == StyleId::FontFamily

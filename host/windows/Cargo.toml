@@ -84,7 +84,7 @@ app-code-services = ["app-code", "display/app-code-services"]
 # Direct functions (`exact:app` and `exact:table`) called from `app.ts` into `app.rs`.
 app-code-direct = ["app-code", "script-http", "display/app-code-direct"]
 app-code-direct-http = ["app-code-direct", "app-code-http"]
-authored-tests = ["semantics", "display/surface-rest", "display/test-receipts", "dep:serde_json"]
+authored-tests = ["semantics", "display/surface-rest", "display/test-receipts", "dep:serde_json", "windows-sys/Win32_System_Console"]
 surfaces = ["windows-sys/Win32_UI_Input_Ime", "pointers", "display/app-surfaces", "exact-core-link/desktop"]
 canvas-capture = ["surfaces", "display/surface-snapshots", "dep:exact-grants", "dep:exact-fs", "dep:png"]
 koma = ["global-shortcuts", "screen-capture", "dep:exact-grants", "baked", "file-picker"]
@@ -104,7 +104,7 @@ baked = ["dep:contract", "dep:exact-plan"]
 global-shortcuts = ["button-access", "dep:exact-schema", "dep:serde_json", "windows-sys/Win32_System_Registry"]
 follow-end = ["display/follow-end"]
 # Any number of fields in an app's window (LLP 1271.002).
-forms = ["fields", "shell", "directwrite", "display/native-fields"]
+forms = ["fields", "shell", "directwrite", "display/line-looks", "display/native-fields"]
 # A web view for each `iframe` of the page (LLP 1271.009).
 web = ["forms", "semantics", "display/pages", "dep:serde_json", "dep:webview2-com"]
 # `pointerdown`, `pointermove` and `pointerup` (LLP 1271.005 D12).
@@ -207,7 +207,7 @@ motion = ["dep:exact-linux-api", "scales", "appearance", "dep:exact-schema", "di
 # The date, zone and locale (LLP 1271.004 D2).
 place = ["display/place", "windows/Globalization", "windows/Foundation_Collections", "windows/System_UserProfile", "windows-sys/Win32_System_SystemInformation", "windows-sys/Win32_System_Time"]
 # Give the embedding the app's writes, sample rows and saved values to store.
-storage = ["reads", "display/web-writes", "display/saved-state"]
+storage = ["reads", "display/web-writes", "display/saved-state", "dep:exact-kept-store"]
 # What an app hands to the rest of the computer (LLP 1271.005 D3).
 outside = ["dep:exact-fs", "dep:tempfile", "windows/System", "windows/Storage_Streams", "windows/Win32_System_WinRT", "shell", "text-export", "display/web-links", "windows-sys/Win32_System_Registry", "windows-sys/Win32_UI_Shell"]
 # The system's share panel, in the program of an app that shares (LLP 1069.003).
@@ -235,7 +235,7 @@ appearance = ["system-theme", "display/contrast", "windows-sys/Win32_UI_Accessib
 login-item = ["tray"]
 resident = ["appearance", "full-screen", "place", "shell", "display/full-screen", "display/kept-window"]
 # Icons in the notification area and the menu bar (LLP 1271.005 D7 and D8).
-tray = ["artwork", "dep:exact-schema", "forms", "outside", "resident", "semantics", "display/popover-actions", "display/status-item", "windows-sys/Win32_Globalization"]
+tray = ["artwork", "dep:exact-schema", "forms", "outside", "resident", "semantics", "display/context-popovers", "display/popover-actions", "display/status-item", "windows-sys/Win32_Globalization"]
 bitmap-wrap = ["display/bitmap-wrap"]
 system-theme = [
     "windows/UI_ViewManagement",
@@ -421,6 +421,7 @@ surface-readback = ["warp"]
 quads = ["warp", "windows/Win32_Graphics_Direct3D_Fxc"]
 
 [dependencies]
+exact-kept-store = { path = "../../engine/kept/store", optional = true }
 exact-uniform = { path = "../../uniform", optional = true }
 exact-pkg-clipboard = { path = "../../modules/packages/clipboard", optional = true }
 tempfile = { version = "3", optional = true }

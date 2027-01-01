@@ -339,12 +339,12 @@ impl<T: StreamPayload> StreamSource for EveryChannel<T> {
     }
 
     fn close_from_host(&self) {
-        let wakers: Vec<Waker> = {
+        let wakers = {
             let mut g = self.inner.lock().unwrap_or_else(|e| e.into_inner());
             g.closed_by_host = true;
             g.queue.clear();
             g.waiting = 0;
-            std::mem::take(&mut g.waiters).into_values().collect()
+            std::mem::take(&mut g.waiters).into_values()
         };
         #[cfg(not(target_arch = "wasm32"))]
         self.space_cv.notify_all();
@@ -731,8 +731,7 @@ impl<T: StreamPayload, Mode> Future for SendFuture<'_, T, Mode> {
                         g.waiters.remove(&id);
                     }
                     g.credits -= 1;
-                    g.queue
-                        .push_back(this.value.take().expect("polled after ready"));
+                    g.queue.push_back(this.value.take().expect("polled after ready"));
                     let was = g.notified;
                     g.notified = true;
                     !was

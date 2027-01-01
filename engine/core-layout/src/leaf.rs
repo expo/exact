@@ -236,6 +236,38 @@ impl CoreLeaf {
             .map(|(w, m)| [w, m.height, m.baseline].map(LayoutUnit::from_raw)))
     }
 
+    /// A props edit replaces the leaf. Reuse a fit only for the same offer on this leaf.
+    #[cfg(exact_native_measure)]
+    fn native_fit(&self, width: Option<LayoutUnit>) -> Option<Measurement> {
+        let width = width.filter(|w| w.raw() > 0)?;
+        if let Some((_, fit)) = self.at_width.get().filter(|(w, _)| *w == width.raw()) {
+            // A declined offer has no positive width. Keep using the reported size.
+            return (fit.width > 0).then_some(fit);
+        }
+        let measure = self.measurer.borrow().native_measure?;
+        let tag = self.reservation()?;
+        self.asked.host.set(self.asked.host.get() + 1);
+        let Some((height, baseline)) = measure(tag, &self.text, width.to_f64() as f32) else {
+            self.at_width
+                .set(Some((width.raw(), Measurement::default())));
+            return None;
+        };
+        let units = |p: f32| {
+            LayoutUnit::from_f64(f64::from(p), Rounding::NearestAway)
+                .ok()
+                .map(LayoutUnit::raw)
+        };
+        let fit = Measurement {
+            width: width.raw(),
+            height: units(height)?,
+            baseline: baseline
+                .and_then(units)
+                .unwrap_or(exact_core::layout_seam::BASELINE_NOT_KNOWN),
+        };
+        self.at_width.set(Some((fit.width, fit)));
+        Some(fit)
+    }
+
     fn measure_with(
         &self,
         known: [Option<LayoutUnit>; 2],
@@ -427,6 +459,15 @@ impl CoreLeaf {
             }
             LayoutKind::Svg | LayoutKind::Video | LayoutKind::WebView | LayoutKind::NativeView => {
                 let native = self.kind == LayoutKind::NativeView;
+                #[cfg(exact_native_measure)]
+                if native {
+                    if let Some(fit) = self.native_fit(known[0]) {
+                        let mut m = constrained(u(fit.width), u(fit.height));
+                        m.contributions[0].min_content = LayoutUnit::ZERO;
+                        m.baseline = (fit.baseline >= 0).then(|| u(fit.baseline).min(m.size[1]));
+                        return Ok(m);
+                    }
+                }
                 // An `svg`'s `viewBox` gives it a ratio and no size.
                 let natural = self.natural().filter(|_| self.kind != LayoutKind::Svg);
                 let (w, h) = natural.unwrap_or(if native { (0., 0.) } else { (300., 150.) });
@@ -718,6 +759,16 @@ impl super::CoreLayoutDriver {
             )
     }
 
+    /// The runs of a paragraph that a host measures.
+    fn measured_runs(&self, id: SlotId) -> Option<Rc<[OwnedTextRun]>> {
+        let runs = self.text_runs.get(&id)?;
+        if !runs.iter().any(|run| run.textless) {
+            return Some(runs.clone());
+        }
+        let kept: Rc<[_]> = runs.iter().filter(|run| !run.textless).cloned().collect();
+        (!kept.is_empty()).then_some(kept)
+    }
+
     /// What measures a box, if it has anything to measure. A text without words is an empty box:
     /// it has no line, and margins collapse through it (CSS 2.2 §8.3.1).
     pub(crate) fn leaf_of(
@@ -729,7 +780,7 @@ impl super::CoreLayoutDriver {
         markdown: bool,
     ) -> Option<Rc<dyn MeasureLeaf>> {
         let empty = matches!(kind, LayoutKind::Text | LayoutKind::AbsentText)
-            && match self.text_runs.get(&id) {
+            && match self.measured_runs(id) {
                 // Padding or a border beside a run keeps its line (CSS 2.2 §9.4.2).
                 Some(runs) => {
                     (runs.iter()).all(|r| r.room == [0.; 2] && collapses(&r.text, r.whitespace))
@@ -885,7 +936,7 @@ impl super::CoreLayoutDriver {
                 extras.native_baseline = meta.and_then(|meta| meta.native_baseline);
             }
         }
-        if let Some(runs) = self.text_runs.get(&id).filter(|_| label) {
+        if let Some(runs) = self.measured_runs(id).filter(|_| label) {
             let typography = self.typography.and_then(|_| style.measurement_typography());
             #[cfg(exact_text_fit)]
             let leaf = match fit::shrinking(leaf, typography, Some(runs.clone()), style) {
@@ -912,7 +963,9 @@ impl super::CoreLayoutDriver {
             .filter_map(|(_, meta)| {
                 let key = meta.key?;
                 let kind = meta.kind;
+                let native = cfg!(exact_native_measure) && kind == LayoutKind::NativeView;
                 if !ALL
+                    && !native
                     && kind != LayoutKind::Button
                     && !(cfg!(exact_date_metrics) && kind == LayoutKind::Date)
                     && !(cfg!(exact_checkbox_control) && kind == LayoutKind::Checkbox)
@@ -922,7 +975,10 @@ impl super::CoreLayoutDriver {
                 }
                 if meta.is_caption
                     || !self.uses_measured_leaf(kind, &meta.style)
-                    || !(kind.is_text() || kind.is_form_control() || kind == LayoutKind::Button)
+                    || !(native
+                        || kind.is_text()
+                        || kind.is_form_control()
+                        || kind == LayoutKind::Button)
                 {
                     return None;
                 }
@@ -995,6 +1051,11 @@ impl super::CoreLayoutDriver {
             Some(runs) => self.text_runs.insert(id, runs),
             None => self.text_runs.remove(&id),
         };
+        // One that has left the text has no box on its lines any more.
+        #[cfg(exact_run_room)]
+        for run in old.iter().flat_map(|runs| runs.iter()) {
+            self.releafed.extend(run.image.map(|(image, _)| image));
+        }
         if self.txn_active {
             self.undo.push(super::DriverUndo::TextRuns(id, old));
         }

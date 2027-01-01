@@ -66,6 +66,7 @@ fn lower_rem_and_em_match_property_sign_and_acceptance_rules() {
     };
 
     for (p, k) in [
+        (P::BORDER_WIDTH_TOP, StyleId::BorderWidthTop),
         (P::WIDTH, StyleId::Width),
         (P::HEIGHT, StyleId::Height),
         (P::MIN_WIDTH, StyleId::MinWidth),
@@ -124,19 +125,6 @@ fn lower_rem_and_em_match_property_sign_and_acceptance_rules() {
         }
     }
 
-    assert_eq!(
-        lower_relative(
-            P::BORDER_WIDTH_TOP,
-            StyleId::BorderWidthTop,
-            Unit::Rem,
-            0.25
-        ),
-        None
-    );
-    assert_eq!(
-        lower_relative(P::BORDER_WIDTH_TOP, StyleId::BorderWidthTop, Unit::Em, 0.25),
-        None
-    );
     assert_eq!(
         lower_relative(
             P::BORDER_WIDTH_TOP,
@@ -208,6 +196,7 @@ fn wide_gradient_keeps_interior_colours_and_hard_stops() {
     let parse = |css| {
         paint_values::gradient(
             &exact_kernel_style::gradient::BackgroundImage::parse(css)?,
+            Roles::Scene,
             || 0,
         )
     };
@@ -328,5 +317,52 @@ fn numeric_box_lengths_match_the_row_setter() {
             let expected = box_values::lower(p, id, &patch, &value).map(Declaration::Set);
             assert_eq!(parse(&plan, &binding, &value), expected, "{id:?} {value:?}");
         }
+    }
+}
+
+#[cfg(exact_dials)]
+#[test]
+fn a_dial_beside_a_platform_stop_keeps_the_authored_positions() {
+    let image = "linear-gradient(to right, live 20%, dot 80%)";
+    let source =
+        format!("component App:\n  view:\n    box height=42 background-image=\"{image}\"\n");
+    let design = "forma Board
+dials
+  hue: number = 295 in 0..360 step=1 runtime
+theme
+  live = oklch(0.6 0.1 hue)
+  dot = -exact-platform-color(ios systemTealColor, macos systemOrangeColor, #ff00ff)
+";
+    let mut compiler = contract::CompileSession::new();
+    let path = std::path::Path::new("app.contract");
+    compiler.set_design_overlay(Some((path.with_extension("forma"), design.into())));
+    compiler.set_contract_overlay(path, source);
+    let plan = compiler.compile_path(path).unwrap();
+    let binding = plan
+        .bindings
+        .iter()
+        .find(|b| b.is_style(StyleId::BackgroundImage))
+        .unwrap();
+    for macos in [false, true] {
+        let decl = parse_with_roles(&plan, &binding, &Value::str(image), Roles::Accent { macos });
+        let Some(Declaration::Moded(modes)) = decl else {
+            panic!("missing dial")
+        };
+        let first = &modes.values[0];
+        let next = modes.dials[0].fill(first, &[40f64.to_bits()]);
+        let mut colours = Vec::new();
+        for value in [first, &next] {
+            let Declaration::Gradient(Some(fill)) = value else {
+                panic!("missing gradient")
+            };
+            assert!(!fill.platform.is_empty());
+            for ramp in &fill.ramps {
+                assert_eq!(ramp.len(), 2, "{ramp:?}");
+                assert_eq!(ramp[0][0], 0.2f32.to_bits());
+                assert_eq!(ramp[1], [0.8f32.to_bits(), 0xff00ffff]);
+            }
+            colours.push(fill.ramps[0][0][1]);
+        }
+        assert_ne!(colours[0], colours[1]);
     }
 }

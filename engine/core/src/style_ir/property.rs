@@ -201,7 +201,11 @@ impl StylePropId {
     }
 
     pub fn font_math(self) -> bool {
-        matches!(self, Self::FONT_SIZE | Self::LINE_HEIGHT) || self.underline_offset()
+        matches!(
+            self,
+            Self::FONT_SIZE | Self::LINE_HEIGHT | Self::LETTER_SPACING
+        ) || self.scroll_spacing()
+            || self.underline_offset()
     }
     pub fn scroll_spacing(self) -> bool {
         (Self::SCROLL_PADDING[0]..=Self::SCROLL_MARGIN[3]).contains(&self)
@@ -274,7 +278,9 @@ impl StylePropId {
     }
     /// Whether a font-relative or point length on this property admits `n`.
     pub fn accepts_font_relative(self, n: f32) -> bool {
-        (self.font_relative_length() || self == Self::LINE_HEIGHT)
+        (self.font_relative_length()
+            || self == Self::LINE_HEIGHT
+            || self.border_width_side().is_some())
             && n.is_finite()
             && (n >= 0.
                 || self.signed_inset()
@@ -303,7 +309,11 @@ impl StylePropId {
             let number = f32::from_bits(bits);
             return number.is_finite() && number >= 0.;
         }
-        if let Em(bits) | Points(bits) = v {
+        if let Points(bits) = v {
+            return self.border_width_side().is_none()
+                && self.accepts_font_relative(f32::from_bits(bits));
+        }
+        if let Em(bits) = v {
             return self.accepts_font_relative(f32::from_bits(bits));
         }
         if let Inset(inset) = v {
@@ -335,7 +345,8 @@ impl StylePropId {
                 _ => false,
             },
             Self::LETTER_SPACING => {
-                matches!(v, Factor(bits) | Rem(bits) if f32::from_bits(bits).is_finite())
+                matches!(v, Math(1..))
+                    || matches!(v, Factor(bits) | Rem(bits) if f32::from_bits(bits).is_finite())
             }
             Self::LINE_CLAMP | Self::ORDER => matches!(v, Integer(_)),
             Self::WHITE_SPACE => matches!(v, Keyword(0..=4)),
@@ -343,7 +354,7 @@ impl StylePropId {
             Self::TEXT_DECORATION => matches!(v, Keyword(0..=3)),
             Self::POINTER_EVENTS => matches!(v, Keyword(0..=1)),
             p if p.scroll_spacing() => {
-                matches!(v, Length(_) | Rem(_) | Auto | Calc(_))
+                matches!(v, Length(_) | Rem(_) | Auto | Calc(_) | Math(1..))
                     || (!p.scroll_margin() && matches!(v, Percent(_)))
             }
             Self::SCROLL_SNAP_TYPE => matches!(v, Keyword(0..=6)),
@@ -388,9 +399,14 @@ impl StylePropId {
             #[cfg(exact_face_options)]
             Self::ALLOWS_TIGHTENING => matches!(v, Keyword(0..=2)),
             #[cfg(exact_text_limit)]
-            Self::MAX_TEXT_SIZE => matches!(v, Keyword(n) if named::body_at(n).is_some()),
+            Self::MAX_TEXT_SIZE => matches!(v, Keyword(n) if typography::body_at(n).is_some()),
             #[cfg(all(exact_decoration_ink, exact_theme_modes))]
             Self::TEXT_DECORATION_COLOR if matches!(v, ModeColor(1.., false)) => true,
+            #[cfg(all(
+                exact_decoration_ink,
+                any(not(exact_core_product), exact_platform_paint)
+            ))]
+            Self::TEXT_DECORATION_COLOR if matches!(v, PlatformColor(..)) => true,
             #[cfg(exact_decoration_ink)]
             Self::TEXT_DECORATION_COLOR => matches!(v, ColorPair(_)),
             #[cfg(exact_decoration_ink)]
@@ -446,7 +462,7 @@ impl StylePropId {
             Self::GAP | Self::ROW_GAP | Self::COLUMN_GAP | Self::PADDING => {
                 matches!(v, Length(_) | Percent(_) | Calc(_) | Math(1..) | Rem(_))
             }
-            Self::FONT_SIZE if v.named_font().is_some() || matches!(v, Math(1..)) => true,
+            Self::FONT_SIZE if v.is_text_style() || matches!(v, Math(1..)) => true,
             Self::BORDER | Self::FONT_SIZE => {
                 matches!(v, Length(_) | Percent(_) | Calc(_) | Rem(_))
             }

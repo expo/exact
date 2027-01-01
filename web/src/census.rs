@@ -19,7 +19,6 @@ pub(crate) struct Census {
     pub(crate) prepare_requests: Option<std::collections::BTreeSet<String>>,
     /// Optional session-owned compiler context (for overlays & Layer 1 incremental cache, `LLP 1243.003`).
     pub(crate) compile_session: Option<contract::CompileSession>,
-    pub(crate) additional_refusals: Vec<exact_diag::Diagnostic>,
     pub(crate) agent_manifest: bool,
     /// A build to publish, not one of `exact dev`, installs the worker that the app declares.
     pub(crate) offline: bool,
@@ -135,7 +134,7 @@ pub(crate) struct Census {
     pub(crate) web_auth: Option<contract::WebAuth>,
     pub webpage_origin: Option<String>,
     pub scheme_cookie: Option<crate::commands::SchemeCookie>,
-    pub sites: Vec<serde_json::Value>,
+    pub sites: Vec<crate::provenance::Site>,
     pub selections: Option<crate::provenance::Selections>,
     pub inspector: Option<crate::mutation::Inspector>,
     pub inspector_documents: usize,
@@ -224,7 +223,7 @@ pub(crate) struct WorkerCensusDelta {
     layout_defaults: crate::projection::styles::LayoutDefaults,
     press_rules: Vec<(usize, String)>,
     styles: BTreeMap<usize, String>,
-    site_patches: Vec<(usize, serde_json::Value)>,
+    site_patches: Vec<(usize, crate::provenance::Patch)>,
     #[cfg(test)]
     thread: std::thread::ThreadId,
     #[cfg(test)]
@@ -288,9 +287,7 @@ impl Census {
     }
 
     pub(crate) fn has_omitted_styles(&self) -> bool {
-        self.sites
-            .iter()
-            .any(|site| site["origins"].get("omitted").is_some())
+        self.sites.iter().any(|site| site.omitted().is_some())
     }
 
     pub(crate) fn uses_omitted_style_reader(&self) -> bool {
@@ -353,7 +350,7 @@ impl Census {
         move || Self {
             css_sheet: sheet.for_thread(),
             activation_cache: shared_cache.cloned(),
-            sites: vec![serde_json::Value::Null; sites],
+            sites: vec![crate::provenance::Site::default(); sites],
             selections: selections.as_ref().map(|selections| selections()),
             inspector_documents: documents,
             ..inputs()
@@ -401,10 +398,7 @@ impl Census {
         if !self.sites.is_empty() {
             for &id in styles.keys() {
                 if let Some(slot) = self.sites.get_mut(id) {
-                    let patch = std::mem::take(slot);
-                    if !patch.is_null() {
-                        site_patches.push((id, patch));
-                    }
+                    site_patches.push((id, std::mem::take(&mut slot.patch)));
                 }
             }
         }
@@ -500,22 +494,16 @@ impl Census {
         }
         if self.inspector.is_none() {
             self.styles.extend(other.styles);
-            for (id, mut patch) in other.site_patches {
+            for (id, patch) in other.site_patches {
                 if let Some(site) = self.sites.get_mut(id) {
-                    if let Some(obj) = patch.as_object_mut() {
-                        if let Some(layout) = obj.remove("button_layout") {
-                            site["button_layout"] = layout;
-                        }
-                        if let Some(tuple) = obj.remove("tuple") {
-                            site["tuple"] = tuple;
-                        }
-                        if let Some(tokens) = obj
-                            .get_mut("site")
-                            .and_then(|s| s.as_object_mut())
-                            .and_then(|s| s.remove("tokens"))
-                        {
-                            site["site"]["tokens"] = tokens;
-                        }
+                    if patch.button_layout.is_some() {
+                        site.patch.button_layout = patch.button_layout;
+                    }
+                    if patch.tuple.is_some() {
+                        site.patch.tuple = patch.tuple;
+                    }
+                    if patch.tokens.is_some() {
+                        site.patch.tokens = patch.tokens;
                     }
                 }
             }

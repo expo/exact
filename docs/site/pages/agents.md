@@ -18,7 +18,7 @@ Write each part of an app in the first layer that can express it:
 
 1. **Contract** (`app.contract`): views, state, actions, routes, types, HTTP sources, local collections and tests.
 2. **TypeScript** (`app.ts`): logic that Contract cannot express, as one named export for each source. It runs on `ibex3` on iOS, Android, macOS and Linux, and as a browser module on the web. See [Call TypeScript from Contract](typescript.md).
-3. **Rust**: deterministic games and simulations, codecs, and work that needs a Rust crate. See [Write a game](../../@main/game/GUIDE.md) and [Answer data requests in Rust](rust-data.md).
+3. **Compiled app code and Rust**: native or WebAssembly app logic beside `app.contract` (such as `app.rs`, `app.swift` or `app.kt`), deterministic games and simulations, codecs, and crates. See [Compiled app code](compiled-app-code.md), [Write a game](../../@main/game/GUIDE.md) and [Answer data requests in Rust](rust-data.md).
 4. **A module**: a platform API that no layer above reaches. List an `@exact/*` package or your own `local/<name>` module under `packages` in `app.json`, with the `grants` it needs. See [Build an app-owned module](../../@main/modules/AUTHORING.md).
 
 ## Look up the language
@@ -45,6 +45,8 @@ exact close
 - **Explain:** [`why`](../../@main/cli/REFERENCE.md#why) names the turn and source line that set a state, node, request or style. [`record`](../../@main/cli/REFERENCE.md#record) prints what turns did, and [`inspect`](../../@main/cli/REFERENCE.md#inspect), [`provenance`](../../@main/cli/REFERENCE.md#provenance) and [`lookup`](../../@main/cli/REFERENCE.md#lookup) map nodes to source.
 - **Return to a checkpoint:** [`checkpoint`](../../@main/cli/REFERENCE.md#checkpoint) prints where the session stands, and [`reopen`](../../@main/cli/REFERENCE.md#reopen) replays a fresh engine to an earlier checkpoint. A function in `app.ts` that was waiting for a reply there starts again, so answer its first request again.
 
+For a temporary app, run `exact close` before deleting the folder to release the session and its browser immediately. If the app or session folder disappears, Exact checks periodically and closes the session after a minute of observed absence. `exact dev` pauses rebuilds while the app folder is missing and stops after the same grace period. Moving the folder back within a minute lets you keep working.
+
 A session keeps the app it compiled at its first `open`. After you edit the source or change a setting, run `exact close` and open it again.
 
 While a person has the app open from `exact dev ios`, `show`, `inspect`, `style`, `lookup`, `requests` and `wait` can read it from the same folder when you name `ios`, as in `exact show ios`. They are refused when `exact dev ios` links a build for the app, for example to add its own Swift code.
@@ -61,7 +63,7 @@ To drive the files of one platform without its host, open with `--target`, as in
 
 Write tests in `app.test.contract` and run them with `exact test`. `exact verify` walks the app's screens, URLs and requests on its own. See [Test and verify an app](testing.md).
 
-Before you report a change as done, `exact check` reports no errors, `exact test` reports 0 failed, and `exact verify` reports `verified (hostless)` or every unknown claim is explained. Then run the app on each host it ships to. `exact dev` runs it on the web, iOS, macOS, Linux and Windows. With a CLI built from an Exact checkout on macOS or Linux, `exact dev android` runs it on [Android](platforms/android.md). To press, type and take a picture of a Mac app from a command, [try it from a script](platforms/macos.md#try-the-app-from-a-script).
+Before you report a change as done, `exact check` reports no errors, `exact test` reports 0 failed, and `exact verify` reports `verified (hostless)` or every unknown claim is explained. Then run the app on each host it ships to. `exact dev` runs it on the web, iOS, macOS, Linux and Windows. On macOS or Linux with a CLI built from an Exact checkout or an installed toolchain with `android-builder`, `exact dev android` runs it on [Android](platforms/android.md). To press, type and take a picture of a Mac app from a command, [try it from a script](platforms/macos.md#try-the-app-from-a-script).
 
 If an app builds but looks or acts wrong, find what you see in [Pitfalls](pitfalls.md) or [Game pitfalls](game-pitfalls.md).
 

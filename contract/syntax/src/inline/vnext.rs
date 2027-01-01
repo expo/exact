@@ -30,6 +30,7 @@ pub(super) fn root_defaults(
         root.span,
         ctx,
         typed,
+        None,
         |name, value| {
             defaults.insert(name, value);
         },
@@ -90,11 +91,13 @@ pub(super) fn inline_non_compiled_body_uses(
 ) -> (
     BTreeMap<String, Vec<Instance>>,
     BTreeMap<String, Vec<u32>>,
+    bool,
     Vec<SyntaxError>,
 ) {
     let mut errors = Vec::new();
     let mut instances = BTreeMap::new();
     let mut use_parents = BTreeMap::new();
+    let mut repeats = false;
     // Expand each body as the root without injecting the app's router slot.
     let routes = called.routes.take();
     let folds = !flags.1.owning();
@@ -143,6 +146,7 @@ pub(super) fn inline_non_compiled_body_uses(
             && sub_ex.root.mutations.len() == c.mutations.len()
         {
             c.view = sub_ex.root.view;
+            repeats |= sub_ex.repeats;
             instances.insert(c.name.clone(), sub_ex.instances);
             use_parents.insert(c.name.clone(), sub_ex.use_parents);
         } else {
@@ -150,7 +154,7 @@ pub(super) fn inline_non_compiled_body_uses(
         }
     }
     called.routes = routes;
-    (instances, use_parents, errors)
+    (instances, use_parents, repeats, errors)
 }
 
 /// The nearest element determines whether a retained call needs a popover variant.
@@ -499,14 +503,22 @@ pub(super) fn inline_compiled_use(
         }
         // Lowering supplies the injects of a call that a shared body retains.
         if ctx.app_root {
-            super::use_node::bind_injects(c, span, ctx, true, |name, value| {
-                args.push(Attr {
-                    name,
-                    value,
-                    span,
-                    written: false,
-                });
-            });
+            let mut inputs = super::status::inputs(written, subst);
+            super::use_node::bind_injects(
+                c,
+                span,
+                ctx,
+                true,
+                inputs.as_deref_mut(),
+                |name, value| {
+                    args.push(Attr {
+                        name,
+                        value,
+                        span,
+                        written: false,
+                    });
+                },
+            );
         }
     }
     // A body that draws no `children` needs no fill, as in the inlined form.

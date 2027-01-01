@@ -360,6 +360,10 @@ fn update_kinds() {
 }
 
 fn main() {
+    product::marked(
+        "exact_pointer_capture",
+        product::code_links::POINTER_CAPTURE,
+    );
     println!("cargo:rustc-check-cfg=cfg(exact_platform_paint)");
     product::marked("exact_font_leading", product::code_links::FONT_LEADING);
     product::marked("exact_action_calls", product::code_links::ACTION_CALLS);
@@ -404,6 +408,7 @@ fn main() {
     product::marked("exact_first_day", product::code_links::FIRST_DAY);
     update_kinds();
     product::marked("exact_accent_roles", product::code_links::ACCENT_ROLES);
+    product::marked("exact_corner_math", "corner_math::<Offsets>(");
     product::marked("exact_translate_math", product::code_links::TRANSLATE_MATH);
     println!("cargo:rustc-check-cfg=cfg(exact_localized)");
     println!("cargo:rustc-check-cfg=cfg(exact_locale_choice)");
@@ -506,6 +511,7 @@ fn main() {
     println!("cargo:rustc-check-cfg=cfg(exact_range_frames)");
     println!("cargo:rustc-check-cfg=cfg(exact_geometry_observers)");
     println!("cargo:rustc-check-cfg=cfg(exact_mac_before_unload)");
+    println!("cargo:rustc-check-cfg=cfg(exact_mac_reports)");
     println!("cargo:rustc-check-cfg=cfg(exact_mac_relaunch)");
     println!("cargo:rustc-check-cfg=cfg(exact_mac_text_export)");
     println!("cargo:rustc-check-cfg=cfg(exact_mac_meter)");

@@ -4,7 +4,7 @@ use crate::client::Client;
 use crate::startup::AppPlan;
 use crate::test_faults::Faults;
 use crate::{Carrying, Hosts, Started};
-use contract_syntax::{MidiStep, Span, Step, TapForm, TestDecl};
+use contract_syntax::{MenuFrom, MidiStep, Span, Step, TapForm, TestDecl};
 use exact_core_engine::{Compiled, CoreEngine};
 use exact_engine_api::{Answered, Event, Question, TestClock, Verdict, DEFAULT_VIEWPORT};
 use exact_origin_state::time::WallTime;
@@ -44,6 +44,7 @@ pub(crate) mod launch;
 pub(crate) mod layout;
 pub use launch::{stored, Settings};
 mod lines;
+mod menu;
 mod midi;
 mod request;
 pub(crate) mod secrets;
@@ -490,6 +491,10 @@ pub struct TestResult {
     pub request_mismatches: Vec<(u32, Vec<Request>)>,
     pub turns: Vec<Recorded>,
     pub checkpoint: Option<String>,
+    /// What an app's window said of its Rust canvases.
+    pub canvases: Vec<serde_json::Value>,
+    /// The file with the last errors that the app itself printed.
+    pub stderr: Option<String>,
     pub(crate) watch: unarranged::Unarranged,
 }
 
@@ -549,7 +554,7 @@ fn tap_requirement(form: &TapForm, modifiers: &str) -> Option<&'static str> {
         return Some("a modified press");
     }
     Some(match form {
-        TapForm::Press | TapForm::Contextmenu | TapForm::Action(_) => return None,
+        TapForm::Press | TapForm::Contextmenu(_) | TapForm::Action(_) => return None,
         TapForm::PressAt(..) => "a press at a point",
         TapForm::Hover => "pointer hover",
         TapForm::Dblclick => "a double click",
@@ -578,6 +583,7 @@ pub fn run<T>(
 #[derive(Clone)]
 pub(super) struct Case {
     pub(super) faults: Faults,
+    pub(super) kept: exact_kept_store::Memory,
     pub(super) settings: Option<Arc<Settings>>,
     pub(super) clock: Option<(WallTime, String)>,
     pub(super) locale: Option<String>,
@@ -599,7 +605,10 @@ impl Case {
                 }
                 plan
             }
-            AppPlan::Collection(app) => app.plan(),
+            AppPlan::Collection(app) => {
+                table.prepare_streams(app.plan(), app.source_map())?;
+                app.plan()
+            }
         };
         let zone = self.clock.as_ref().map_or("UTC", |(_, name)| name.as_str());
         table.time_zone = Some(Arc::new(
@@ -665,6 +674,7 @@ fn run_case<T>(
     let settings = reloads(test) || initial.iter().any(|s| matches!(s, Step::Stored { .. }));
     let mut case = Case {
         faults: faults.clone(),
+        kept: exact_kept_store::Memory::new(0),
         settings: settings.then(|| Arc::new(Settings::new(mode.platform()))),
         clock: launch::time(initial).map_err(&at_line)?,
         locale: launch::locale(initial).map_err(&at_line)?,
@@ -857,9 +867,12 @@ fn drive(
             modifiers,
             ..
         } if tap_requirement(form, modifiers).is_none() => {
-            if *form == TapForm::Contextmenu {
+            if let TapForm::Contextmenu(from) = form {
                 let node = require(target, "context target")?;
-                Event::ContextMenu { node }
+                Event::ContextMenu {
+                    node,
+                    at: menu::at(from),
+                }
             } else {
                 let node = match find(client, target)? {
                     Some(node) => node,

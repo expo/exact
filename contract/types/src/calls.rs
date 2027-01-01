@@ -67,7 +67,7 @@ fn lift_results(value: &mut Expr) {
         _ => {
             let at = value.span();
             let inner = std::mem::replace(value, Expr::None(at));
-            *value = Expr::Call(BUILTIN_SOME.into(), vec![inner], at);
+            *value = Expr::Call(BUILTIN_SOME.into(), vec![inner].into(), at);
         }
     }
 }
@@ -844,16 +844,18 @@ impl<'a> Handlers<'a> {
         scope: &Scope,
         shapes: &Shapes,
         ct: &mut ComponentTypes,
-    ) {
+    ) -> bool {
         if self.siblings.is_empty() {
-            return;
+            return false;
         }
+        let mut changed = false;
         let mut supply = |index: usize| {
             if let Some(inputs) = self.siblings.get(&self.instances[index]) {
                 for &(sibling, i, arg) in inputs {
                     let ty = &mut ct.actions[sibling][i];
                     if sibling != ai && !ty.is_complete() {
                         if let Ok(t) = infer(arg, scope, shapes) {
+                            changed |= *ty != t;
                             *ty = t;
                         }
                     }
@@ -869,6 +871,7 @@ impl<'a> Handlers<'a> {
             }
             None::<()>
         });
+        changed
     }
 }
 

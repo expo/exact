@@ -132,7 +132,11 @@ impl PresentedApp {
                 config.url_schemes.push(scheme.into());
             }
         }
+        // Measuring a detached AppKit control needs the main actor during layout.
+        let measure = self.packages.measures_native_views();
+        config.worker_engine &= !measure;
         let mut selected = self.select_modules(config, release);
+        selected.archive_plan.native_measure = measure;
         if self.origin_envelope.is_some() {
             selected.origin = true;
             selected.archive_plan.share_files = false;
@@ -140,11 +144,11 @@ impl PresentedApp {
             selected.no_std = false;
             selected.styled_measure = true;
             selected.captured = None;
-            selected.archive_plan.account_windows = selected.multi_window;
+            selected.archive_plan.account_windows = selected.shared_app;
             selected.archive_plan.piece = if let Some(account) = &self.account {
                 // The account door owns the carrier and supplies exactTime.
                 let mut account = account.clone();
-                account.windows = selected.multi_window;
+                account.windows = selected.shared_app;
                 selected.account = Some(account);
                 selected.transport = false;
                 "account-origin".into()
@@ -166,11 +170,18 @@ impl PresentedApp {
         self.plan_bytes.starts_with(crate::bundle_plan::MAGIC)
     }
 
+    fn development_sites(&self) -> Result<Vec<u8>, String> {
+        if let Some(envelope) = &self.origin_envelope {
+            return exact_apple_tool::build::origin_development_sites(&self.map, envelope)
+                .map_err(|e| e.to_string());
+        }
+        self.map
+            .development_table(&self.plan.encode(), self.map.compiled_app_root())
+    }
+
     // Both builders write into a private bundle before signing and publication.
     fn stage_sites(&self, contents: &Path) -> Result<(), String> {
-        let sites = self
-            .map
-            .development_table(&self.plan.encode(), self.map.compiled_app_root())?;
+        let sites = self.development_sites()?;
         fs::write(contents.join("Resources/app.sites"), sites).map_err(|e| e.to_string())
     }
 

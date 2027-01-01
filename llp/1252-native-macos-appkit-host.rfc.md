@@ -1088,9 +1088,11 @@ Keep the text hidden while the image loads. Keep the same toolbar and content
 inset. Check a push, a title change, a sheet and Back with a second window
 open in `clear_toolbar_shows_the_detail_title`.
 
-When a sheet covers a clear bar, the parent window takes the presenting
-page’s document title, then the app’s title from `head`, then the heading.
-Only a Mac app with `head`, clear bars and route sheets needs this lookup.
+When a sheet opens, the parent window keeps the presenting page’s document
+title or the app’s title from `head`. A clear bar falls back to its heading.
+Link the presenter lookup for Mac apps with native toolbars, `head` and
+route sheets. Check both titles under a standard toolbar in
+`automatic_toolbar_keeps_the_presenting_title`.
 Check the archive and both host bindings in
 `only_a_possible_clear_bar_links_the_window_appearance`. Check the page and
 app titles, a loaded and a broken wordmark, tabs and a header without a
@@ -1500,9 +1502,21 @@ These offscreen checks do not establish frontmost VoiceOver behavior.
 #### Opacity and transform keyframes
 
 Select the shared Apple track builder only for a plan that uses keyframes.
-AppKit accepts opacity, translation, scale and planar rotation tracks. Check every
+AppKit accepts background colour, opacity, translation, scale and planar rotation tracks. Check every
 choice of each entry and exit animation. Report the authored binding if
 any choice uses an unsupported track.
+
+Animate the layer that paints the background, including the separate
+fill behind shadowed text. A rounded fill keeps its path and clock even
+when the box starts transparent or shrinks to zero. When the appearance
+changes, resolve the colours again on the same clock.
+
+For an exit that changes the background, capture the contents with the
+fill cleared. Keep the fill’s outline on the layer behind the picture so
+it cannot clip the captured borders or children. An implicit stop takes
+the displayed colour on exit and the new model colour on return. The
+motion results window checks the alpha of the picture and samples the
+presentation colour before and after interruption.
 
 Placement applies the static transform. Rotate and scale about the placed
 centre. Divide each scale stop by the signed scale already on the layer.

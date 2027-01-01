@@ -39,11 +39,7 @@ pub(super) fn link(
         reference,
     } = options;
     let (platform, sdk_name, _) = catalogue::names(simulator);
-    let flavor = if development {
-        "development"
-    } else {
-        "release"
-    };
+    let flavor = swift(development, "development", "release");
     let admission::Admitted {
         compiled,
         origin,
@@ -233,6 +229,8 @@ pub(super) fn link(
             &own,
         )?;
         hooks.images = images;
+        hooks.picture_cache =
+            images::PictureCache::read(&manifest.json, "ios").map_err(Failure::check)?;
         hooks.image_events = image_events;
         hooks.select_plan_readers(&plan, &own, simulator_checks);
         let accessibility_fixture = hooks.select_fixtures(app, options, is_resident, &mut sources);
@@ -488,6 +486,8 @@ pub(super) fn link(
             || markdown
             || reloadable
             || hooks.needs_native_hints(&plan)
+            // `controls/SegmentWarnings` reads the row that carries the requirement.
+            || (development && hooks.radio_segments)
             || own.config.uikit.hatches
             || (dedicated
                 && !own.is_core()
@@ -536,7 +536,7 @@ pub(super) fn link(
             let lists = is_resident || selection::reports(&plan);
             prebuilt::registry(every_row, lists, &bytes)?
         };
-        let navigation = router || dynamic_core;
+        let navigation = router || dynamic_core || plan.has_kept_mutations();
         let late_bar = navigation && (reloadable || selection::late_bar(&plan));
         sources.swift(late_bar, "system-bars/FirstBar");
         sources.swift(
@@ -725,6 +725,7 @@ pub(super) fn link(
             row_recycle: reports,
             clock,
             worlds: !app_worlds.is_empty(),
+            world_models: own.config.world_models,
             development,
             ibex_carrier,
             app_code,
@@ -760,7 +761,7 @@ pub(super) fn link(
             && !saves
             && hooks.worker_engine_enabled(
                 app_dir,
-                own.is_core() && !own.has_companions(),
+                own.supports_worker(),
                 own.config.uikit.button_metrics,
                 simulator,
             )
@@ -774,7 +775,6 @@ pub(super) fn link(
             && !owner.element_scroll
             && !canvas
             && !companion
-            && !own.packages.selected()
             && !own.config.screen_requests()
             && !own.config.uikit.scene_capture
             && own.config.event_streams.is_empty()
@@ -875,11 +875,9 @@ pub(super) fn link(
         reader::emit(&hooks, selected_inputs, &mut header, &mut registry);
         let captured_inputs = selected_inputs.filter(|_| origin.is_none());
         let captured = captured_inputs.is_some();
+        hooks.link_worlds(captured_inputs, &mut sources, &mut header, &mut registry);
         let placement = list_placement::select(&plan, captured, reloadable, &mut sources)?;
         if let Some(selected) = captured_inputs {
-            if !app_worlds.is_empty() {
-                selected.emit_worlds(hooks.surfaces, &mut header, &mut registry);
-            }
             selected.emit_for_host(
                 &mut header,
                 &mut registry,
@@ -1124,8 +1122,12 @@ pub(super) fn link(
         );
         own.config.ibex_carrier = ibex_carrier;
         header += &delivery_header;
+        hooks.linked_live = simulator && own.module_host
+            || saves
+                && resident::Resident::live_server(map.preview_launch().is_some(), canvas)
+                    .is_some();
         own.select_plan_updates(
-            own.config.uikit.delivery_check || is_resident,
+            own.config.uikit.delivery_check || is_resident || hooks.linked_live,
             app_bytecode.as_deref(),
             &mut registry,
         );
@@ -1216,15 +1218,9 @@ pub(super) fn link(
         );
         push_answers::link(&manifest, &identifier, &mut registry, &mut sources)?;
         sources.applier_sources(&hooks, app == "notes");
-        own.config.uikit.simulator_saves = saves;
+        hooks.link_saves(&mut own, saves, &mut sources, &mut header);
         if own.phone || own.config.uikit.simulator_saves {
             reject_if!(worker_engine || piece != "inputs" => "Phone saves require the direct clock and shown-input session.");
-            sources.swift(true, "phone/SessionSaves");
-            sources.swift(
-                true,
-                swift(own.phone, "phone/PhoneSaves", "phone/SimulatorSaves"),
-            );
-            header += "bool exact_phone_save(void *, const uint8_t *, size_t, const uint8_t *, size_t);\n";
         }
         if hooks.checks_script() {
             header += "bool exact_ibex_update_loads(const uint8_t *, size_t, uint8_t *, size_t);\n";
@@ -1295,9 +1291,7 @@ pub(super) fn link(
         );
         sources.swift(account_live, "transport/ReplyProtocol");
         sources.swift(account_live, "account-origin/swift/AccountOriginProtocol");
-        if hooks.source_pictures {
-            images::link_source_pictures(&mut header, &mut registry, false, images, account);
-        }
+        hooks.link_source_pictures(&mut header, &mut registry, account);
         launch_marks = development && launch_transport;
         if !embedded {
             registry += &swift_hooks::launch_hooks(
@@ -1410,7 +1404,7 @@ pub(super) fn link(
                 development,
                 carrier_prefix,
                 live_reads,
-                hooks.source_pictures,
+                (hooks.source_pictures, hooks.picture_cache.is_some()),
                 &mut sources,
             )?;
         }

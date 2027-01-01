@@ -190,7 +190,7 @@ impl<
             sheet: None,
             menus: Default::default(),
             #[cfg(feature = "popover-actions")]
-            popovers: Vec::new(),
+            told: Default::default(),
             #[cfg(feature = "shortcut-menu")]
             shortcut: None,
             #[cfg(all(target_os = "linux", feature = "desktop"))]

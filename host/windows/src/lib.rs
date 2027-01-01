@@ -344,6 +344,8 @@ fn require_grant(manifest: &serde_json::Value, grant: &str) -> Result<(), String
 pub struct Program {
     app: Arc<ExactApp>,
     needs_wake: bool,
+    #[cfg(feature = "storage")]
+    kept_ready: std::sync::OnceLock<()>,
     admitted: Admitted<true, { u32::MAX }>,
     #[cfg(all(windows, feature = "before-unload"))]
     guarded: bool,
@@ -368,6 +370,20 @@ impl Program {
         (platform_events || self.needs_wake).then(|| Arc::new(tx.clone()))
     }
 
+    #[cfg(feature = "storage")]
+    fn prepare_kept<C: Sources>(&self, calls: &C) {
+        if self.app.plan().has_kept_mutations() {
+            self.kept_ready.get_or_init(|| match calls.kept_folder() {
+                Ok(folder) => self.app.set_kept_folder(folder),
+                Err(error) => {
+                    eprintln!("Kept operations storage: {error}");
+                    self.app
+                        .set_kept_store(Box::new(exact_kept_store::Unavailable));
+                }
+            });
+        }
+    }
+
     pub fn decode(bytes: &[u8], url: &str) -> Result<Self, String> {
         Self::admit(preview::decode(bytes)?, url)
     }
@@ -379,7 +395,7 @@ impl Program {
         self
     }
 
-    pub fn app(&self) -> &ExactApp {
+    pub fn app(&self) -> &Arc<ExactApp> {
         &self.app
     }
 
@@ -665,7 +681,7 @@ impl Program {
             #[cfg(feature = "shell")]
             ("showModal" | "close", 1) => false,
             #[cfg(feature = "tray")]
-            ("showPopover" | "togglePopover", 2) | ("hidePopover", 1) => false,
+            ("showPopover" | "togglePopover", 2 | 3) | ("hidePopover", 1) => false,
             ("scrollIntoView", 7) if cfg!(feature = "list-seek") => false,
             #[cfg(feature = "range-text")]
             ("setRangeText", 2 | 4 | 5) if C::INPUTS != 0 => false,
@@ -732,6 +748,8 @@ impl Program {
         Ok(Self {
             app,
             needs_wake,
+            #[cfg(feature = "storage")]
+            kept_ready: std::sync::OnceLock::new(),
             admitted,
             #[cfg(all(windows, feature = "before-unload"))]
             guarded,
@@ -786,6 +804,8 @@ pub enum Input {
     /// made it.
     Context(Option<(i32, i32)>, Held, PointerType),
     Cancel,
+    #[cfg(all(feature = "pointers", feature = "copy-text"))]
+    ClearSelection,
     Wheel(i32, i32, f32),
     /// Travel as in `Wheel`, from a finger or a touchpad that can pull a page to refresh it.
     #[cfg(feature = "pull-refresh")]
@@ -1054,6 +1074,8 @@ impl<C: Sources> Display<C> {
         wake: impl Fn() + Send + Sync + 'static,
     ) -> Result<Self, String> {
         let size = layout(pixels, dpi)?;
+        #[cfg(feature = "storage")]
+        program.prepare_kept(&calls);
         #[cfg(feature = "web")]
         let frames = frames::Frames::new(calls.web().cloned());
         let id = program.next.fetch_add(1, Ordering::Relaxed);

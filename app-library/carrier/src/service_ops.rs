@@ -382,7 +382,7 @@ pub enum ServiceOp {
     WsRead {
         opening: u64,
         socket: u64,
-        credits: u32,
+        credits: Option<u32>,
     },
     WsClose {
         opening: u64,

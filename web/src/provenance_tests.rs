@@ -214,6 +214,7 @@ fn mapped_style_choices_stay_with_their_node_in_both_profiles() {
             matches!(capture, CaptureSites::Selection),
         )
         .unwrap();
+        let sites = serde_json::to_value(sites).unwrap();
         assert!(sites[0].get("selections").is_none());
         assert!(sites[1]["selections"]["opacity"]["candidates"].is_array());
         assert!(sites[2].get("selections").is_none());
@@ -563,4 +564,528 @@ component App:
     assert_eq!(receipt("with-mac"), baseline);
     fs::write(&provider, "export async function read(){return 'two'}").unwrap();
     assert_ne!(receipt("changed-web"), baseline);
+}
+
+#[cfg(unix)]
+#[test]
+fn linked_contract_inputs_keep_the_installed_name_and_hash_member_edits() {
+    use std::{fs, os::unix::fs::symlink};
+    let (dir, mut request) = fixture(
+        "use Label from \"ui/src/label.contract\"\ncomponent App:\n  view:\n    column:\n      Label()\n",
+    );
+    let workspace = dir.path().join("workspace");
+    let app = workspace.join("apps/example");
+    let ui = workspace.join("packages/ui");
+    fs::create_dir_all(app.parent().unwrap()).unwrap();
+    fs::rename(&request.app, &app).unwrap();
+    request.app = app.clone();
+    fs::create_dir_all(ui.join("src")).unwrap();
+    fs::create_dir(app.join("node_modules")).unwrap();
+    let members = workspace.join("package.json");
+    let dependencies = app.join("package.json");
+    fs::write(&members, r#"{"workspaces":["apps/*","packages/*"]}"#).unwrap();
+    fs::write(&dependencies, r#"{"dependencies":{"ui":"workspace:*"}}"#).unwrap();
+    fs::write(ui.join("package.json"), r#"{"name":"ui"}"#).unwrap();
+    let label = ui.join("src/label.contract");
+    let mut dev = crate::DevSession::default();
+    let mut publish = |word: &str| {
+        fs::write(
+            &label,
+            format!("component Label:\n  view:\n    text \"{word}\"\n"),
+        )
+        .unwrap();
+        let out = dir.path().join(word);
+        let (result, watches) = dev.build_observed(&crate::Build {
+            out: out.clone(),
+            ..request.clone()
+        });
+        assert_eq!(result.exit_code, 0, "{:?}", result.findings);
+        assert!(
+            watches.contains(&label.canonicalize().unwrap()),
+            "{watches:?}"
+        );
+        let places = fs::read_to_string(out.join("provenance.json")).unwrap();
+        assert!(
+            places.contains("example/node_modules/ui/src/label.contract"),
+            "{places}"
+        );
+        assert!(fs::read_to_string(out.join("index.html"))
+            .unwrap()
+            .contains(word));
+        result.receipt.input["inputs_sha256"].clone()
+    };
+    let link = app.join("node_modules/ui");
+    symlink(&ui, &link).unwrap();
+    assert_ne!(publish("Hello"), publish("Changed"));
+
+    let refused = || {
+        let result = build(&request);
+        assert_ne!(result.exit_code, 0);
+        assert!(!request.out.exists());
+    };
+    fs::write(&members, r#"{"workspaces":["apps/*"]}"#).unwrap();
+    refused();
+    fs::write(&members, r#"{"workspaces":["packages/*"]}"#).unwrap();
+    refused();
+    fs::write(&members, r#"{"workspaces":["apps/*","packages/*"]}"#).unwrap();
+    fs::write(&dependencies, "{}").unwrap();
+    refused();
+    fs::write(
+        &dependencies,
+        r#"{"dependencies":{"ui":"file:../../../outside"}}"#,
+    )
+    .unwrap();
+    let outside = dir.path().join("outside");
+    fs::rename(&ui, &outside).unwrap();
+    fs::remove_file(&link).unwrap();
+    symlink(outside, link).unwrap();
+    refused();
+}
+
+#[cfg(any(unix, windows))]
+mod scoped_workspace {
+    use super::*;
+    use std::fs;
+
+    fn link_dir(target: &Path, link: &Path) {
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(target, link).unwrap();
+        #[cfg(windows)]
+        {
+            let result = std::process::Command::new("cmd.exe")
+                .args(["/d", "/c", "mklink", "/j"])
+                .arg(link)
+                .arg(target)
+                .output()
+                .unwrap();
+            assert!(result.status.success(), "{result:?}");
+        }
+    }
+
+    fn linked(source: &str) -> (tempfile::TempDir, crate::Build) {
+        let (dir, mut request) = fixture(
+            "use Label from \"@me/ui/src/label.contract\"\ncomponent App:\n  view:\n    column:\n      Label()\n",
+        );
+        let app = dir.path().join("apps/example");
+        let ui = dir.path().join("packages/ui");
+        fs::create_dir(app.parent().unwrap()).unwrap();
+        fs::rename(&request.app, &app).unwrap();
+        fs::create_dir_all(app.join("node_modules/@me")).unwrap();
+        fs::create_dir_all(ui.join("src")).unwrap();
+        fs::write(
+            dir.path().join("package.json"),
+            r#"{"workspaces":["apps/*","packages/*"]}"#,
+        )
+        .unwrap();
+        fs::write(
+            app.join("package.json"),
+            r#"{"dependencies":{"@me/ui":"workspace:*"}}"#,
+        )
+        .unwrap();
+        fs::write(ui.join("package.json"), r#"{"name":"@me/ui"}"#).unwrap();
+        fs::write(ui.join("src/label.contract"), source).unwrap();
+        link_dir(&ui, &app.join("node_modules/@me/ui"));
+        request.app = app;
+        request.development = false;
+        (dir, request)
+    }
+
+    fn generated(target: &str, import: &str) -> (tempfile::TempDir, crate::Build) {
+        let (dir, request) = linked(&format!(
+            "use word from \"{import}\"\ncomponent Label:\n  view:\n    text word()\n"
+        ));
+        let generated = dir.path().join(target);
+        let scope = dir.path().join("packages/ui/node_modules/@ui");
+        fs::create_dir_all(&scope).unwrap();
+        fs::create_dir_all(&generated).unwrap();
+        fs::write(
+            generated.join("package.json"),
+            r#"{"name":"@ui/generated","exports":{"./word":"./word.contract"}}"#,
+        )
+        .unwrap();
+        fs::write(
+            generated.join("word.contract"),
+            "fn word() -> string = \"Hello\"\n",
+        )
+        .unwrap();
+        link_dir(&generated, &scope.join("generated"));
+        (dir, request)
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn workspace_internal_file_link() {
+        workspace_link("./link.contract", "ui", "src/link.contract");
+    }
+
+    #[test]
+    fn workspace_self_link() {
+        workspace_link("@me/ui/word.contract", "ui", "node_modules/@me/ui");
+    }
+
+    #[test]
+    fn workspace_sibling_link() {
+        workspace_link("@me/icons/word.contract", "icons", "node_modules/@me/icons");
+    }
+
+    fn workspace_link(import: &str, target: &str, lookup: &str) {
+        let (dir, request) = linked(&format!(
+            "use word from \"{import}\"\ncomponent Label:\n  view:\n    text word()\n"
+        ));
+        let ui = dir.path().join("packages/ui");
+        let package = dir.path().join("packages").join(target);
+        if target == "icons" {
+            fs::create_dir(&package).unwrap();
+            fs::write(
+                ui.join("package.json"),
+                r#"{"name":"@me/ui","dependencies":{"@me/icons":"workspace:*"}}"#,
+            )
+            .unwrap();
+            fs::write(package.join("package.json"), r#"{"name":"@me/icons"}"#).unwrap();
+            fs::write(
+                request.app.join("package.json"),
+                r#"{"dependencies":{"@me/ui":"workspace:*","@me/icons":"workspace:*"}}"#,
+            )
+            .unwrap();
+            link_dir(&package, &request.app.join("node_modules/@me/icons"));
+        }
+        let word = package.join("word.contract");
+        fs::write(&word, "fn word() -> string = \"Hello\"\n").unwrap();
+        let link = ui.join(lookup);
+        fs::create_dir_all(link.parent().unwrap()).unwrap();
+        if link.extension().is_some() {
+            #[cfg(unix)]
+            std::os::unix::fs::symlink(word, link).unwrap();
+        } else {
+            link_dir(&package, &link);
+        }
+        let (record, _) = recorded(&request);
+        let keys = record["input_digests"].as_object().unwrap();
+        assert!(keys.contains_key(&format!("node_modules/@me/{target}/word.contract")));
+        assert!(
+            !keys
+                .keys()
+                .any(|key| key.starts_with(&format!("node_modules/@me/ui/{lookup}"))),
+            "{keys:?}"
+        );
+    }
+
+    #[test]
+    fn workspace_alias_is_local_to_each_member() {
+        let (dir, request) = generated("packages/ui/.generated", "@ui/generated/word");
+        let icons = dir.path().join("packages/icons");
+        fs::create_dir_all(icons.join("node_modules/@ui")).unwrap();
+        fs::create_dir(icons.join(".generated")).unwrap();
+        fs::write(icons.join("package.json"), r#"{"name":"@me/icons"}"#).unwrap();
+        fs::write(
+            icons.join(".generated/package.json"),
+            r#"{"name":"@ui/generated"}"#,
+        )
+        .unwrap();
+        fs::write(
+            icons.join(".generated/icon.contract"),
+            "component Icon:\n  view:\n    text \"Icon\"\n",
+        )
+        .unwrap();
+        link_dir(
+            &icons.join(".generated"),
+            &icons.join("node_modules/@ui/generated"),
+        );
+        fs::write(icons.join("index.contract"), "use Icon from \"@ui/generated/icon.contract\"\ncomponent Badge:\n  view:\n    Icon()\n").unwrap();
+        link_dir(&icons, &request.app.join("node_modules/@me/icons"));
+        fs::write(
+            request.app.join("package.json"),
+            r#"{"dependencies":{"@me/ui":"workspace:*","@me/icons":"workspace:*"}}"#,
+        )
+        .unwrap();
+        fs::write(request.app.join("app.contract"), "use Label from \"@me/ui/src/label.contract\"\nuse Badge from \"@me/icons/index.contract\"\ncomponent App:\n  view:\n    column:\n      Label()\n      Badge()\n").unwrap();
+        let (record, _) = recorded(&request);
+        let keys = record["input_digests"].as_object().unwrap();
+        assert!(keys.contains_key("node_modules/@me/ui/.generated/word.contract"));
+        assert!(keys.contains_key("node_modules/@me/icons/.generated/icon.contract"));
+    }
+
+    #[test]
+    fn workspace_alias_linked_scope() {
+        let (dir, request) = generated("packages/ui/.generated", "@ui/generated/word");
+        let ui = dir.path().join("packages/ui");
+        let scope = ui.join("node_modules/@ui");
+        fs::rename(&scope, ui.join(".scope")).unwrap();
+        link_dir(&ui.join(".scope"), &scope);
+        let (record, _) = recorded(&request);
+        assert!(
+            record["input_digests"]["node_modules/@me/ui/.generated/word.contract"].is_string()
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn workspace_alias_vendored() {
+        let (dir, request) = generated("packages/ui/.generated", "@ui/generated/word");
+        let ui = dir.path().join("packages/ui");
+        let alias = ui.join("node_modules/@ui/generated");
+        fs::remove_file(&alias).unwrap();
+        fs::rename(ui.join(".generated"), alias).unwrap();
+        recorded(&request);
+    }
+
+    #[test]
+    fn workspace_alias_uses_the_filesystem_case_of_the_member() {
+        let (dir, request) = generated("packages/UI/.generated", "@ui/generated/word");
+        let same_member = dir.path().join("packages/ui/.generated").is_dir();
+        let result = build(&request);
+        assert_eq!(result.exit_code == 0, same_member, "{:?}", result.findings);
+    }
+
+    #[test]
+    fn workspace_alias_development_ranges() {
+        let (dir, mut request) = generated("packages/ui/.generated", "@ui/generated/word");
+        let ui = dir.path().join("packages/ui");
+        fs::write(
+            ui.join(".generated/word.contract"),
+            "component Word:\n  view:\n    text \"Hello\"\n",
+        )
+        .unwrap();
+        fs::write(
+            ui.join("src/label.contract"),
+            "use Word from \"@ui/generated/word\"\ncomponent Label:\n  view:\n    Word()\n",
+        )
+        .unwrap();
+        request.development = true;
+        let result = build(&request);
+        assert_eq!(result.exit_code, 0, "{:?}", result.findings);
+        let places = fs::read_to_string(request.out.join("provenance.json")).unwrap();
+        assert!(
+            places.contains("example/node_modules/@me/ui/.generated/word.contract"),
+            "{places}"
+        );
+    }
+
+    #[test]
+    fn workspace_alias_uses_the_relative_import_receipt_key() {
+        for import in ["@ui/generated/word", "../.generated/word.contract"] {
+            let (_dir, request) = generated("packages/ui/.generated", import);
+            let (record, _) = recorded(&request);
+            let keys = record["input_digests"].as_object().unwrap();
+            assert!(
+                keys.contains_key("node_modules/@me/ui/.generated/word.contract"),
+                "{keys:?}"
+            );
+            assert!(
+                !keys.keys().any(|key| key.contains("@ui/generated")),
+                "{keys:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn workspace_alias_cannot_leave_the_verified_member() {
+        for target in ["outside", "packages/other", "packages/ui-other"] {
+            let (_dir, request) = generated(target, "@ui/generated/word");
+            let result = build(&request);
+            assert_ne!(result.exit_code, 0, "{target}");
+            assert!(!request.out.exists());
+        }
+    }
+
+    #[test]
+    fn workspace_alias_does_not_authorize_an_app_import() {
+        let (dir, request) = generated("packages/ui/.generated", "@ui/generated/word");
+        let scope = request.app.join("node_modules/@ui");
+        fs::create_dir(&scope).unwrap();
+        link_dir(
+            &dir.path().join("packages/ui/.generated"),
+            &scope.join("generated"),
+        );
+        fs::write(request.app.join("app.contract"),
+            "use Label from \"@me/ui/src/label.contract\"\nuse word from \"@ui/generated/word\"\ncomponent App:\n  view:\n    column:\n      Label()\n      text word()\n").unwrap();
+        let result = build(&request);
+        assert!(
+            result
+                .findings
+                .iter()
+                .any(|d| d.message.contains("outside the app")),
+            "{:?}",
+            result.findings
+        );
+        #[cfg(unix)]
+        {
+            let app = request.app.canonicalize().unwrap();
+            let compiled = contract::compile_path_mapped(&app.join("app.contract")).unwrap();
+            let mut publication = crate::build_inputs::Publication::new(&compiled.1);
+            let alias = scope.join("generated");
+            fs::remove_file(&alias).unwrap();
+            link_dir(dir.path(), &alias);
+            assert!(publication.installed_sources(&app, &compiled.1).is_err());
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn workspace_alias_cannot_change_after_resolution() {
+        let (dir, request) = generated("packages/ui/.generated", "@ui/generated/word");
+        let app = request.app.canonicalize().unwrap();
+        let compiled = contract::compile_path_mapped(&app.join("app.contract")).unwrap();
+        let mut publication = crate::build_inputs::Publication::new(&compiled.1);
+        let installed = publication
+            .installed_sources(&app, &compiled.1)
+            .unwrap()
+            .unwrap();
+        let ui = dir.path().join("packages/ui");
+        let alias = ui.join("node_modules/@ui/generated");
+        let other = ui.join(".other");
+        fs::create_dir(&other).unwrap();
+        for file in ["package.json", "word.contract"] {
+            fs::copy(ui.join(".generated").join(file), other.join(file)).unwrap();
+        }
+        fs::remove_file(&alias).unwrap();
+        link_dir(&other, &alias);
+        let text = installed.compiled_sources().collect();
+        let result = crate::build_inputs::read(&app, &installed, b"{}", &text, &publication, false);
+        assert!(matches!(result, Err(error) if error.message.contains("link changed")));
+        assert!(crate::build_prepare::prepare_checked(
+            &request,
+            &mut crate::census::Census::default(),
+            Some(&compiled)
+        )
+        .is_err());
+    }
+
+    fn recorded(request: &crate::Build) -> (serde_json::Value, String) {
+        let recording = crate::build_record::Recording {
+            toolchain: "test",
+            previous: None,
+            app_source_maps: false,
+            surfaces: None,
+        };
+        let result = crate::build_recorded(request, Some(&recording));
+        assert_eq!(result.exit_code, 0, "{:?}", result.findings);
+        let receipt = fs::read_dir(request.app.join(".exact/web-builds"))
+            .unwrap()
+            .map(Result::unwrap)
+            .find(|entry| entry.path().extension().is_some_and(|ext| ext == "json"))
+            .unwrap();
+        let record: serde_json::Value =
+            serde_json::from_slice(&fs::read(receipt.path()).unwrap()).unwrap();
+        (
+            record,
+            result.receipt.input["inputs_sha256"]
+                .as_str()
+                .unwrap()
+                .to_owned(),
+        )
+    }
+
+    #[test]
+    fn release_receipt_survives_relocation_and_relative_imports() {
+        let publish = || {
+            let (dir, request) = linked("use Part from \"../part.contract\" by platform\ncomponent Label:\n  view:\n    column:\n      Part()\n");
+            fs::write(
+                dir.path().join("packages/ui/part.contract"),
+                "component Part:\n  view:\n    text \"Hello\"\n",
+            )
+            .unwrap();
+            let (record, digest) = recorded(&request);
+            let inputs = record["input_digests"].as_object().unwrap();
+            for name in ["src/label.contract", "part.contract", "package.json"] {
+                assert!(
+                    inputs.contains_key(&format!("node_modules/@me/ui/{name}")),
+                    "{inputs:?}"
+                );
+            }
+            assert!(!inputs.contains_key("node_modules/@me/ui/part.web.contract"));
+            assert!(inputs
+                .keys()
+                .all(|key| !Path::new(key).is_absolute() && !key.contains("..")));
+            digest
+        };
+        assert_eq!(publish(), publish());
+    }
+
+    #[test]
+    fn refusal_names_the_installed_source() {
+        let (_dir, request) = linked("component Label:\n  action tap:\n    hideWindow()\n  view:\n    button \"Go\" press=tap\n");
+        let d = crate::regressions_tests::refused(&request, "hideWindow");
+        let range = d.range.unwrap();
+        assert!(
+            range
+                .file
+                .ends_with("node_modules/@me/ui/src/label.contract"),
+            "{range:?}"
+        );
+        assert_eq!(range.line, 3);
+        check_range(&request, "hideWindow", 3);
+    }
+
+    fn check_range(request: &crate::Build, message: &str, line: usize) {
+        let entry = request.app.join("app.contract");
+        let findings = crate::check_source(&entry, &fs::read_to_string(&entry).unwrap());
+        let range = findings
+            .iter()
+            .find(|d| d.message.contains(message))
+            .and_then(|d| d.range.as_ref())
+            .unwrap_or_else(|| panic!("{findings:?}"));
+        assert_eq!(
+            Path::new(&range.file),
+            Path::new("node_modules/@me/ui/src/label.contract")
+        );
+        assert_eq!(range.line, line);
+    }
+
+    #[test]
+    fn check_locates_an_inert_scroll_handler_in_the_install() {
+        let (_dir, request) = linked(
+            r#"component Label:
+  state moving = false
+  action grab:
+    moving = true
+  view:
+    scroll height=100 scrolldragstart=grab:
+      text (moving ? "Moving" : "Still")
+"#,
+        );
+        check_range(&request, "scrolldragstart", 6);
+    }
+
+    #[test]
+    fn missing_manifest_precedes_a_bad_workspace_link() {
+        let (dir, request) = linked("component Label:\n  view:\n    text \"Hello\"\n");
+        fs::remove_file(request.app.join("app.json")).unwrap();
+        fs::write(
+            dir.path().join("package.json"),
+            r#"{"workspaces":["apps/*"]}"#,
+        )
+        .unwrap();
+        let result = build(&request);
+        assert_eq!(result.findings[0].message, "Cannot read app.json");
+    }
+
+    #[test]
+    fn constructed_package_cannot_traverse_the_install() {
+        let (dir, request) = linked("");
+        let app = request.app.canonicalize().unwrap();
+        fs::write(
+            app.join("package.json"),
+            r#"{"dependencies":{"@me/../@me/ui":"workspace:*"}}"#,
+        )
+        .unwrap();
+        let root = dir.path().join("packages/ui").canonicalize().unwrap();
+        let package = contract::Package {
+            name: "@me/../@me/ui".into(),
+            version: String::new(),
+            manifest: root.join("package.json"),
+            root,
+        };
+        assert!(package.workspace_link(&app).is_none());
+    }
+
+    #[test]
+    fn scope_cannot_redirect_the_install_outside_the_app() {
+        let (dir, request) = linked("component Label:\n  view:\n    text \"Hello\"\n");
+        let scope = request.app.join("node_modules/@me");
+        let redirected = dir.path().join("outside");
+        fs::rename(&scope, &redirected).unwrap();
+        link_dir(&redirected, &scope);
+        assert_ne!(build(&request).exit_code, 0);
+    }
 }

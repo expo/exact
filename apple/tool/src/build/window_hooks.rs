@@ -587,6 +587,10 @@ private struct WindowRelease {
         out,
         r#"@MainActor
 func ensureSharedExactApp(_ delegate: AppDelegate, _ slot: inout UnsafeMutableRawPointer?) -> UnsafeMutableRawPointer? {{
+  #if LINKED_LIVE
+    // A shared app pins the bundled plan across HTTP revisions.
+    if argument("--live-revision") != nil {{ return nil }}
+  #endif
   if let existing = slot {{ return existing }}
   guard let data = try? {selected}loadBundledPlan() else {{ return nil }}
   let created = data.withUnsafeBytes {{ exact_app_create($0.bindMemory(to: UInt8.self).baseAddress, $0.count) }}
@@ -1289,6 +1293,10 @@ pub(crate) fn attach_text_selection(
             "selection",
             &["ParagraphStorage", "SelectableParagraph", file],
         );
+        sources.swift(
+            reloadable || super::super::text_language::underline_offset(plan),
+            "fonts/UnderlineReader",
+        );
         hooks.select_paragraph_reports(plan, reloadable, sources);
         let undo = reloadable || crate::selection::undo_button(plan);
         sources.swift(undo, "selection/ParagraphUndo");
@@ -1305,6 +1313,20 @@ pub(crate) fn attach_text_selection(
     }
 }
 
+pub(crate) fn attach_gradients(
+    hooks: &super::SwiftHooks,
+    plan: &exact_plan::Plan,
+    reloadable: bool,
+    sources: &mut Vec<PathBuf>,
+) {
+    if reloadable || exact_core_link::plan_uses_gradient(plan) {
+        sources.group("gradient", &["NativeGradient", "UIKitGradient"]);
+        let named = hooks.platform_paint
+            && (reloadable || exact_core_plan::uses_platform_gradient(plan, "ios"));
+        sources.swift(named, "colours/GradientPaint");
+    }
+}
+
 pub(crate) fn attach_effect_hosts(
     hooks: &mut super::SwiftHooks,
     plan: &exact_plan::Plan,
@@ -1316,8 +1338,8 @@ pub(crate) fn attach_effect_hosts(
     if enabled(exact_core_plan::uses_text_selection) {
         attach_text_selection(hooks, plan, reloadable, sources);
     }
-    if enabled(exact_core_link::plan_uses_gradient) {
-        sources.group("gradient", &["NativeGradient", "UIKitGradient"]);
+    if !canvas {
+        attach_gradients(hooks, plan, reloadable, sources);
     }
     if reloadable || exact_core_link::plan_uses_border_patterns(plan) {
         sources.push(crate::root().join(BORDER_PATTERNS));

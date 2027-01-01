@@ -620,7 +620,7 @@ private func macVerticalToolbar(_ snapshot: Snapshot, _ id: UInt32) -> Bool {
     let tabs = selected.segmented_controls();
     let title_segments = selected.archive_plan.title_segments && selected.nav_chrome;
     swift_sources!(swift; tabs || title_segments => [include_str!("../swift/Segments.swift")]);
-    swift_sources!(swift; tabs => [include_str!("../swift/TabStrip.swift"), &format!(r#"let macSelectedMask: UInt32 = {}
+    swift_sources!(swift; tabs => [include_str!("../swift/TabStrip.swift"), include_str!("../../../apple/controls/SegmentWarnings.swift"), &format!(r#"let macSelectedMask: UInt32 = {}
 let macCheckedMask: UInt32 = {}
 let macCustomSegmentsMask: UInt32 = {}
 func macTabContainer(_ snapshot: Snapshot, _ id: UInt32) -> Bool {{
@@ -1294,4 +1294,28 @@ typealias MacTitleCell = MacCaptionCell
   if !roots.isEmpty { host.refreshAppearances(in: snapshot.subtree(roots)) }
 }"#];
     }
+}
+
+pub(crate) fn emit_world_view(selected: &SelectedPlan, swift: &mut String) {
+    swift.push_str(
+        "@MainActor func makeAppWorldView(_ id: UInt32, _ snapshot: Snapshot) -> MacWorldView {\n",
+    );
+    if selected.surfaces {
+        let view = if selected.surface_editor {
+            "WritingSurface"
+        } else {
+            "SurfaceView"
+        };
+        writeln!(
+            swift,
+            "  if drawsSurface(worldSurface(snapshot.row(id, .site))) {{ return {view}(frame: .zero) }}"
+        )
+        .unwrap();
+    }
+    let canvas = if selected.archive_plan.world_models {
+        "ModelCanvas"
+    } else {
+        "MacWorldView"
+    };
+    writeln!(swift, "  return {canvas}(frame: .zero)\n}}").unwrap();
 }

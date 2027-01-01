@@ -6,8 +6,9 @@ use crate::components::{
     SiteContexts,
 };
 use crate::components_admit_sites::{
-    attr_is_literal, attrs_of, holding, places_scroller, propagate_dimension_props, prune_elements,
-    reads_rows, Selection, SiteFilter, UseContexts, ID_REFS,
+    attr_is_literal, attrs_of, holding, keeps, mostly_repeats, places_scroller,
+    propagate_dimension_props, prune_elements, reads_rows, Selection, SiteFilter, UseContexts,
+    ID_REFS,
 };
 use crate::components_empty;
 use crate::components_frames::{
@@ -183,6 +184,7 @@ fn use_contexts<'a>(
     styles: &BTreeMap<&str, &[Attr]>,
     svg_tint_props: &BTreeMap<String, BTreeSet<String>>,
     dimension_props: &crate::components_svg_tint::StyleProps,
+    caller_mode: Option<&dyn Fn(&str) -> bool>,
     optional_paint_props: &BTreeMap<
         String,
         BTreeMap<String, BTreeSet<exact_kernel_style::StyleId>>,
@@ -289,6 +291,8 @@ fn use_contexts<'a>(
                     (None, Some("unproved_action"))
                 } else if !tint_ok || !dim_ok || !opt_paint_ok {
                     (None, Some("unproved_tint"))
+                } else if at.pinned && caller_mode.is_some_and(|reads| reads(name)) {
+                    (None, Some("caller_mode"))
                 } else if !guard_ok {
                     (None, Some("open-guard"))
                 } else if holds_page(children) {
@@ -362,6 +366,12 @@ fn use_contexts<'a>(
                 at.boxed |= crate::buttons::boxes_buttons(n);
                 at.header |= tag == "header";
                 at.dialog |= dialog;
+                if caller_mode.is_some() && !at.pinned {
+                    let pin = |a: &Attr| a.name == "-exact-mode";
+                    at.pinned = attrs.iter().any(pin)
+                        || attrs.iter().any(|a| a.name == "class")
+                            && crate::class::classed(attrs, &file.styles).iter().any(pin);
+                }
                 at.scroller |=
                     !around.scrollers.is_empty() && places_scroller(n, styles, &around.grouped);
             }
@@ -402,6 +412,7 @@ struct Place {
     boxed: bool,
     dialog: bool,
     header: bool,
+    pinned: bool,
     /// Where an element around it changes how a scroller lowers.
     scroller: bool,
 }
@@ -545,6 +556,15 @@ pub(crate) fn shared_constant(called: &[Component], keep: &BTreeSet<String>) -> 
 }
 
 impl Prepared {
+    /// Whether the compile of the page without its constant arms can keep this ([`keeps`]).
+    pub(crate) fn keeps(&self) -> bool {
+        keeps(&self.expanded)
+    }
+
+    pub(crate) fn nodes(&self) -> usize {
+        Node::walk(&self.expanded.root.view).count()
+    }
+
     /// A shared body reads a parameter where the full expansion saw a literal.
     pub(crate) fn has_constant_condition(&self) -> bool {
         has_constant_arm(&self.expanded.root) || shared_constant(&self.called, &self.keep)
@@ -686,6 +706,7 @@ pub(crate) fn prepare_with_expanded_tier(
     });
     let mut untyped_actions = BTreeMap::new();
     let mut svg_tint_props: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
+    let mut mode_colors = BTreeSet::new();
     let mut dimension_props: crate::components_svg_tint::StyleProps = BTreeMap::new();
     let mut optional_paint_props: BTreeMap<
         String,
@@ -725,6 +746,7 @@ pub(crate) fn prepare_with_expanded_tier(
             .iter()
             .all(contract_syntax::inline::reads_device)
             && c.mutations.is_empty()
+            && !c.states.iter().any(|s| s.name.starts_with("@report:"))
             && c.sequences.is_empty()
             && c.tools.is_empty()
             && c.provides.is_empty()
@@ -790,8 +812,8 @@ pub(crate) fn prepare_with_expanded_tier(
             )
             .filter(|inputs| !inputs.number_within)
             .ok_or("literal-input")?;
-            // Web factories enumerate proved paint and height values. Other string styles
-            // need the caller's expression to enumerate their CSS values.
+            // Web factories can enumerate colors, paints and scroll limits. Other string
+            // styles need the caller's expression to enumerate their CSS values.
             if options.web_target
                 && (inputs.computed_template
                     || inputs.open_dimension
@@ -815,6 +837,9 @@ pub(crate) fn prepare_with_expanded_tier(
                         c.name.clone(),
                         inputs.tint_props.into_iter().map(str::to_owned).collect(),
                     );
+                }
+                if options.web_target && inputs.caller_mode {
+                    mode_colors.insert(c.name.as_str());
                 }
                 if !inputs.dimension_props.is_empty() {
                     dimension_props.insert(
@@ -847,6 +872,14 @@ pub(crate) fn prepare_with_expanded_tier(
         }
     }
     propagate_dimension_props(file, &keep, &mut dimension_props, &fns);
+    // A web factory has no argument for the mode pinned around a call.
+    // A wrapper can pass a token to a child even when it takes no props.
+    let colors = std::cell::LazyCell::new(|| {
+        holding(&file.components, |c| mode_colors.contains(c.name.as_str()))
+    });
+    let reads_mode = |name: &str| colors.contains(name);
+    let caller_mode = (!mode_colors.is_empty() && folding().is_some_and(|f| f.tuples > 1))
+        .then_some(&reads_mode as &dyn Fn(&str) -> bool);
     // A shared body can hold a copy of a child that is not shared. The copy lowers without
     // the caller's values, so its inputs pass the same check.
     let mut copied = BTreeSet::new();
@@ -978,6 +1011,7 @@ pub(crate) fn prepare_with_expanded_tier(
         .collect();
     let boxed = |name: &str| options.in_box.contains(name);
     let mut allowed_sites: Option<SiteFilter> = None;
+    let shares = mostly_repeats(expanded);
     let mut initial = None;
     let mut unfiltered = None;
     let mut pass = 0;
@@ -1013,27 +1047,32 @@ pub(crate) fn prepare_with_expanded_tier(
             })
         };
         let reused = cached.and_then(|selection| prune_elements(file, &keep, selection));
-        let (ex, called, errors) = match reused {
+        let guards = empty_guard_props.clone();
+        let select = |repeats: bool| {
+            #[cfg(test)]
+            EXPANSIONS.set(EXPANSIONS.get() + 1);
+            let phase = contract_syntax::progress::phase("select", || {
+                let places = usize::from(!repeats);
+                [("pass", pass), ("retained", keep.len()), ("places", places)]
+            });
+            let (ex, mut called, errors) =
+                contract_syntax::inline::expand_selective_sites_with_guards(
+                    file,
+                    &keep,
+                    Some(&retain),
+                    capture_callers,
+                    expanded,
+                    &guards,
+                    repeats,
+                );
+            crate::components_inputs::bind_nested_inputs(&mut called, &keep, &nested_inputs);
+            phase.end(|| ex.counts());
+            (ex, called, errors)
+        };
+        // A pass reads only the contexts of the calls, which places that share nodes have too.
+        let (mut ex, mut called, mut errors) = match reused {
             Some((ex, called)) => (ex, called, Vec::new()),
-            None => {
-                #[cfg(test)]
-                EXPANSIONS.set(EXPANSIONS.get() + 1);
-                let phase = contract_syntax::progress::phase("select", || {
-                    [("pass", pass), ("retained", keep.len())]
-                });
-                let (ex, mut called, errors) =
-                    contract_syntax::inline::expand_selective_sites_with_guards(
-                        file,
-                        &keep,
-                        Some(&retain),
-                        capture_callers,
-                        expanded,
-                        &empty_guard_props,
-                    );
-                crate::components_inputs::bind_nested_inputs(&mut called, &keep, &nested_inputs);
-                phase.end(|| ex.counts());
-                (ex, called, errors)
-            }
+            None => select(shares),
         };
         let mut chains = contract_syntax::inline::CallChainInterner::new();
         // An arm that left a body took its scrollers along.
@@ -1053,6 +1092,7 @@ pub(crate) fn prepare_with_expanded_tier(
             &style_map,
             &svg_tint_props,
             &dimension_props,
+            caller_mode,
             &optional_paint_props,
             &empty_guard_props,
             &fns,
@@ -1109,6 +1149,7 @@ pub(crate) fn prepare_with_expanded_tier(
                         &style_map,
                         &svg_tint_props,
                         &dimension_props,
+                        caller_mode,
                         &optional_paint_props,
                         &empty_guard_props,
                         &fns,
@@ -1342,6 +1383,7 @@ pub(crate) fn prepare_with_expanded_tier(
                 && allowed_sites.is_none()
                 && nested_inputs.is_empty()
                 && errors.is_empty()
+                && keeps(&ex)
             {
                 initial = Some(Box::new((keep, (ex, called))));
             }
@@ -1353,7 +1395,11 @@ pub(crate) fn prepare_with_expanded_tier(
         match site_step(&contexts, body_sites, allowed_sites.as_ref(), &site_filter) {
             SiteStep::Ready => {}
             SiteStep::Filter => {
-                if expanded.decided_arms && allowed_sites.is_none() && errors.is_empty() {
+                if expanded.decided_arms
+                    && allowed_sites.is_none()
+                    && errors.is_empty()
+                    && keeps(&ex)
+                {
                     unfiltered = Some(Box::new((ex, called)));
                 }
                 allowed_sites = Some(site_filter);
@@ -1397,6 +1443,11 @@ pub(crate) fn prepare_with_expanded_tier(
                 continue;
             }
         }
+        // Lowering gives each place its own nodes.
+        if ex.repeats {
+            drop((ex, called));
+            (ex, called, errors) = select(false);
+        }
         let places = |instances: &[u32]| -> usize {
             (instances.iter().map(|&at| expanded.times(at as usize))).sum()
         };
@@ -1410,8 +1461,7 @@ pub(crate) fn prepare_with_expanded_tier(
             }
             return None;
         }
-        let Ok(projected) = crate::components_frames::project_types(expanded, types, &ex, false)
-        else {
+        let Ok(projected) = crate::components_frames::project_types(expanded, types, &ex) else {
             if let Some(cs) = census.as_deref_mut() {
                 cs.reject_all_unset("type-projection-fallback");
             }

@@ -219,7 +219,7 @@ doc = "socket, protocol, headers (list of [name, value])"
 name = "WS_MESSAGE"
 c_name = "EXACT_WS_MESSAGE"
 value = 41
-doc = "socket, kind (EXACT_WS_*), optional payload view place"
+doc = "socket, kind (EXACT_WS_*), optional payload view place. After an uncounted WS_READ, kind 0 carries a sequence of (u8 kind, u32 little-endian byte length, payload)"
 
 [[abi.event]]
 name = "WS_SENT"
@@ -441,7 +441,7 @@ doc = "socket, seq, kind (EXACT_WS_*), optional payload view place"
 name = "WS_READ"
 c_name = "EXACT_WS_READ"
 value = 42
-doc = "socket, credits (number of incoming messages the library will take)"
+doc = "socket, optional message count (omit for one read of complete messages)"
 
 [[abi.work]]
 name = "WS_CLOSE"
@@ -1398,7 +1398,7 @@ macos = { status = "works", tests = ["apple/tool/src/build/app_code_tests.rs::re
 ios = { status = "works", tests = ["apple/tool/src/build/app_code_tests.rs::ios_simulator_and_device_build_c_and_swift_with_minimum_os_checks"] }
 watchos = { status = "works", tests = ["apple/tool/src/build/watch_tests.rs::watch_accepts_compiled_app_code_with_http_grants_and_refuses_conflicts"] }
 android = { status = "works", tests = ["android/tool/src/app_code.rs::builds_app_swift_shared_library_for_android_exporting_only_exact_app_libraries", "android/tool/src/app_code.rs::swift_android_all_suite_apps_and_mixed_c_build", "android/hybrid/tests/swift_phone_check_emulator.rs::swift_standalone_release_phone_check_and_net_rules_on_android_emulator"] }
-web = { status = "works", tests = ["web/src/app_data_code_languages_tests.rs::app_swift_builds_wasm_module_direct_functions_packages_and_refuses_native_grants"] }
+web = { status = "works", tests = ["web/src/app_data_code_languages_tests.rs::app_swift_builds_wasm_module_direct_functions_and_packages"] }
 linux = { status = "works", tests = ["app-library/build/tests/desktop_swift_kotlin.rs::desktop_swift_builds_stages_runtime_and_runs_sources_tables_direct"] }
 windows = { status = "works", tests = ["app-library/build/tests/desktop_swift_kotlin.rs::desktop_swift_builds_stages_runtime_and_runs_sources_tables_direct"] }
 
@@ -1509,7 +1509,7 @@ macos = { status = "works", tests = ["apple/tool/src/build/app_code_tests.rs::re
 ios = { status = "works", tests = ["apple/tool/src/build/app_code_tests.rs::ios_simulator_and_device_build_c_and_swift_with_minimum_os_checks"] }
 watchos = { status = "works", tests = ["apple/tool/src/build/watch_tests.rs::watch_accepts_compiled_app_code_with_http_grants_and_refuses_conflicts"] }
 android = { status = "works", tests = ["android/tool/src/app_code.rs::swift_android_all_suite_apps_and_mixed_c_build", "android/hybrid/tests/swift_phone_check_emulator.rs::swift_standalone_release_phone_check_and_net_rules_on_android_emulator"] }
-web = { status = "works", tests = ["web/src/app_data_code_languages_tests.rs::app_swift_builds_wasm_module_direct_functions_packages_and_refuses_native_grants"] }
+web = { status = "works", tests = ["web/src/app_data_code_languages_tests.rs::app_swift_builds_wasm_module_direct_functions_and_packages"] }
 linux = { status = "works", tests = ["app-library/build/tests/desktop_swift_kotlin.rs::desktop_swift_builds_stages_runtime_and_runs_sources_tables_direct"] }
 windows = { status = "works", tests = ["app-library/build/tests/desktop_swift_kotlin.rs::desktop_swift_builds_stages_runtime_and_runs_sources_tables_direct"] }
 
@@ -1620,7 +1620,7 @@ macos = { status = "works", tests = ["app-library/swift/fixture/tests/swift.rs::
 ios = { status = "works", tests = ["app-library/swift/fixture/tests/swift.rs::a_reply_runs_one_of_the_calls_that_wait"] }
 watchos = { status = "works", tests = ["app-library/swift/fixture/tests/swift.rs::a_reply_runs_one_of_the_calls_that_wait"] }
 android = { status = "works", tests = ["android/tool/src/app_code.rs::swift_android_all_suite_apps_and_mixed_c_build", "android/hybrid/tests/swift_phone_check_emulator.rs::swift_standalone_release_phone_check_and_net_rules_on_android_emulator"] }
-web = { status = "works", tests = ["web/src/app_data_code_languages_tests.rs::app_swift_builds_wasm_module_direct_functions_packages_and_refuses_native_grants"] }
+web = { status = "works", tests = ["web/src/app_data_code_languages_tests.rs::app_swift_builds_wasm_module_direct_functions_and_packages"] }
 linux = { status = "works", tests = ["app-library/build/tests/desktop_swift_kotlin.rs::desktop_swift_builds_stages_runtime_and_runs_sources_tables_direct"] }
 windows = { status = "works", tests = ["app-library/build/tests/desktop_swift_kotlin.rs::desktop_swift_builds_stages_runtime_and_runs_sources_tables_direct"] }
 
@@ -1743,7 +1743,7 @@ macos = { status = "works", tests = ["app-library/swift/fixture/tests/swift.rs::
 ios = { status = "works", tests = ["app-library/swift/fixture/tests/swift.rs::a_dropped_call_sends_no_more_of_its_requests"] }
 watchos = { status = "works", tests = ["app-library/swift/fixture/tests/swift.rs::a_dropped_call_sends_no_more_of_its_requests"] }
 android = { status = "works", tests = ["android/tool/src/app_code.rs::swift_android_all_suite_apps_and_mixed_c_build", "android/hybrid/tests/swift_phone_check_emulator.rs::swift_standalone_release_phone_check_and_net_rules_on_android_emulator"] }
-web = { status = "works", tests = ["web/src/app_data_code_languages_tests.rs::app_swift_builds_wasm_module_direct_functions_packages_and_refuses_native_grants"] }
+web = { status = "works", tests = ["web/src/app_data_code_languages_tests.rs::app_swift_builds_wasm_module_direct_functions_and_packages"] }
 linux = { status = "works", tests = ["app-library/build/tests/desktop_swift_kotlin.rs::desktop_swift_builds_stages_runtime_and_runs_sources_tables_direct"] }
 windows = { status = "works", tests = ["app-library/build/tests/desktop_swift_kotlin.rs::desktop_swift_builds_stages_runtime_and_runs_sources_tables_direct"] }
 
@@ -1858,7 +1858,7 @@ macos = { status = "works", tests = ["apple/tool/src/build/app_code_tests.rs::re
 ios = { status = "works", tests = ["apple/tool/src/build/app_code_tests.rs::ios_simulator_and_device_build_c_and_swift_with_minimum_os_checks"] }
 watchos = { status = "refused", sentence = "The watch entry cannot run app.ts; direct functions require app.ts." }
 android = { status = "works", tests = ["android/hybrid/tests/swift_phone_check_emulator.rs::swift_standalone_release_phone_check_and_net_rules_on_android_emulator"] }
-web = { status = "works", tests = ["web/src/app_data_code_languages_tests.rs::app_swift_builds_wasm_module_direct_functions_packages_and_refuses_native_grants"] }
+web = { status = "works", tests = ["web/src/app_data_code_languages_tests.rs::app_swift_builds_wasm_module_direct_functions_and_packages"] }
 linux = { status = "works", tests = ["app-library/build/tests/desktop_swift_kotlin.rs::desktop_swift_builds_stages_runtime_and_runs_sources_tables_direct"] }
 windows = { status = "works", tests = ["app-library/build/tests/desktop_swift_kotlin.rs::desktop_swift_builds_stages_runtime_and_runs_sources_tables_direct"] }
 
@@ -1977,7 +1977,7 @@ macos = { status = "works", tests = ["app-library/swift/fixture/tests/swift.rs::
 ios = { status = "works", tests = ["app-library/swift/fixture/tests/swift.rs::a_table_that_is_kept_twice_stays_until_both_are_released", "app-library/carrier/tests/shared/suite.rs::a_library_hands_over_a_table_and_passes_one_through"] }
 watchos = { status = "works", tests = ["app-library/swift/fixture/tests/swift.rs::a_table_that_is_kept_twice_stays_until_both_are_released"] }
 android = { status = "works", tests = ["android/tool/src/app_code.rs::swift_android_all_suite_apps_and_mixed_c_build", "android/hybrid/tests/swift_phone_check_emulator.rs::swift_standalone_release_phone_check_and_net_rules_on_android_emulator"] }
-web = { status = "works", tests = ["web/src/app_data_code_languages_tests.rs::app_swift_builds_wasm_module_direct_functions_packages_and_refuses_native_grants"] }
+web = { status = "works", tests = ["web/src/app_data_code_languages_tests.rs::app_swift_builds_wasm_module_direct_functions_and_packages"] }
 linux = { status = "works", tests = ["app-library/build/tests/desktop_swift_kotlin.rs::desktop_swift_builds_stages_runtime_and_runs_sources_tables_direct"] }
 windows = { status = "works", tests = ["app-library/build/tests/desktop_swift_kotlin.rs::desktop_swift_builds_stages_runtime_and_runs_sources_tables_direct"] }
 
@@ -2088,7 +2088,7 @@ macos = { status = "works", tests = ["app-library/swift/fixture/tests/swift.rs::
 ios = { status = "works", tests = ["app-library/swift/fixture/tests/swift.rs::a_table_that_is_kept_twice_stays_until_both_are_released"] }
 watchos = { status = "works", tests = ["app-library/swift/fixture/tests/swift.rs::a_table_that_is_kept_twice_stays_until_both_are_released"] }
 android = { status = "works", tests = ["android/tool/src/app_code.rs::swift_android_all_suite_apps_and_mixed_c_build", "android/hybrid/tests/swift_phone_check_emulator.rs::swift_standalone_release_phone_check_and_net_rules_on_android_emulator"] }
-web = { status = "works", tests = ["web/src/app_data_code_languages_tests.rs::app_swift_builds_wasm_module_direct_functions_packages_and_refuses_native_grants"] }
+web = { status = "works", tests = ["web/src/app_data_code_languages_tests.rs::app_swift_builds_wasm_module_direct_functions_and_packages"] }
 linux = { status = "works", tests = ["app-library/build/tests/desktop_swift_kotlin.rs::desktop_swift_builds_stages_runtime_and_runs_sources_tables_direct"] }
 windows = { status = "works", tests = ["app-library/build/tests/desktop_swift_kotlin.rs::desktop_swift_builds_stages_runtime_and_runs_sources_tables_direct"] }
 
@@ -2318,7 +2318,7 @@ macos = { status = "works", tests = ["apple/src/library_services_swift_tests.rs:
 ios = { status = "works", tests = ["apple/src/library_services_swift_tests.rs::swift_apple_host_services_timers_life_secrets_files_blocking_and_background"] }
 watchos = { status = "gap", date = "2026-12-31", reason = "The Swift service program has not been verified on watchOS." }
 android = { status = "works", tests = ["android/tool/src/app_code.rs::swift_android_all_suite_apps_and_mixed_c_build", "android/hybrid/tests/swift_phone_check_emulator.rs::swift_standalone_release_phone_check_and_net_rules_on_android_emulator"] }
-web = { status = "works", tests = ["web/src/app_data_code_languages_tests.rs::app_swift_builds_wasm_module_direct_functions_packages_and_refuses_native_grants"] }
+web = { status = "works", tests = ["web/src/app_data_code_languages_tests.rs::app_swift_builds_wasm_module_direct_functions_and_packages"] }
 linux = { status = "works", tests = ["host/linux/tests/desktop_services.rs::linux_five_services_and_benchmarks"] }
 windows = { status = "works", tests = ["host/windows/tests/desktop_services.rs::windows_five_services_and_benchmarks"] }
 
@@ -2429,7 +2429,7 @@ macos = { status = "works", tests = ["apple/src/library_services_swift_tests.rs:
 ios = { status = "works", tests = ["apple/src/library_services_swift_tests.rs::swift_apple_host_services_timers_life_secrets_files_blocking_and_background"] }
 watchos = { status = "gap", date = "2026-12-31", reason = "The Swift service program has not been verified on watchOS." }
 android = { status = "works", tests = ["android/tool/src/app_code.rs::swift_android_all_suite_apps_and_mixed_c_build", "android/hybrid/tests/swift_phone_check_emulator.rs::swift_standalone_release_phone_check_and_net_rules_on_android_emulator"] }
-web = { status = "works", tests = ["web/src/app_data_code_languages_tests.rs::app_swift_builds_wasm_module_direct_functions_packages_and_refuses_native_grants"] }
+web = { status = "works", tests = ["web/src/app_data_code_languages_tests.rs::app_swift_builds_wasm_module_direct_functions_and_packages"] }
 linux = { status = "works", tests = ["host/linux/tests/desktop_services.rs::linux_five_services_and_benchmarks"] }
 windows = { status = "works", tests = ["host/windows/tests/desktop_services.rs::windows_five_services_and_benchmarks"] }
 
@@ -2667,7 +2667,7 @@ macos = { status = "works", tests = ["apple/src/library_services_swift_tests.rs:
 ios = { status = "works", tests = ["apple/src/library_services_swift_tests.rs::swift_apple_host_services_timers_life_secrets_files_blocking_and_background"] }
 watchos = { status = "gap", date = "2026-12-31", reason = "The Swift service program has not been verified on watchOS." }
 android = { status = "works", tests = ["android/tool/src/app_code.rs::swift_android_all_suite_apps_and_mixed_c_build", "android/hybrid/tests/swift_phone_check_emulator.rs::swift_standalone_release_phone_check_and_net_rules_on_android_emulator"] }
-web = { status = "works", tests = ["web/src/app_data_code_languages_tests.rs::app_swift_builds_wasm_module_direct_functions_packages_and_refuses_native_grants"] }
+web = { status = "works", tests = ["web/src/app_data_code_languages_tests.rs::app_swift_builds_wasm_module_direct_functions_and_packages"] }
 linux = { status = "works", tests = ["host/linux/tests/desktop_services.rs::linux_five_services_and_benchmarks"] }
 windows = { status = "works", tests = ["host/windows/tests/desktop_services.rs::windows_five_services_and_benchmarks"] }
 

@@ -4,11 +4,15 @@ pub(crate) mod ground;
 #[cfg(feature = "quads")]
 pub mod hardware;
 mod kept;
+#[cfg(feature = "forms")]
+mod lines;
 #[cfg(exact_markdown_labels)]
 mod markdown;
 mod runs;
 #[cfg(feature = "forms")]
 mod scrolled;
+#[cfg(all(feature = "pointers", feature = "copy-text"))]
+mod select;
 #[cfg(feature = "forms")]
 pub(crate) use runs::generic;
 pub use runs::Face;
@@ -342,6 +346,8 @@ pub struct Labels {
     #[cfg(feature = "dialog-blur")]
     pub(super) blur: bool,
     pub(super) shown: Grid,
+    #[cfg(all(feature = "pointers", feature = "copy-text"))]
+    selection: Option<Box<select::Selection>>,
     measure: Measurer,
     layouts: HashMap<u64, Laid>,
     kept: kept::Kept,
@@ -371,6 +377,8 @@ impl Labels {
                 #[cfg(feature = "dialog-blur")]
                 blur: false,
                 shown: Grid::ONE,
+                #[cfg(all(feature = "pointers", feature = "copy-text"))]
+                selection: None,
                 measure: Measurer::new()?,
                 layouts: HashMap::new(),
                 kept: Default::default(),
@@ -397,7 +405,11 @@ impl Labels {
 
     /// Start a frame. Forget the pixels of what neither of the last two frames drew, and
     /// its layouts too once there are many.
-    pub(super) fn begin(&mut self, grid: Grid) {
+    pub(super) fn begin(&mut self, grid: Grid, _palette: Palette) {
+        #[cfg(all(feature = "pointers", feature = "copy-text"))]
+        if let Some(s) = &mut self.selection {
+            s.begin(_palette);
+        }
         self.grid = grid;
         self.frame += 1;
         let recent = self.frame.saturating_sub(2);
@@ -537,6 +549,23 @@ impl Labels {
         // The same layout may still be in a displayed text layer. Set its
         // alignments only on a miss. Every paint recomputes origin and clip.
         let plain = nested.as_ref().is_none_or(Runs::plain);
+        #[cfg(all(feature = "pointers", feature = "copy-text"))]
+        let selectable = body
+            && !hidden
+            && view.companion.caption(id).selectable
+            && view
+                .companion
+                .open_modals
+                .iter()
+                .rev()
+                .find_map(|name| view.companion.dialog(name))
+                .is_none_or(|dialog| {
+                    std::iter::successors(Some(id), |&n| snapshot.parent(n)).any(|n| n == dialog)
+                });
+        #[cfg(all(feature = "pointers", feature = "copy-text"))]
+        let plain = plain && !selectable;
+        #[cfg(feature = "forms")]
+        let plain = plain && label.runs.iter().all(|run| run.line_look.is_none());
         #[cfg(feature = "field-decorations")]
         let decorations = self.fields.get_mut(&label.id).and_then(|paint| {
             let start = scrolled.as_ref().map_or(0, |part| part.start);
@@ -714,8 +743,53 @@ impl Labels {
                 }
             })?;
         }
+        #[cfg(all(feature = "pointers", feature = "copy-text"))]
+        if selectable {
+            let text = nested
+                .as_ref()
+                .map_or_else(|| style.single(label.text, lang).chars, |r| r.chars.clone());
+            let origin = (rect.x as f32 + shift * sx, rect.y as f32);
+            let generation = snapshot.item(id).unwrap().node.generation;
+            if let Some(range) = self.remember(
+                (id, generation),
+                rect.intersect(clip.rect),
+                origin,
+                &layout,
+                text,
+            ) {
+                use windows::Win32::Graphics::Gdi::{
+                    GetSysColor, COLOR_HIGHLIGHT, COLOR_HIGHLIGHTTEXT,
+                };
+                let system = |key| {
+                    let [r, g, b, _] = unsafe { GetSysColor(key) }.to_le_bytes();
+                    u32::from_be_bytes([r, g, b, 255])
+                };
+                let mut hits = vec![Default::default(); 4];
+                let contrast = self.selection.as_ref().and_then(|s| s.contrast);
+                let ground = contrast.map_or_else(|| system(COLOR_HIGHLIGHT), |c| c.highlight);
+                for hit in boxes(&layout, range, &mut hits)? {
+                    let area = Rect::snap(
+                        origin.0 + hit.left * sx,
+                        origin.1 + hit.top * sy,
+                        hit.width * sx,
+                        hit.height * sy,
+                    );
+                    fill_inline::<true>(frame, batch, self, area, clip, ground);
+                }
+                let ink =
+                    contrast.map_or_else(|| system(COLOR_HIGHLIGHTTEXT), |c| c.highlight_text);
+                inks.push((range, ink));
+            }
+        }
+        #[cfg(feature = "forms")]
+        let rules = match &nested {
+            Some(runs) if !hidden => lines::rules(&layout, label, runs)?,
+            _ => Vec::new(),
+        };
         // The brush of a run holds its own opacity.
         let mixed = !inks.is_empty();
+        #[cfg(feature = "forms")]
+        let mixed = mixed || !rules.is_empty();
         if hidden || !mixed && label.ink & 255 == 0 {
             return Ok(None);
         }
@@ -741,10 +815,19 @@ impl Labels {
                     .right
                     .max(text.left + text.widthIncludingTrailingWhitespace - text.layoutWidth);
             }
+            #[cfg(feature = "forms")]
+            for rule in &rules {
+                let [top, right, bottom, left] =
+                    rule.reach(layout.GetMaxWidth(), layout.GetMaxHeight());
+                edges.top = edges.top.max(top);
+                edges.right = edges.right.max(right);
+                edges.bottom = edges.bottom.max(bottom);
+                edges.left = edges.left.max(left);
+            }
             let edge = |v: f32| -(v.ceil() as i32) - 2;
             let ink = rect.inset([
                 edge(edges.top * sy + above),
-                edge((edges.right - spare) * sx),
+                edge((edges.right + shift - spare) * sx),
                 edge(edges.bottom * sy - above),
                 edge(edges.left * sx),
             ]);
@@ -762,6 +845,8 @@ impl Labels {
                 transform: Matrix3x2::scale(sx, sy)
                     * Matrix3x2::translation(rect.x as f32 + shift * sx, rect.y as f32 - above),
                 inks,
+                #[cfg(feature = "forms")]
+                rules,
                 color: color(if mixed { label.ink } else { label.ink | 255 }),
                 opacity: if mixed { 255 } else { label.ink & 255 },
                 clip,
@@ -900,6 +985,9 @@ pub(super) struct Ink {
     transform: Matrix3x2,
     /// Runs with their own ink. The label's ink covers the rest.
     inks: Vec<(DWRITE_TEXT_RANGE, u32)>,
+    /// The lines that DirectWrite does not draw.
+    #[cfg(feature = "forms")]
+    rules: Vec<lines::Rule>,
     color: D2D1_COLOR_F,
     opacity: u32,
     clip: Clip,
@@ -926,11 +1014,14 @@ impl Ink {
     fn draw(&self, target: &ID2D1RenderTarget, brush: &ID2D1SolidColorBrush, x: i32, y: i32) {
         // Translate a tile without changing the logical line breaks.
         unsafe {
-            target.SetTransform(&Matrix3x2 {
+            let to = Matrix3x2 {
                 M31: self.transform.M31 - x as f32,
                 M32: self.transform.M32 - y as f32,
                 ..self.transform
-            });
+            };
+            #[cfg(feature = "forms")]
+            self.rule(target, brush, &to, false);
+            target.SetTransform(&to);
             brush.SetColor(&self.color);
             target.DrawTextLayout(
                 Vector2::default(),
@@ -938,6 +1029,28 @@ impl Ink {
                 brush,
                 D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT,
             );
+            #[cfg(feature = "forms")]
+            self.rule(target, brush, &to, true);
+        }
+    }
+
+    /// Draw its own lines under the letters, or those over them.
+    #[cfg(feature = "forms")]
+    fn rule(
+        &self,
+        target: &ID2D1RenderTarget,
+        brush: &ID2D1SolidColorBrush,
+        to: &Matrix3x2,
+        over: bool,
+    ) {
+        let mut rules = self
+            .rules
+            .iter()
+            .filter(|rule| rule.over == over)
+            .peekable();
+        if rules.peek().is_some() {
+            unsafe { target.SetTransform(&Matrix3x2::identity()) };
+            rules.for_each(|rule| rule.draw(target, brush, to));
         }
     }
 }
@@ -1164,6 +1277,13 @@ impl Native for Labels {
         frame.border(rect, radii, outer, [ink; 4], clip);
         let (rect, radii) = inner(rect, radii, outer);
         frame.border(rect, radii, width(1.), [ink ^ 0xffffff00; 4], clip);
+    }
+
+    #[cfg(all(feature = "pointers", feature = "copy-text"))]
+    fn cover_selection(&mut self, seen: Rect) {
+        if let Some(s) = &mut self.selection {
+            s.cover(seen);
+        }
     }
 
     fn grid(&self) -> Grid {

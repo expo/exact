@@ -98,6 +98,7 @@ const FLAGS: &[(&str, Predicate)] = &[
     ("--has-inline-controls", link::plan_uses_inline_controls),
     ("--has-interest", features::interest_hints),
     ("--has-invokers", native_tables::uses_invokers),
+    ("--has-kept-mutations", |plan| plan.has_kept_mutations()),
     ("--has-key-routes", link::android_key_routes),
     ("--has-key-shortcuts", features::key_shortcuts),
     ("--has-keyboard-dismissal", features::keyboard_dismissal),
@@ -332,6 +333,13 @@ pub fn run(args: Vec<String>) -> ExitCode {
                 flag if flag.starts_with("--has-clipboard-writer=") => {
                     let path = std::path::Path::new(flag.split_once('=').unwrap().1);
                     link::app_clipboard_writer(&plan, path).unwrap_or_else(|e| fail(e))
+                }
+                flag if flag.starts_with("--has-android-picture-cache=") => {
+                    let path = std::path::Path::new(flag.split_once('=').unwrap().1);
+                    let cache =
+                        link::android_picture_cache(&plan, path).unwrap_or_else(|e| fail(e));
+                    answers.push(cache.unwrap_or("0".into()));
+                    continue;
                 }
                 flag if flag.starts_with("--has-sounds=") => {
                     let path = std::path::Path::new(flag.split_once('=').unwrap().1);

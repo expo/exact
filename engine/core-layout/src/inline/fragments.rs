@@ -79,7 +79,11 @@ impl CoreLayoutDriver {
         };
         let mut texts = BTreeMap::new();
         for (number, &child) in children.iter().enumerate() {
-            let [top, _] = extent(&self.job.tree().text_style(child).font)?;
+            let tree = self.job.tree();
+            let top = match tree.style(child).display {
+                Display::InlineBlock => None,
+                _ => Some(extent(&tree.text_style(child).font)?[0]),
+            };
             texts.insert(child, (number, top));
         }
         #[cfg(exact_run_room)]
@@ -96,6 +100,8 @@ impl CoreLayoutDriver {
             if let Some(&(number, top)) = texts.get(&part.node) {
                 let left = placed.offset.x + part.overflow.x;
                 let right = left + part.overflow.width;
+                // The baseline of an image is its lower edge.
+                let top = top.unwrap_or(LayoutUnit::ZERO - part.size.height);
                 let y = placed.offset.y - top;
                 let (mut left, mut right) = (place(left, y), place(right, y));
                 if cut {
@@ -116,8 +122,36 @@ impl CoreLayoutDriver {
         for (run, range) in runs {
             let meta = self.nodes.find(&slot_key(*run))?;
             #[cfg(exact_run_room)]
+            if let Some((_, [width, height])) =
+                rooms[range.start].image.filter(|image| image.0 == *run)
+            {
+                // An ellipsis takes away the whole of an image that it would cut (CSS Overflow 4,
+                // `text-overflow`).
+                let own = |part: &&Part| part.3 == range.start && part.3 < whole;
+                if let Some(&(baseline, left, right, _)) = parts.iter().find(own) {
+                    // The room of the elements that start with the image is before it.
+                    let room = &rooms[range.start];
+                    let x = match room.turned {
+                        true => px(right) - room.placed[0],
+                        false => px(left) + room.placed[0] - width,
+                    };
+                    let y = px(baseline) - height;
+                    let (start, end) = (true, true);
+                    let image = RunFragment {
+                        x,
+                        y,
+                        width,
+                        height,
+                        start,
+                        end,
+                    };
+                    placed.push((*run, vec![image]));
+                }
+                continue;
+            }
+            #[cfg(exact_run_room)]
             let (at, room) = {
-                let has = |text: &usize, side: usize| rooms[*text].room[side] > 0.;
+                let has = |text: &usize, side: usize| rooms[*text].placed[side] > 0.;
                 let first = range.clone().find(|text| has(text, 0));
                 let last = range.clone().rfind(|text| has(text, 1));
                 (
@@ -171,6 +205,37 @@ impl CoreLayoutDriver {
             }
         }
         Some(placed)
+    }
+}
+
+#[cfg(exact_run_room)]
+impl CoreLayoutDriver {
+    /// The images among the words of a paragraph, for a host that reads where its runs are.
+    pub(crate) fn images_of(&self, paragraph: SlotId) -> impl Iterator<Item = SlotId> + '_ {
+        let reads = self.inline.as_ref().and_then(|inline| inline.run_fragments);
+        let runs = reads.and_then(|_| self.text_runs.get(&paragraph));
+        let runs = runs.into_iter().flat_map(|runs| runs.iter());
+        runs.filter_map(|run| Some(run.image?.0))
+    }
+
+    /// The box of such an image from the corner of its paragraph. It has none in a line that the host
+    /// breaks, or in one that does not show.
+    pub(crate) fn image_box(&self, image: SlotId) -> Option<Rect> {
+        let above = |id: &SlotId| self.nodes.find(&slot_key(*id))?.parent;
+        let fragments = self.inline.as_ref()?.run_fragments?;
+        let own = |run: &OwnedTextRun| run.image.is_some_and(|(id, _)| id == image);
+        let at = |id| Some((id, self.text_runs.get(&id)?.iter().position(own)?));
+        let (paragraph, at) = core::iter::successors(above(&image), above).find_map(at)?;
+        let placed = fragments(self, paragraph, &[(image, at..at + 1)])?;
+        let part = placed.first()?.1.first()?;
+        let [x, y, width, height] =
+            [part.x, part.y, part.width, part.height].map(|side| (side * 64.) as i32);
+        Some(Rect {
+            x,
+            y,
+            width,
+            height,
+        })
     }
 }
 

@@ -12,8 +12,8 @@ use crate::theme::rows::{Left, Row};
 use crate::var_tokens::Noted as NotedDesign;
 use contract_syntax::Span;
 use exact_forma as forma;
-use exact_kernel_style::style::relative::Unit;
-use exact_kernel_style::style::{GridLine, GridPlacement};
+use exact_kernel_style::style::relative::{Unit, MEDIUM};
+use exact_kernel_style::style::{Env, GridLine, GridPlacement};
 use exact_kernel_style::{RowValue, StyleId, StyleProps, StyleValue, StyleValueError};
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -317,10 +317,76 @@ fn check_extent(row: StyleId, text: &str) -> Result<(), StyleValueError> {
     }
 }
 
+/// The viewport used to check and lay out the first frame, in points.
+pub const LINT_VIEWPORT: (f32, f32) = (390., 844.);
+
 /// The largest font size, in pixels (`exact_core::style_ir::range::FONT_SIZE_END`).
 const FONT_SIZE_END: f32 = 3_355_443.;
 /// The largest binary32 number of pixels that the engine's sixty-fourths hold in 32 bits.
 const LENGTH_END: f32 = 33_554_430.;
+
+/// The largest percentage whose hundredths the engine holds in 32 bits.
+pub(crate) const PERCENT_END: f64 = 21_474_836.47;
+
+/// Whether the engine makes sixty-fourths of a `rem` or an `em` in `row` when it computes the
+/// style, and holds a percentage there in hundredths. Other rows keep the number as written.
+fn resolved_length(row: StyleId) -> bool {
+    use StyleId::*;
+    matches!(
+        row,
+        Width
+            | Height
+            | MinWidth
+            | MinHeight
+            | MaxWidth
+            | MaxHeight
+            | FlexBasis
+            | PaddingTop
+            | PaddingRight
+            | PaddingBottom
+            | PaddingLeft
+            | PaddingInlineStart
+            | PaddingInlineEnd
+            | MarginTop
+            | MarginRight
+            | MarginBottom
+            | MarginLeft
+            | MarginInlineStart
+            | MarginInlineEnd
+            | Top
+            | Right
+            | Bottom
+            | Left
+            | InsetInlineStart
+            | InsetInlineEnd
+            | ScrollMarginTop
+            | ScrollMarginRight
+            | ScrollMarginBottom
+            | ScrollMarginLeft
+            | ScrollPaddingTop
+            | ScrollPaddingRight
+            | ScrollPaddingBottom
+            | ScrollPaddingLeft
+            | LetterSpacing
+            | TextUnderlineOffset
+    )
+}
+
+/// Whether a length in `row` ends at [`LENGTH_END`].
+pub(crate) fn ends_at_length(row: StyleId) -> bool {
+    use StyleId::*;
+    resolved_length(row)
+        || matches!(
+            row,
+            RowGap
+                | ColumnGap
+                | LineHeight
+                | BorderWidthTop
+                | BorderWidthRight
+                | BorderWidthBottom
+                | BorderWidthLeft
+        )
+}
 
 /// Refuse a value that `probe` holds in `row` and the engine does not: the app would not start.
 pub(crate) fn check_range(row: StyleId, probe: &StyleProps) -> Result<(), StyleValueError> {
@@ -329,13 +395,28 @@ pub(crate) fn check_range(row: StyleId, probe: &StyleProps) -> Result<(), StyleV
         FontWeight if (1..=1000).contains(&probe.font_weight) => return Ok(()),
         FontWeight => return Err(StyleValueError::OutOfRange { style: row }),
         FontSize => FONT_SIZE_END,
-        RowGap | ColumnGap | LineHeight | BorderWidthTop | BorderWidthRight | BorderWidthBottom
-        | BorderWidthLeft => LENGTH_END,
+        row if ends_at_length(row) => LENGTH_END,
         _ => return Ok(()),
     };
     let pixels = match (probe.relative.get(row), probe.get(row)) {
-        // The root's size is the reader's; a browser's own is 16 pixels.
-        (Some((Unit::Rem, n)), _) => n * 16.,
+        // The size of the root, and of an element that follows it, is the reader's. A browser's
+        // own is 16 pixels.
+        (Some((Unit::Rem | Unit::Em, n)), _) => n.abs() * MEDIUM,
+        (Some((unit @ (Unit::FontMath(_) | Unit::Viewport(_)), n)), _) => {
+            let env = Env {
+                viewport_width: LINT_VIEWPORT.0,
+                viewport_height: LINT_VIEWPORT.1,
+                ..Env::default()
+            };
+            let px = unit.px(n, MEDIUM, MEDIUM, 1., &env);
+            if matches!(row, FontSize | LineHeight) {
+                px.max(0.)
+            } else {
+                px.abs()
+            }
+        }
+        // These rows hold any number of pixels.
+        _ if resolved_length(row) => return Ok(()),
         (None, RowValue::Number(n)) => n as f32,
         (None, RowValue::LineHeight(exact_kernel_style::LineHeight::Length(n))) => n,
         _ => return Ok(()),
@@ -344,6 +425,50 @@ pub(crate) fn check_range(row: StyleId, probe: &StyleProps) -> Result<(), StyleV
         return Err(StyleValueError::OutOfRange { style: row });
     }
     Ok(())
+}
+
+/// Paint reads a calculated corner against its box and viewport. A bare
+/// font unit and the display corner have their own paint operations.
+fn check_length(row: StyleId, probe: &StyleProps, text: &str) -> Result<(), StyleValueError> {
+    use exact_kernel_style::style::{env::DISPLAY_CORNER, offset};
+    use exact_kernel_style::Dimension;
+    use StyleId::*;
+    let expected = match row {
+        BorderRadiusTopLeft | BorderRadiusTopRight | BorderRadiusBottomLeft | BorderRadiusBottomRight
+            if matches!(probe.get(row), RowValue::Dimension(d) if !offset::taken(&d))
+                && probe.relative.get(row).is_none()
+                && !text.to_ascii_lowercase().contains(DISPLAY_CORNER) =>
+            "a radius such as `1rem`, or a calculation in px, percentages and viewport lengths such as `max(8px, 2vw)`",
+        BorderWidthTop | BorderWidthRight | BorderWidthBottom | BorderWidthLeft
+            if matches!(probe.relative.get(row), Some((Unit::Viewport(_), _))) =>
+            "a width in px, em or rem, such as `2px`",
+        ScrollPaddingTop | ScrollPaddingRight | ScrollPaddingBottom | ScrollPaddingLeft
+            if matches!(probe.get(row), RowValue::Dimension(d @ Dimension::Compare(_)) if d.has_percent()) =>
+            "a percentage plus a length in px, such as `calc(10% + 2px)`, or a comparison of lengths such as `max(8px, 2vw)`",
+        _ => return Ok(()),
+    };
+    Err(StyleValueError::WrongKind {
+        style: row,
+        expected,
+    })
+}
+
+/// The number of a percentage, with or without space around it.
+pub(crate) fn percentage(value: &StyleValue) -> Option<f64> {
+    match value {
+        StyleValue::Percent(n) => Some(*n),
+        StyleValue::Text(text) => exact_num::css_f64(text.trim_ascii().strip_suffix('%')?),
+        _ => None,
+    }
+}
+
+fn check_percentage(row: StyleId, value: &StyleValue) -> Result<(), StyleValueError> {
+    match percentage(value) {
+        Some(n) if resolved_length(row) && n.abs() > PERCENT_END => {
+            Err(StyleValueError::OutOfRange { style: row })
+        }
+        _ => Ok(()),
+    }
 }
 
 /// The fewest tracks of one axis that hold an item, however many of them the container's template
@@ -382,6 +507,7 @@ impl StyleValidationCache {
         &mut self,
         row: StyleId,
         value: &StyleValue,
+        web: bool,
     ) -> Result<(), StyleValueError> {
         let probe = self.probe.get_or_insert_with(|| {
             exact_kernel_style::style::link_backdrop_filter();
@@ -410,10 +536,19 @@ impl StyleValidationCache {
                         Some(calculated) => calculated?,
                         None => probe.set_dynamic(row, value)?,
                     }
+                    if !web {
+                        check_length(row, probe, text)?;
+                    }
                     check_extent(row, text)?;
+                    check_percentage(row, value)?;
                     check_range(row, probe)?;
                     valid.insert(text.as_ref().into());
                 }
+            }
+            StyleValue::Percent(_) => {
+                probe.set_dynamic(row, value)?;
+                check_percentage(row, value)?;
+                check_range(row, probe)?;
             }
             _ => probe.set_dynamic(row, value)?,
         }

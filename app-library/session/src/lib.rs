@@ -331,13 +331,14 @@ impl Answered {
                             inbox.mark_latest(ticket)
                         }
                         StreamKind::Every { .. } | StreamKind::Recent { .. } => {
+                            let first = state.every.is_empty();
                             if let StreamKind::Recent { capacity } = state.kind {
                                 if state.every.len() == capacity as usize {
                                     state.every.pop_front();
                                 }
                             }
                             state.every.push_back(sample);
-                            inbox.mark_immediate(ticket)
+                            first && inbox.mark_immediate(ticket)
                         }
                     }
                 }
