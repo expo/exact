@@ -160,10 +160,7 @@ impl Work {
                 }
                 // The session has reset, so this belongs to the old module.
                 _ if self.scope.over() => continue,
-                None => {
-                    self.vm.run_timer();
-                    self.watch();
-                }
+                None => {}
                 Some(Job::Call(call)) => self.start(call, &mut batch),
                 Some(Job::Pull(ticket, cancel)) => {
                     self.vm.resume_read(&ticket, cancel);
@@ -178,7 +175,12 @@ impl Work {
                     self.vm.complete_reply(&operation, Err(failure));
                 }
             }
+            // A busy queue can supply a job even when the wait is zero.
+            self.watch();
             self.settle(batch);
+            if !self.scope.over() && self.vm.run_timer().is_some() {
+                self.settle(Vec::new());
+            }
         }
         self.vm.begin_shutdown();
         let mut left = self.leave();
@@ -211,7 +213,7 @@ impl Work {
 
     /// Ask each silent connection for a sign of life, and give up on one that gave none.
     fn watch(&mut self) {
-        let Some(client) = self.client.clone() else {
+        let Some(client) = &self.client else {
             return;
         };
         let (silence, mut lost) = (self.silence, Vec::new());
@@ -220,6 +222,7 @@ impl Work {
                 continue;
             }
             if socket.pinged {
+                client.drop_socket(id);
                 lost.push(id);
                 continue;
             }
@@ -228,7 +231,6 @@ impl Work {
             client.send(id, 0, WsFrame { kind, payload });
         }
         for id in lost {
-            client.drop_socket(id);
             self.fail(id, "The server does not answer");
         }
     }

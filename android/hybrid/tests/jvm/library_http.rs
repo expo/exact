@@ -100,3 +100,42 @@ fn library_http_repair_tests_verify_step5b_repairs() {
         "{stdout}"
     );
 }
+
+#[test]
+#[ignore = "compiles the Android dataActor transport with kotlinc and runs DataActorTest on the JVM"]
+fn data_actor_uses_the_admitted_addresses_and_holds_the_pool_during_lookup() {
+    let jdk = tools::Jdk::resolve(&["java"]);
+    let (kotlinc, stdlib) = tools::kotlin(&jdk);
+    let android_jar = tools::android_jar(36, true);
+    let root = repo_root().join("android/hybrid");
+    let host = root.join("app/src/main/java/exact/android");
+    let stage = tempfile::tempdir().unwrap();
+    let classes = stage.path().join("classes");
+    run_checked(
+        kotlinc()
+            .args(["-jvm-target", "17", "-no-stdlib", "-no-reflect"])
+            .arg("-cp")
+            .arg(std::env::join_paths([&stdlib, &android_jar]).unwrap())
+            .arg(host.join("HttpTransport.kt"))
+            .arg(host.join("PlatformHttpEngineBackend.kt"))
+            .arg(host.join("ibex/AppHttp.kt"))
+            .arg(host.join("ibex/AppUploadStub.kt"))
+            .arg(host.join("ibex/AppDownloadStub.kt"))
+            .arg(host.join("ibex/DataActor.kt"))
+            .arg(host.join("appcode/LibraryHttpUnused.kt"))
+            .arg(host.join("appcode/LibrarySockets.kt"))
+            .arg(host.join("appcode/LibrarySocketsCodec.kt"))
+            .arg(root.join("tests/jvm/DataActorTest.kt"))
+            .arg("-d")
+            .arg(&classes),
+        "kotlinc DataActor",
+    );
+    names_no_settings_stub(&classes, "DataActorTest");
+    run_checked(
+        jdk.command("java")
+            .arg("-cp")
+            .arg(std::env::join_paths([&classes, &stdlib, &android_jar]).unwrap())
+            .arg("exact.android.DataActorTest"),
+        "java DataActorTest",
+    );
+}

@@ -1,4 +1,4 @@
-check = "env RUSTFLAGS='--cfg exact_native --cfg exact_local_calls --cfg exact_app_http --cfg exact_app_library' cargo test -p exact-android --features data-actor --lib --test all data_actor::"
+check = "env RUSTFLAGS='--cfg exact_native --cfg exact_local_calls --cfg exact_app_http --cfg exact_app_library' cargo test -p exact-android --features data-actor --lib --test all data_actor:: && env RUSTFLAGS='--cfg exact_native --cfg exact_local_calls --cfg exact_app_http --cfg exact_app_secrets --cfg exact_android_canvas --cfg exact_android_open_url --cfg exact_app_sockets' cargo test -p exact-android --features data-actor --lib -- data_actor::tests::actor_keeps_only_granted_secrets jni::data_actor::"
 builds = "Links the Android session with the worker that keeps the module of `dataActor`."
 exclusive = ["build-directory"]
 gate = false
@@ -9,6 +9,8 @@ paths = [
     "android/hybrid/tests/data_actor.rs",
     "js/ibex",
     "js/ts-build/src/exact-actor.mjs",
+    "js/ts-build/src/exact-fetch.mjs",
+    "services/secrets",
     "services/http",
     "services/sockets",
 ]

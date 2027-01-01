@@ -61,7 +61,10 @@ pub unsafe extern "C" fn Java_exact_android_DataActorNative_addresses(
     pool: JLong,
     url: JString,
 ) -> JByteArray {
-    let state = &*(pool as usize as *const WsPoolState);
+    let Some(state) = (pool as usize as *const WsPoolState).as_ref() else {
+        throw_refusal(env, "The WebSocket pool is closed");
+        return ptr::null_mut();
+    };
     let url = try_read_jstring(env, url).unwrap_or_default();
     let found = match &state.route {
         Some(route) => route(&url),
@@ -89,4 +92,23 @@ pub unsafe extern "C" fn Java_exact_android_DataActorNative_addresses(
             ptr::null_mut()
         }
     }
+}
+
+#[test]
+fn lookup_with_no_pool_preserves_the_pending_exception() {
+    use std::ffi::c_void;
+    extern "C" fn pending(_: JNIEnv) -> JBoolean {
+        1
+    }
+    let mut table = [ptr::null::<c_void>(); 229];
+    table[228] = pending as *const c_void;
+    let result = unsafe {
+        Java_exact_android_DataActorNative_addresses(
+            &table.as_ptr(),
+            ptr::null_mut(),
+            0,
+            ptr::null_mut(),
+        )
+    };
+    assert!(result.is_null());
 }

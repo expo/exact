@@ -96,6 +96,8 @@ impl Scope {
     }
 }
 
+type Idle = (mpsc::Receiver<Job>, mpsc::Sender<Vec<Event>>);
+
 /// The session's end of a worker. Dropping it ends the module.
 struct Worker {
     epoch: u64,
@@ -104,10 +106,21 @@ struct Worker {
     events: mpsc::Receiver<Vec<Event>>,
     pending: BTreeMap<u64, Pending>,
     /// What the thread takes when it starts. A launch can call before the host has a network.
-    idle: Option<(mpsc::Receiver<Job>, mpsc::Sender<Vec<Event>>)>,
+    idle: Option<Idle>,
 }
 
 impl Worker {
+    fn start(&mut self, host: &Host, spawn: impl FnOnce(&Self, Idle) -> std::io::Result<()>) {
+        if let Some(idle) = self.idle.take() {
+            // Calls queued before network installation already sent their jobs.
+            // Wake their owner to see the disconnected reply channel.
+            if spawn(self, idle).is_err() && !self.pending.is_empty() {
+                host.posted.store(true, Ordering::Release);
+                (host.wake)();
+            }
+        }
+    }
+
     fn new(epoch: u64) -> Self {
         let (jobs, asked) = mpsc::channel();
         let (answers, events) = mpsc::channel();
@@ -198,10 +211,9 @@ impl Actor {
         let (Some(host), Some(worker)) = (&self.host, &mut self.worker) else {
             return;
         };
-        if let Some((asked, answers)) = worker.idle.take() {
-            // Without a thread the session finds the channel closed.
-            let _ = work::spawn(host, app, worker, asked, answers);
-        }
+        worker.start(host, |worker, (asked, answers)| {
+            work::spawn(host, app, worker, asked, answers)
+        });
     }
 
     fn close(&mut self, engine: &mut CoreEngine) {

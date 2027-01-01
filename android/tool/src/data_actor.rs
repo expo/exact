@@ -20,6 +20,7 @@ pub fn sources(app: &Path, development: bool) -> Result<Vec<String>> {
         return Ok(sources);
     }
     manifest.admit_data_actor(true, development)?;
+    let delivery = contract::delivery_file(app);
     let beside = if manifest.json.get("auth").is_some() {
         "`auth`".into()
     } else if let Some(file) = exact_library_build::file(app) {
@@ -29,8 +30,8 @@ pub fn sources(app: &Path, development: bool) -> Result<Vec<String>> {
         )
     } else if manifest.json.pointer("/rust/module").is_some() {
         "`rust.module`".into()
-    } else if app.join("delivery.json").is_file() {
-        "`delivery.json`".into()
+    } else if delivery.is_file() {
+        format!("`{}`", delivery.file_name().unwrap().to_string_lossy())
     } else if !app.join("app.ts").is_file() {
         return Err("`dataActor` in app.json shares the state of app.ts. Add app.ts, or remove `dataActor`.".into());
     } else {

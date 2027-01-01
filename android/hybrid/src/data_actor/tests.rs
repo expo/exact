@@ -10,17 +10,9 @@ fn failed_pull_closes_the_worker() {
     intercept(true);
 }
 
-fn reader_fixture() -> (exact_plan::Plan, Vec<u8>) {
-    let plan = contract::compile(
-        r#"
-component App:
-  resource line = notes() as shape string else empty()
-  view:
-    text line
-"#,
-    )
-    .unwrap();
-    let code = exact_js_ibex_compile::compile_module(
+fn reader() -> Vec<u8> {
+    use exact_js_ibex_compile::compile_module;
+    compile_module(
         "app.ts",
         r#"
 export function notes() {
@@ -31,14 +23,22 @@ export function notes() {
 }
 "#,
     )
-    .unwrap();
-    (plan, code.bytes)
+    .unwrap()
+    .bytes
 }
 
-fn intercept(disconnect: bool) {
+fn waiting_session(code: Vec<u8>) -> (Session, ActorNetwork) {
     use exact_engine_api::{SafeAreaInsets, Viewport};
-    let (plan, code) = reader_fixture();
-    let mut session = Session::boot_with_inputs(
+    let plan = contract::compile(
+        r#"
+component App:
+  resource line = notes() as shape string else empty()
+  view:
+    text line
+"#,
+    )
+    .unwrap();
+    let session = Session::boot_with_inputs(
         &plan.encode(),
         1,
         Viewport {
@@ -61,6 +61,31 @@ fn intercept(disconnect: bool) {
         sockets: Arc::new(|_| Err("no sockets here".into())),
         silence: Duration::from_secs(60),
     };
+    (session, network)
+}
+
+#[test]
+fn failure_to_start_wakes_the_owner_of_a_boot_call() {
+    let (mut session, network) = waiting_session(reader());
+    #[cfg(exact_app_library)]
+    session.install_no_app_libraries(0);
+    let actor = session.data_actor.as_mut().unwrap();
+    let (tx, rx) = mpsc::channel();
+    let host = actor.host.insert(Host {
+        network,
+        wake: Arc::new(move || tx.send(()).unwrap()),
+        posted: Arc::default(),
+    });
+    let worker = actor.worker.as_mut().unwrap();
+    assert_eq!(worker.pending.len(), 1);
+    worker.start(host, |_, _| Err(std::io::ErrorKind::WouldBlock.into()));
+    assert_eq!(rx.try_recv(), Ok(()));
+    assert!(session.wake_data_actor(1));
+    assert!(session.data_actor.as_ref().unwrap().worker.is_none());
+}
+
+fn intercept(disconnect: bool) {
+    let (mut session, network) = waiting_session(reader());
     session.install_data_actor(network, Arc::new(|| {}), 0);
     let actor = session.data_actor.as_mut().unwrap();
     let worker = actor.worker.as_mut().unwrap();
@@ -94,4 +119,52 @@ fn intercept(disconnect: bool) {
     actor.worker.as_mut().unwrap().epoch ^= 1;
     assert!(actor.reset(&mut session.engine));
     assert!(actor.worker.is_none());
+}
+
+#[cfg(exact_app_secrets)]
+#[test]
+fn actor_keeps_only_granted_secrets() {
+    use exact_js_ibex_compile::{compile_bundle, BundleInput};
+    let dir = tempfile::tempdir().unwrap();
+    // The Android store calls the Keystore through this boundary.
+    crate::kept_secrets::install(
+        dir.path().into(),
+        Arc::new(|_, _, bytes| Ok(Some(bytes.to_vec()))),
+    );
+    let source = r#"import { read, write, remove } from "exact:secrets";
+async function notes() {
+  await write("notes.token", "saved");
+  const saved = await read("notes.token");
+  await remove("notes.token");
+  if (saved !== "saved" || await read("notes.token") !== null) return "wrong token";
+  try { await read("other.token"); return "wrong grant"; }
+  catch (error) { return error.code; }
+}
+export { notes };"#;
+    let range = source.find("export {").unwrap()..source.len();
+    let names = [("notes".into(), "notes".into())];
+    let input = BundleInput::admit(source, range.clone(), &names)
+        .unwrap()
+        .with_secrets();
+    let module = compile_bundle("app.bundle.mjs", &input, Some(range))
+        .unwrap()
+        .with_secret_grants(&["secret.keep notes.token".into()])
+        .confined_actor();
+    let (mut session, network) = waiting_session(module.bytes);
+    session.install_data_actor(network, Arc::new(|| {}), 0);
+    let worker = session
+        .data_actor
+        .as_ref()
+        .unwrap()
+        .worker
+        .as_ref()
+        .unwrap();
+    let mut batch = worker.events.recv_timeout(Duration::from_secs(10)).unwrap();
+    let Some(Event::Answer(_, reply)) = batch.pop() else {
+        panic!("expected a reply")
+    };
+    assert_eq!(
+        reply,
+        Reply::Called(Ok(exact_plan::Value::str("CAP_DENIED").to_bytes()))
+    );
 }

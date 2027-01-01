@@ -79,6 +79,7 @@ struct State {
     requests: BTreeMap<u64, Option<Vec<u8>>>,
     listening: BTreeMap<u64, OnWsEvent>,
     credits: BTreeMap<u64, u32>,
+    on_connect: Vec<WsEvent>,
 }
 
 /// Both ends of every connection.
@@ -143,6 +144,9 @@ impl AsyncWebSocketClient for Client {
         match (self.1)(&req.url) {
             Ok(addresses) => {
                 let mut state = self.0.state.0.lock().unwrap();
+                for event in state.on_connect.drain(..) {
+                    on_event(event);
+                }
                 state.listening.insert(id, on_event);
                 drop(state);
                 let asked = Asked::Connect(id, addresses, req.protocols);
@@ -273,14 +277,66 @@ impl Page {
 }
 
 const REFRESH: &str = r#"import { fetch } from "exact:http";---
-let refresh, sent = 0;
-const read = async () => {
-  refresh ??= fetch("https://127.0.0.1:4433/refresh", { method: "POST" });
-  const { body } = await refresh;
-  return `${new TextDecoder().decode(body)} for ${++sent}`;
-};
+async function refresh() {
+  const response = await fetch("https://127.0.0.1:4433/refresh", { method: "POST" });
+  if (response.status !== 200) throw new Error("Refresh failed");
+  return new TextDecoder().decode(response.body);
+}
+let pending, sent = 0;
+function token() {
+  return pending ??= refresh().finally(() => { pending = undefined; });
+}
+const read = async () => `${await token()} for ${++sent}`;
 it.live = read; it.reply = read; it.more = () => `sent ${sent}`;"#;
 const REFRESHES: &[&str] = &["net.fetch https://127.0.0.1:4433"];
+
+#[test]
+fn a_reader_gets_each_part_before_the_response_ends() {
+    let fetch =
+        include_str!("../../../../js/ts-build/src/exact-fetch.mjs").replacen("export ", "", 1);
+    let script = r#"---
+let reader;
+it.reply = async () => {
+  const reply = await fetch("https://127.0.0.1:4433/chat");
+  reader = reply.body.getReader();
+  return it.more();
+};
+it.more = async () => new TextDecoder().decode((await reader.read()).value);"#;
+    let mut page = Page::open(&format!("{fetch}{script}"), REFRESHES);
+    page.press("ask");
+    assert_eq!(page.asks(), Asked::Request(1));
+    page.server.answer(1, "first");
+    page.until(0, "told first");
+    page.server.answer(1, "second");
+    page.press("again");
+    page.until(0, "told second");
+    page.press("reset");
+    assert_eq!(page.asks(), Asked::Cancel(1));
+}
+
+#[test]
+fn reset_cancels_all_eight_in_flight_requests() {
+    let script = r#"import { fetch } from "exact:http";---
+it.reply = () => {
+  for (let i = 0; i < 8; i++) fetch("https://127.0.0.1:4433/notes", {});
+  return "waiting";
+};"#;
+    let mut page = Page::open(script, REFRESHES);
+    page.press("ask");
+    for _ in 0..8 {
+        assert!(matches!(page.asks(), Asked::Request(_)));
+    }
+    page.press("reset");
+    let mut cancelled = Vec::new();
+    for _ in 0..8 {
+        let Asked::Cancel(id) = page.asks() else {
+            panic!("expected cancellation")
+        };
+        cancelled.push(id);
+    }
+    cancelled.sort_unstable();
+    assert_eq!(cancelled, [1, 2, 3, 4, 5, 6, 7, 8]);
+}
 
 #[test]
 fn two_calls_share_one_request() {
@@ -452,6 +508,45 @@ fn a_socket_does_not_follow_its_name_to_an_address_outside_the_grants() {
     let local = "error the address is on the local network. Add `net.websocket local-network` to `grants`|close 1006 |";
     page.until(0, &format!("{first}{local}"));
     assert!(page.asked.try_recv().is_err(), "a connection");
+}
+
+#[test]
+fn a_busy_queue_cannot_starve_timers_or_a_silent_socket() {
+    let script = r#"let result = "waiting";
+it.reply = () => {
+  const socket = new Socket("wss://feed.test/feed", ["v1"]);
+  let fired = false;
+  startTimeout(() => { fired = true; }, 0);
+  socket.onclose = () => { result = fired ? "fired" : "starved"; };
+  return "asked";
+};
+it.more = () => result;"#;
+    let mut page = Page::on(script, TALKS, &[PUBLIC], Duration::ZERO);
+    // Both deadlines fall before the worker can block on its queue. A write is
+    // no sign of life from the peer. The final event removes the socket.
+    page.server.state.0.lock().unwrap().on_connect = vec![
+        opened(),
+        WsEvent::Sent {
+            seq: 1,
+            ok: true,
+            reason: String::new(),
+        },
+        WsEvent::Closed {
+            code: 1000,
+            reason: String::new(),
+            clean: true,
+        },
+    ];
+    page.press("ask");
+    assert!(matches!(page.asks(), Asked::Connect(1, ..)));
+    page.until(0, "told asked");
+    page.press("again");
+    page.until(0, "told fired");
+    let asks = page.asked.try_iter().collect::<Vec<_>>();
+    assert_eq!(
+        asks,
+        [Asked::Send(1, WsMessageKind::Ping, vec![]), Asked::Abort(1)]
+    );
 }
 
 #[test]

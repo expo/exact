@@ -268,3 +268,42 @@ fn invalid_apk_destination_stops_before_cargo() {
     assert_ne!(result.status.code(), Some(82), "{result:?}");
     assert!(String::from_utf8_lossy(&result.stderr).contains(file.to_str().unwrap()));
 }
+
+#[test]
+fn data_actor_checks_only_the_selected_variants_update_stream() {
+    let app = tempfile::tempdir().unwrap();
+    let dir = app.path();
+    std::fs::write(
+        dir.join("app.json"),
+        r#"{
+            "app":{"id":"com.example.notes","name":"Notes"},
+            "variants":{"dev":{"idSuffix":".dev","name":"Notes Dev"}},
+            "dataActor":{"scope":"session-reset","sources":["notes"]}
+        }"#,
+    )
+    .unwrap();
+    std::fs::write(dir.join("app.ts"), "").unwrap();
+    std::fs::write(dir.join("delivery.dev.json"), "{}").unwrap();
+    let run = |variant| {
+        Command::new(env!("CARGO_BIN_EXE_exact-android-tool"))
+            .env("EXACT_VARIANT", variant)
+            .arg("data-actor")
+            .arg(dir)
+            .arg("host-dev")
+            .output()
+            .unwrap()
+    };
+    let plain = run("");
+    assert!(plain.status.success());
+    assert_eq!(plain.stdout, b"notes");
+    let dev = run("dev");
+    let why = String::from_utf8(dev.stderr).unwrap();
+    assert!(
+        !dev.status.success() && why.contains("delivery.dev.json") && why.contains("dataActor"),
+        "{why}"
+    );
+    std::fs::rename(dir.join("delivery.dev.json"), dir.join("delivery.json")).unwrap();
+    let dev = run("dev");
+    assert!(dev.status.success());
+    assert_eq!(dev.stdout, b"notes");
+}
