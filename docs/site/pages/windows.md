@@ -75,7 +75,7 @@ Linux and Windows refuse `window` on a link and a `target` other than `_blank`. 
 | --- | --- | --- |
 | Web | Opens a browser tab or window. Call it directly from a press, or the browser may block it. | Refused by `exact check web` |
 | macOS | Opens a window | Closes the window, as its close button does |
-| iPad and iPhone | Requests a scene when UIKit reports multi-scene support in [the standalone app](platforms/ios.md#build-the-app). Otherwise opens in place. | Closes a scene when another is open |
+| iPad and iPhone | Requests a scene when UIKit reports [multi-scene support](platforms/ios.md#build-the-app). Otherwise opens in place. | Closes a scene when another is open |
 | Android | Opens a second task | Ends the task |
 | Linux | Opens a window | Closes the window |
 | Windows | Opens a window | Closes the window |
@@ -161,9 +161,9 @@ Call `send request = requestScene(url=path("card"))` with `mutation request as s
 
 Each window has its own `nav`, state and tasks. The host and the kind of [collection](data.md#read-records) determine which windows share records.
 
-- **Mac.** The main window and any unnamed windows share a local `origin` collection. Use `openWindow` or an internal link with `target="_blank"`. `exact check macos` refuses links that open named windows, such as `target="compose"` or Settings. A collection declared with `from` instead of `origin` runs in one window.
+- **Mac.** The main window and any unnamed windows share a local `origin` collection. Use `openWindow` or an internal link with `target="_blank"`. `exact check macos` refuses links that open named windows, such as `target="compose"` or Settings. It also refuses a collection declared with `from` instead of `origin`, as `exact check` does for the web, iOS, Android, Linux and Windows. To show that source's rows, read it with a `resource` and list them. To store records on the Mac, declare the collection with `origin:` and [write them from the app](data.md#keep-records-in-a-collection).
 - **Mac or iPad, app with accounts.** The windows [share the account's records](#share-an-account-between-windows).
-- **iPhone and iPad, local collection.** The app has one window. `exact check ios` refuses `routes` and `openWindow` beside the collection.
+- **iPhone and iPad, local collection.** On iPad, scenes share a local `origin` collection when opened with `openWindow` or an internal link with `target="_blank"`, and each scene keeps its own `restore` state. On iPhone, the route opens in the current window.
 - **Android.** One window at a time holds the records. A second window shows an error and closes when the person dismisses it.
 - **Linux.** An app with a local collection or an account collection has one window, and `exact check linux` refuses `openWindow` in it. Windows without a collection [share the app's reminders](platforms/linux.md#show-reminders-from-several-windows).
 

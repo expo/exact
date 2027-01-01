@@ -115,14 +115,12 @@ with `writeImage`. A button press can [paste one](#paste-a-picture) with `readIm
 and standalone apps without collections can [open at login](#exactlogin-item) with `@exact/login-item`.
 `appIcon()` reports that the app keeps its original icon. A call to
 `setAppIcon` fails because Windows keeps the icon fixed.
-`scheduleLocal` and `cancelLocal` [show and remove a reminder](../docs/site/pages/platforms/windows.md#show-a-reminder)
-while the app runs. A Contract action can also
+`scheduleLocal` and `cancelLocal` [show, schedule and remove a reminder](../docs/site/pages/platforms/windows.md#show-a-reminder).
+A Contract action can also
 [show a number on the taskbar button](#show-a-number-on-the-apps-icon).
 
 For other device features, check the [built-ins](BUILTINS.md) or supply
-an [app-owned module](AUTHORING.md) for each target. The built-ins table
-omits Windows. Run `exact check windows` to find unsupported built-ins
-in your app.
+an [app-owned module](AUTHORING.md) for each target.
 
 When `exact check ios` reports `modules.send`, it names each operation
 the host cannot run, even if you imported it under an alias. Adding a

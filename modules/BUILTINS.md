@@ -24,7 +24,7 @@ nothing.
 | [`showFile`](#show-a-file) | With an app module | Standalone UIKit | Standalone only | Standalone only | No | From a press |
 | `copyText` | Yes | Not with a canvas drawn in Rust | Yes | Not with an account collection | [Not with every window](#copy-text) | Yes |
 | [`copyImage`](#copy-a-picture) | No | Not with a `collection` or a canvas drawn in Rust | No | Not with an account collection | No | No |
-| `openWindow` | Yes | Yes | Yes | Yes | Yes | No |
+| `openWindow` | Yes | Yes | Yes | Yes | Not with a `collection` | [Yes](../docs/site/pages/platforms/windows.md#open-another-window) |
 | `saveFile` | With an app module | No | No | Text only | No | Text only |
 | `setScheme` | Yes | Yes | Yes | Yes | Yes | Yes |
 | [`setLocale`](../contract/reference/docs/contract-grammar.md#formatting-by-locale) | Live standalone pages | Yes | Yes | Yes | Yes | Yes |
@@ -35,7 +35,7 @@ nothing.
 | `orientationlock` attribute | [In full screen](#lock-the-orientation-of-a-web-page) | Yes | Yes | No | No | No |
 | `video` element | Yes | Yes | Yes | Yes | [Files of the app and web addresses](../docs/site/pages/platforms/linux.md#play-a-video) | [Bundled MP4, remote MP4 and HLS](../docs/site/pages/platforms/windows.md#play-part-of-a-video) |
 | `audio` element | Yes | Standalone only | Yes | Standalone only | No | No |
-| Live activities | No | [Built from source](#show-a-live-activity) | Accepted | [As a notification](#show-a-live-activity-on-android) | Yes | Accepted, but `exactActivities` is refused |
+| Live activities | No | [Built from source](#show-a-live-activity) | [As a notification](#show-a-live-activity-on-android) | Accepted | Yes | Accepted, but `exactActivities` is refused |
 | Account sign-in | Yes | Yes | Yes | Yes (unverified) | Yes | No |
 
 ## Read the time, the screen and the page
@@ -1032,10 +1032,20 @@ component App:
 
 - On the web, call `openWindow` directly from a press so the browser can
   open a tab or window.
-- On Android, it opens as a separate task. macOS and Linux open a window.
-- On iOS, an iPad app built with the standalone `core` host opens a second
-  scene. An app that `exact build ios` stamps onto a prebuilt host and any
-  app on an iPhone open the route in the current window. See
+- On Android, it opens as a separate task. macOS, Linux and Windows open a
+  window.
+- `exact check linux` refuses `openWindow` in an app with a
+  [collection](../docs/site/pages/windows.md#share-state-between-windows).
+  Open the route in the same window there, as in
+  `nav = go(nav, path("notes"))`.
+- `exact check windows` refuses `openWindow` in an app whose window
+  [covers every display](../docs/site/pages/platforms/windows.md#cover-every-display).
+  Remove `"kind": "overlay"` from `host.windows.window` to open another window.
+- On iOS, an iPad app opens a second scene, both in a standalone `core`
+  build and in an app that `exact build ios` stamps onto a prebuilt host.
+  In a stamped app, the new scene opens with its parent pages on the stack
+  and does not update live `persist` values across scenes. Any app on an
+  iPhone opens the route in the current window. See
   [Build the app](../docs/site/pages/platforms/ios.md#build-the-app).
 
 ## Save a file

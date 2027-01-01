@@ -8609,7 +8609,8 @@ macOS, build from an Exact checkout.
 
 On Linux, use `scheduleLocal` with the same grant in an app that meets its
 [Linux requirements](PACKAGES.md#exactnotifications). [Windows](https://exact.expo.dev/docs/platforms/windows#show-a-reminder)
-needs the same grant. `exact check` refuses a set time on both.
+needs the same grant. Linux and Windows also accept a set time. On Linux the
+app must run to show the reminder.
 
 On iOS and macOS, your own provider can instead request authorization directly
 from `UNUserNotificationCenter`. To post from your own Android provider,
