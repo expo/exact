@@ -781,9 +781,7 @@ pub fn admit(plan: &Plan, app: &App) -> Result<Runner, Vec<Refusal>> {
                     && exact_core_plan::node_bindings(plan, &plan.node(n))
                         .any(|b| b.is_prop(PropId::Popover))
             });
-            // `showModal` can open a dialog too, and sends no `toggle`.
-            let modal = |n| literal(plan, &plan.node(n), PropId::SemanticTag) == Some("dialog");
-            if popover.is_some_and(|n| report.menus.holds(n) && !modal(n)) {
+            if popover.is_some_and(|n| report.menus.holds(n)) {
                 continue;
             }
             if handler.event == EventKind::Paste {
@@ -830,6 +828,7 @@ pub fn admit(plan: &Plan, app: &App) -> Result<Runner, Vec<Refusal>> {
     let commands = [
         PropId::MenuPlacement,
         PropId::Popovertarget,
+        PropId::Popover,
         PropId::AccessibilityKeyShortcuts,
         PropId::Interestfor,
     ];
@@ -948,7 +947,7 @@ pub fn admit(plan: &Plan, app: &App) -> Result<Runner, Vec<Refusal>> {
             let known = COMMANDS.iter().any(|(command, _)| *command == name);
             let message = match known {
                 _ if matches!(name, "canOpenURL" | "openURL") => format!("Windows cannot report a result for `{name}`. Use `openURL(url)` with the web link."),
-                true if name.ends_with("Popover") => menus::PART_OF_SOURCE.into(),
+                true if name.ends_with("Popover") => menus::RANGE_OF_SOURCE.into(),
                 true => format!("Windows does not run `{name}` with these arguments yet."),
                 false if name == "captureScreenshot" => "Windows does not run the command `captureScreenshot` without a Rust surface. Give it the id of a `canvas` whose drawer is listed in `surfaces` in app.json.".into(),
                 false => {
@@ -1149,7 +1148,7 @@ pub fn admit(plan: &Plan, app: &App) -> Result<Runner, Vec<Refusal>> {
         [NodeType::Image as u8, NodeType::Svg as u8].contains(&n.node_type)
     };
     let art = plan.nodes.iter().any(drawn);
-    let saved = plan.root_settings_required();
+    let saved = plan.root_settings_required() || plan.has_kept_mutations();
     let controls = report.controls;
     // The plain program has no reader for font files.
     let fonts = !plan.faces.is_empty();
