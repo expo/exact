@@ -564,3 +564,79 @@ component App:
     fs::write(&provider, "export async function read(){return 'two'}").unwrap();
     assert_ne!(receipt("changed-web"), baseline);
 }
+
+#[cfg(unix)]
+#[test]
+fn linked_contract_inputs_keep_the_installed_name_and_hash_member_edits() {
+    use std::{fs, os::unix::fs::symlink};
+    let (dir, mut request) = fixture(
+        "use Label from \"ui/src/label.contract\"\ncomponent App:\n  view:\n    column:\n      Label()\n",
+    );
+    let workspace = dir.path().join("workspace");
+    let app = workspace.join("apps/example");
+    let ui = workspace.join("packages/ui");
+    fs::create_dir_all(app.parent().unwrap()).unwrap();
+    fs::rename(&request.app, &app).unwrap();
+    request.app = app.clone();
+    fs::create_dir_all(ui.join("src")).unwrap();
+    fs::create_dir(app.join("node_modules")).unwrap();
+    let members = workspace.join("package.json");
+    let dependencies = app.join("package.json");
+    fs::write(&members, r#"{"workspaces":["apps/*","packages/*"]}"#).unwrap();
+    fs::write(&dependencies, r#"{"dependencies":{"ui":"workspace:*"}}"#).unwrap();
+    fs::write(ui.join("package.json"), r#"{"name":"ui"}"#).unwrap();
+    let label = ui.join("src/label.contract");
+    let mut dev = crate::DevSession::default();
+    let mut publish = |word: &str| {
+        fs::write(
+            &label,
+            format!("component Label:\n  view:\n    text \"{word}\"\n"),
+        )
+        .unwrap();
+        let out = dir.path().join(word);
+        let (result, watches) = dev.build_observed(&crate::Build {
+            out: out.clone(),
+            ..request.clone()
+        });
+        assert_eq!(result.exit_code, 0, "{:?}", result.findings);
+        assert!(
+            watches.contains(&label.canonicalize().unwrap()),
+            "{watches:?}"
+        );
+        let places = fs::read_to_string(out.join("provenance.json")).unwrap();
+        assert!(
+            places.contains("example/node_modules/ui/src/label.contract"),
+            "{places}"
+        );
+        assert!(fs::read_to_string(out.join("index.html"))
+            .unwrap()
+            .contains(word));
+        result.receipt.input["inputs_sha256"].clone()
+    };
+    let link = app.join("node_modules/ui");
+    symlink(&ui, &link).unwrap();
+    assert_ne!(publish("Hello"), publish("Changed"));
+
+    let refused = || {
+        let result = build(&request);
+        assert_ne!(result.exit_code, 0);
+        assert!(!request.out.exists());
+    };
+    fs::write(&members, r#"{"workspaces":["apps/*"]}"#).unwrap();
+    refused();
+    fs::write(&members, r#"{"workspaces":["packages/*"]}"#).unwrap();
+    refused();
+    fs::write(&members, r#"{"workspaces":["apps/*","packages/*"]}"#).unwrap();
+    fs::write(&dependencies, "{}").unwrap();
+    refused();
+    fs::write(
+        &dependencies,
+        r#"{"dependencies":{"ui":"file:../../../outside"}}"#,
+    )
+    .unwrap();
+    let outside = dir.path().join("outside");
+    fs::rename(&ui, &outside).unwrap();
+    fs::remove_file(&link).unwrap();
+    symlink(outside, link).unwrap();
+    refused();
+}

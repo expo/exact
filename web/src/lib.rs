@@ -270,10 +270,12 @@ fn prepare_inner(
         moved = settled.moved;
     }
     let reading = timed();
-    let compiled_text = map.compiled_sources().collect::<BTreeMap<_, _>>();
     // Reuse the SourceMap's already-loaded sources and design directly instead of
     // re-lexing and re-parsing all `.contract` files via `source_graph_base` (`LLP 1243.001` D3).
-    let graph = map.publication_graph();
+    let mut graph = map.publication_graph();
+    let installed = build_inputs::installed_sources(app, map, &mut graph)?;
+    let map = installed.as_ref().unwrap_or(map);
+    let compiled_text = map.compiled_sources().collect::<BTreeMap<_, _>>();
     let build_inputs::Sources {
         mut inputs,
         mut editable_inputs,
