@@ -203,6 +203,18 @@ fn a_panel_with_overflow_scrolls_and_a_native_menu_stays_a_menu() {
 }
 
 #[test]
+fn android_popover_guidance_points_to_the_whole_source() {
+    for key in [
+        "command.showPopover.sourceRect",
+        "command.togglePopover.sourceRect",
+        "command.showPopover.selectionStart",
+    ] {
+        let hint = format_refusal_guidance(key).1.unwrap();
+        assert!(hint.contains("Android") && hint.contains("omit"), "{hint}");
+    }
+}
+
+#[test]
 fn a_native_menu_does_not_stop_its_openers_column_from_scrolling() {
     let source = r#"component App:
   state on = false
