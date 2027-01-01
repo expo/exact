@@ -108,7 +108,6 @@ fn swift_and_kotlin_step5bc_suite_rows_pass_hostless_and_web() {
         ("refresh", true),
     ];
     for &(cap, kotlin_web_works) in rows {
-        let src = suite_root.join(cap);
         for &(lang, run_web, web_works) in &[
             (
                 Language::Swift,
@@ -120,15 +119,7 @@ fn swift_and_kotlin_step5bc_suite_rows_pass_hostless_and_web() {
             if !exact_library_build::test_compiler(lang) {
                 continue;
             }
-            let dir = tempfile::tempdir().unwrap();
-            for shared in ["app.json", "app.contract", "app.test.contract"] {
-                fs::copy(src.join(shared), dir.path().join(shared)).unwrap();
-            }
-            fs::copy(
-                src.join(lang.file_name()),
-                dir.path().join(lang.file_name()),
-            )
-            .unwrap();
+            let dir = crate::app_code_suite::stage_cell(cap, lang.id());
             let hostless = exact(&["test", dir.path().to_str().unwrap()], dir.path());
             assert_all_tests_passed(&hostless, &format!("{cap}/{}/hostless", lang.file_name()));
             if run_web {
