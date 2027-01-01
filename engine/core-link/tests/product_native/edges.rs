@@ -871,6 +871,20 @@ fn style_values_start_or_are_refused_at_the_value() {
             r#"border-top-width="0.5em" border-style="solid""#,
             Computed([8.; 2]),
         ),
+        (
+            r#"border-width=(match kind { case One => "1em", case Two => "1rem" }) border-style="solid""#,
+            Computed([16.; 2]),
+        ),
+        (
+            r#"border-width=widthText border-style="solid""#,
+            Computed([16.; 2]),
+        ),
+        (r#"border-top-width="2vw" border-style="solid""#, Web("2px")),
+        (r#"border-top-left-radius="max(8px, 1rem)""#, Web("1rem")),
+        (
+            r#"scroll-padding-left="max(10%, 3px)""#,
+            Web("calc(10% + 2px)"),
+        ),
         (r#"border-width="2vw" border-style="solid""#, Web("2px")),
         (r#"border-radius="max(2px, 8px)""#, Computed([8.; 2])),
         (r#"border-radius="calc(4px + 4px)""#, Computed([8.; 2])),
@@ -907,12 +921,24 @@ fn style_values_start_or_are_refused_at_the_value() {
         (r#"transform-origin="25% 50%""#, Computed([50.; 2])),
         (r#"transform-origin="33.333%""#, Computed([66.666; 2])),
         (
+            r#"display="grid" grid-template-columns="calc(16.665% * 2) 1fr""#,
+            Computed([66.65625; 2]),
+        ),
+        (
             r#"display="grid" grid-template-columns="33.33% 1fr""#,
             Computed([66.65625; 2]),
         ),
         (
             r#"display="grid" grid-template-columns="53% 1fr""#,
             Computed([106.; 2]),
+        ),
+        (
+            r#"display="grid" grid-template-columns="calc(16.667% * 2) 1fr""#,
+            Web("33.33%"),
+        ),
+        (
+            r#"display="grid" grid-template-columns="min(33.333%, 4px) 1fr""#,
+            Web("33.33%"),
         ),
         (
             r#"display="grid" grid-template-columns="33.333% 1fr""#,
@@ -962,6 +988,7 @@ component App
   state on = true
   state kind = Kind.Two
   state single = Single.Only
+  state widthText = "1em"
   state seconds = 2
   action toggle
     on = !on

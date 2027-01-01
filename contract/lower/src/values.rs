@@ -761,9 +761,6 @@ fn style_value(
             continue;
         }
         if let Expr::Str(v, _) = value {
-            if syntax == StyleSyntax::Grid && !cx.web_target && v.contains('%') {
-                style_syntax::check_grid_percentages(&a.name, v, value.span())?;
-            }
             // @ref LLP 1043.000 §3 D1 — the schema's `refused` keywords, which
             // the wire keeps and `contract vocab` leaves out.
             if let Some(row) = rows
@@ -963,11 +960,15 @@ fn style_value(
                     }
                     if let Err(e) = cache.check(*row, &v, cx.web_target) {
                         let ranged = matches!(e, StyleValueError::OutOfRange { .. });
-                        let span = if ranged
-                            || matches!(
-                                a.name.as_str(),
-                                "border-width" | "border-radius" | "scroll-padding" | "z-index"
-                            ) {
+                        let at_value = box_sides::FAMILIES.iter().any(|family| {
+                            matches!(
+                                family[0],
+                                StyleId::BorderWidthTop
+                                    | StyleId::BorderRadiusTopLeft
+                                    | StyleId::ScrollPaddingTop
+                            ) && family.contains(row)
+                        });
+                        let span = if ranged || at_value || *row == StyleId::ZIndex {
                             value.span()
                         } else {
                             span
@@ -1001,6 +1002,13 @@ fn style_value(
                             ),
                             span,
                         );
+                    }
+                }
+                if let (StyleSyntax::Grid, false, Expr::Str(text, at)) =
+                    (syntax, cx.web_target, value)
+                {
+                    if text.contains('%') {
+                        style_syntax::check_grid_percentages(&a.name, text, *at)?;
                     }
                 }
             }

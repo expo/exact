@@ -285,32 +285,49 @@ pub(super) fn check_grid_percentages(
 ) -> Result<(), super::LowerError> {
     use crate::cx::PERCENT_END;
     use cssparser::{Parser, ParserInput, Token};
-    fn read<'i>(
-        p: &mut Parser<'i, '_>,
-        depth: usize,
-    ) -> Result<(), cssparser::ParseError<'i, f64>> {
-        if depth > 8 {
-            return Ok(());
-        }
+    fn percentage(text: &str) -> Option<f64> {
+        exact_num::css_f64(text.trim().strip_suffix('%')?)
+    }
+
+    // A calculation stores its simplified result. For example, both operands
+    // of calc(33.333% - 0.003%) have more digits than the track needs.
+    fn calculated(text: &str) -> Option<f64> {
+        let tracks = exact_kernel_style::GridTracks::parse(text)?;
+        let css = tracks.css().strip_suffix(')')?;
+        let args = css
+            .strip_prefix("calc(")
+            .or_else(|| css.strip_prefix("min("))?;
+        args.split(',').filter_map(percentage).find(|&n| {
+            n >= 0. && (n > PERCENT_END || exact_num::roundtrip_basis_points(n as f32).is_none())
+        })
+    }
+
+    fn read<'i>(p: &mut Parser<'i, '_>) -> Result<(), cssparser::ParseError<'i, f64>> {
         while !p.is_exhausted() {
             p.skip_whitespace();
             let start = p.position();
-            match p.next()? {
-                Token::Percentage { .. } => {
-                    if let Some(n) = p
-                        .slice_from(start)
-                        .strip_suffix('%')
-                        .and_then(exact_num::css_f64)
-                    {
-                        if n > PERCENT_END || (n * 100.).round() / 100. != n {
-                            return Err(p.new_custom_error(n));
-                        }
-                    }
+            let bad = match p.next()? {
+                Token::Percentage { .. } => percentage(p.slice_from(start))
+                    .filter(|&n| n > PERCENT_END || (n * 100.).round() / 100. != n),
+                Token::Function(f)
+                    if ["repeat", "minmax", "fit-content"]
+                        .iter()
+                        .any(|name| f.eq_ignore_ascii_case(name)) =>
+                {
+                    p.parse_nested_block(read)?;
+                    None
                 }
-                Token::Function(_) | Token::ParenthesisBlock => {
-                    p.parse_nested_block(|p| read(p, depth + 1))?
+                Token::Function(_) => {
+                    p.parse_nested_block(|p| {
+                        while p.next().is_ok() {}
+                        Ok(())
+                    })?;
+                    calculated(p.slice_from(start))
                 }
-                _ => {}
+                _ => None,
+            };
+            if let Some(n) = bad {
+                return Err(p.new_custom_error(n));
             }
         }
         Ok(())
@@ -319,13 +336,13 @@ pub(super) fn check_grid_percentages(
     if let Err(cssparser::ParseError {
         kind: cssparser::ParseErrorKind::Custom(n),
         ..
-    }) = read(&mut Parser::new(&mut input), 0)
+    }) = read(&mut Parser::new(&mut input))
     {
         let nearest = ((n * 100.).round() / 100.).min(PERCENT_END);
         return super::err(
             "lower-attr-value",
             format!(
-                "`{name}` holds percentages up to 21,474,836.47% in hundredths of a percent. Write `{nearest}%` instead of `{n}%`."
+                "`{name}` holds percentages up to 21,474,836.47% in hundredths of a percent. For a track of `{n}%`, write `{nearest}%`."
             ),
             span,
         );
