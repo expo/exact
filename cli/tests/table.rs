@@ -269,7 +269,7 @@ keyframes shrink:
   to scale=0.5 color="red"
 
 keyframes grow:
-  from scale=0.5
+  from scale=0.5 background-color="red"
 "#;
     let entry = b"use Panel from \"./Panel.contract\"\ncomponent App:\n  view:\n    Panel()\n";
     let (out, _) = run(
@@ -283,7 +283,9 @@ keyframes grow:
         [("Panel.contract", 30), ("Panel.contract", 32)]
     );
     assert_eq!(uses("value.style.user_select"), [("Panel.contract", 29)]);
-    assert_eq!(out.result["errors"], 2, "{:?}", out.findings);
+    assert_eq!(uses("style-binding.computed"), [("Panel.contract", 30)]);
+    assert_eq!(uses("value.style.exit_animation"), [("Panel.contract", 32)]);
+    assert_eq!(out.result["errors"], 4, "{:?}", out.findings);
     if cfg!(target_os = "macos") {
         let (build, scratch) = run(
             "exact build macos --release --unsigned",
