@@ -700,7 +700,6 @@ Native hosts impose no batch size, record count, or kept-table limit of Exact's 
 | Blood (`app.blood`) | Gap (2027-01-01) | Gap (2027-01-01) | Refused | Refused | Gap (2027-01-01) | Refused | Gap (2027-01-01) | Gap (2027-01-01) |
 | Swift (`app.swift`) | Gap (2027-01-01) | Gap (2027-01-01) | Refused | Refused | Gap (2027-01-01) | Refused | Gap (2027-01-01) | Gap (2027-01-01) |
 | Kotlin (`app.kt`) | Gap (2027-01-01) | Gap (2027-01-01) | Refused | Refused | Gap (2027-01-01) | Refused | Gap (2027-01-01) | Gap (2027-01-01) |
-| Alien (`app.aln`) | Gap (2027-01-01) | Gap (2027-01-01) | Refused | Refused | Gap (2027-01-01) | Refused | Gap (2027-01-01) | Gap (2027-01-01) |
 
 **Gaps**
 
@@ -741,11 +740,6 @@ Native hosts impose no batch size, record count, or kept-table limit of Exact's 
 - `app.kt` on Android (2027-01-01): Launching a packaged executable under Android app permissions has no suite check.
 - `app.kt` on Linux (2027-01-01): The suite has no child exit status check for this language on this host.
 - `app.kt` on Windows (2027-01-01): The suite has no child exit status check for this language on this host.
-- `app.aln` on exact test (2027-01-01): The suite has no child exit status check for this language on this host.
-- `app.aln` on macOS (2027-01-01): The suite has no child exit status check for this language on this host.
-- `app.aln` on Android (2027-01-01): Launching a packaged executable under Android app permissions has no suite check.
-- `app.aln` on Linux (2027-01-01): The suite has no child exit status check for this language on this host.
-- `app.aln` on Windows (2027-01-01): The suite has no child exit status check for this language on this host.
 
 ### Platform handles on the main thread
 
