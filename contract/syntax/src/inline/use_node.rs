@@ -7,8 +7,10 @@ use crate::normalize_vnext::fallback;
 use crate::Nodes;
 use std::borrow::Cow;
 
+mod fills;
 mod refusals;
 mod shared_reads;
+pub(super) use fills::{discarded_slots, slot_components};
 use refusals::{refuse_missing_injects, refuse_missing_props, refuse_recursion};
 pub(super) use shared_reads::Reader;
 use shared_reads::{computed, share_instance_props, shared_props};
@@ -240,14 +242,9 @@ pub(super) fn inline_use(
     let Node::Use { name, .. } = node else {
         unreachable!("inline_use only receives uses")
     };
-    // A detached route borrows the provider's bindings. Only the provider's
-    // own view mounts its tasks, inside all the guards around that view.
-    let task_owner = group
-        .as_ref()
-        .and_then(|(conditions, _)| conditions.last())
-        .map(|&(tag, _)| Owner::Arm { tag, arm: 0 });
+    let first_task = ctx.visit_tasks.len();
     let drawing = ctx.drawing.len();
-    let Some(prepared) = prepare_use(node, subst, (group.is_some(), task_owner), ctx, out) else {
+    let Some(prepared) = prepare_use(node, subst, group.is_some(), ctx, out) else {
         ctx.drawing.truncate(drawing);
         return;
     };
@@ -283,6 +280,7 @@ pub(super) fn inline_use(
     // A detached child owns fresh bindings in this arm. Only an actual
     // parent visit draws the provider's view and starts its visit requests.
     if let Some((conditions, destinations)) = group {
+        owned::guard_visit_tasks(ctx, first_task, &conditions);
         for (tag, cond) in conditions.into_iter().rev() {
             body = vec![Node::When {
                 tag,
@@ -435,7 +433,7 @@ fn split_slot_children(children: &[Node]) -> (Vec<Node>, BTreeMap<String, Vec<No
 fn prepare_use<'a>(
     node: &Node,
     subst: &mut Subst<'_, Expr>,
-    (grouped, task_owner): (bool, Option<Owner>),
+    grouped: bool,
     ctx: &mut Ctx<'a>,
     out: &mut Vec<Node>,
 ) -> Option<Prepared<'a>> {
@@ -463,6 +461,7 @@ fn prepare_use<'a>(
         return None;
     };
     let c = &ctx.file.components[index];
+    owned::check_reports(c, ctx);
     if !c.exposes.is_empty() {
         let taken: Vec<_> = c
             .exposes
@@ -751,6 +750,9 @@ fn prepare_use<'a>(
     };
     let routed = route.is_some() || read.is_some();
     let screen = (route.as_ref()).is_some_and(|(_, v, _)| v.parent_instance == ctx.instance);
+    let framed = !c.tasks.is_empty() && c.supports_frame_tasks(true);
+    let visit_task = framed
+        && (screen || route.is_some_and(|(_, visit, _)| owned::page_element(ctx, visit, c, *span)));
     if let Some((routes, visit, index)) =
         route.filter(|(_, v, _)| v.parent_instance == ctx.instance)
     {
@@ -1093,6 +1095,17 @@ fn prepare_use<'a>(
                 }
             }
             let name = &names[&a.name];
+            let mut body = body;
+            if a.name.starts_with("@read:") {
+                // A report has no event site to supply captured props.
+                let inputs = params
+                    .drain(..)
+                    .zip(args.drain(..))
+                    .map(|(p, e)| (p.name, with_lets(e, &ctx.lets)))
+                    .collect();
+                body = subst_stmts(&body, &mut Subst::new(&inputs, records), &BTreeMap::new());
+                bindings.clear();
+            }
             if !bindings.is_empty() {
                 held.insert(name.as_str(), bindings);
             }
@@ -1125,9 +1138,7 @@ fn prepare_use<'a>(
         child_subst.insert(derive.name.clone(), expr);
     }
     // A keyed mount runs its tasks in the frame that owns this state.
-    let row_task =
-        !c.tasks.is_empty() && !screen && owned::framed_row(ctx) && c.supports_frame_tasks(true);
-    let visit_task = screen && !c.tasks.is_empty() && c.supports_frame_tasks(true);
+    let row_task = framed && !visit_task && owned::framed_row(ctx);
     if (visit_task || row_task) && ctx.route_entry.is_some() {
         ctx.page_task.get_or_insert(*span);
     }
@@ -1201,11 +1212,8 @@ fn prepare_use<'a>(
             ctx.framed_tasks.push(task);
         }
         if visit_task {
-            ctx.visit_tasks.push((
-                task_owner.unwrap_or(owner),
-                instance,
-                start..ctx.framed_tasks.len(),
-            ));
+            ctx.visit_tasks
+                .push((owner, instance, start..ctx.framed_tasks.len()));
         }
     }
     ctx.extra_actions
@@ -1221,7 +1229,11 @@ fn prepare_use<'a>(
                 expr,
                 span: st.span,
             },
-            state_owner,
+            if st.name.starts_with("@report:") {
+                owner
+            } else {
+                state_owner
+            },
             instance,
         ));
     }
@@ -1377,71 +1389,4 @@ impl Component {
             self.declared_name()
         )
     }
-}
-
-pub(super) fn discarded_slots(file: &File) -> BTreeSet<String> {
-    let rendered = renderers(file, false);
-    file.components
-        .iter()
-        .filter(|component| !rendered.contains(component.name.as_str()))
-        .map(|component| component.name.clone())
-        .collect()
-}
-
-impl File {
-    /// Components that draw their unnamed children, including through other uses.
-    pub fn child_renderers(&self) -> BTreeSet<&str> {
-        renderers(self, true)
-    }
-}
-
-fn renderers(file: &File, children_only: bool) -> BTreeSet<&str> {
-    slot_components(file, |view, rendered| {
-        renders_fill(view, rendered, children_only)
-    })
-}
-
-/// The slot components whose views pass `includes`, which reads the set found so far.
-///
-/// A cycle of components passing children to each other passes only if another path does.
-/// Start from the components that pass directly, then follow forwarding through uses.
-pub(super) fn slot_components(
-    file: &File,
-    includes: impl Fn(&[Node], &BTreeSet<&str>) -> bool,
-) -> BTreeSet<&str> {
-    let mut found = BTreeSet::new();
-    loop {
-        let before = found.len();
-        for c in file.components.iter().filter(|c| c.slot) {
-            if !found.contains(c.name.as_str()) && includes(&c.view, &found) {
-                found.insert(c.name.as_str());
-            }
-        }
-        if found.len() == before {
-            return found;
-        }
-    }
-}
-
-fn renders_fill(nodes: &[Node], rendered: &BTreeSet<&str>, children_only: bool) -> bool {
-    let mut pending: Vec<_> = nodes.iter().collect();
-    while let Some(node) = pending.pop() {
-        match node {
-            Node::Children { .. } => return true,
-            Node::Slot { .. } if !children_only => return true,
-            Node::Use { name, children, .. } if !rendered.contains(name.as_str()) => {
-                // A named fill can draw the caller's `children` even when the
-                // callee has no unnamed slot. Its own placeholder is checked separately.
-                if children_only {
-                    pending.extend(
-                        children
-                            .iter()
-                            .filter(|n| matches!(n, Node::Section { .. })),
-                    );
-                }
-            }
-            _ => pending.extend(node.child_lists().flatten()),
-        }
-    }
-    false
 }
