@@ -285,7 +285,7 @@ test('a page keeps the answer of its host, and only a refresh or another visit c
   await reads('title', 'Browser 7');
 }, details), 30000);
 
-test('a wrong hash in the published policy blocks adoption', async () => {
+test('a wrong hash in the published policy blocks a script and fails the visit', async () => {
   const file = join(work, 'public-policies.json'), original = readFileSync(file, 'utf8');
   const policies = JSON.parse(original), route = 'routes/1.html';
   policies[route] = policies[route].replace(/'sha256-[^']+'/, "'sha256-" + 'A'.repeat(43) + "='");

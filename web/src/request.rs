@@ -345,7 +345,8 @@ impl Server {
         let packages = public::package_reads(plan);
         let mut policies = BTreeMap::new();
         let mut interactive = BTreeMap::new();
-        // The one document of a client shell has the markup of its root page.
+        // The one document of a client shell has the markup of its root page. It comes first, so that
+        // it is the shell of each request page: the host sends its policy with all of them.
         let one = (shared
             .client_shell
             .then(|| crate::routes::requests::samples(plan)))
@@ -356,7 +357,7 @@ impl Server {
             .routes
             .iter()
             .map(|(sample, file)| (sample.clone(), sample.as_str(), file.as_str()));
-        for (sample, published, file) in own.chain(one) {
+        for (sample, published, file) in one.chain(own) {
             let Some(i) = plan.route_pattern(&sample) else {
                 continue;
             };

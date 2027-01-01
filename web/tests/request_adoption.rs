@@ -1051,3 +1051,48 @@ fn loading_checks_each_request_document_before_serving_any() {
         );
     }
 }
+
+/// The host sends the policy of `index.html` with each request page of a client shell.
+#[test]
+fn a_request_page_of_a_client_shell_has_the_guard_script_of_the_shell() {
+    let temp = tempfile::tempdir().unwrap();
+    let options = request_site(&temp, &client(&guard(FIXTURE)));
+    let manifest = options.app.join("app.json");
+    let mut settings: serde_json::Value =
+        serde_json::from_slice(&fs::read(&manifest).unwrap()).unwrap();
+    settings["web_routes"] = json!({"client_shell": true});
+    settings["web_entries"] = json!(["/products/7"]);
+    fs::write(manifest, settings.to_string()).unwrap();
+    let built = request::build_public(&options, None, &[]);
+    assert_eq!(built.exit_code, 0, "{:?}", built.findings);
+    let private = &built.result["request_server"];
+    let server = request::load_public(
+        &options.out,
+        Path::new(private["path"].as_str().unwrap()),
+        private["sha256"].as_str().unwrap(),
+        &[],
+    )
+    .unwrap();
+    let page = request::render_interactive(&server, "/products/7", LIMITS, |get| {
+        let text = match get.url.contains("/access/") {
+            true => r#"{"open":true}"#.to_owned(),
+            false => body(get.url, "Lamp"),
+        };
+        Ok(request::Upstream {
+            status: 200,
+            headers: vec![],
+            body: Cursor::new(text.into_bytes()),
+        })
+    })
+    .unwrap();
+    assert_eq!(page.status, 200, "{:?}", page.refusal);
+    let (_, script) = page.html.split_once("<script data-exact-at=").unwrap();
+    let script = script.split_once('>').unwrap().1;
+    let script = format!(
+        "<script>{}</script>",
+        script.split_once("</script>").unwrap().0
+    );
+    let published = |file: &str| fs::read_to_string(options.out.join(file)).unwrap();
+    assert!(published("index.html").contains(&script), "{script}");
+    assert!(!published("head/1.html").contains(&script));
+}
