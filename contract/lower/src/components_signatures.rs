@@ -222,7 +222,8 @@ pub fn action_annotations(
     for ((ci, pi), params) in resolved {
         let prop = &file.components[ci].props[pi];
         if let Some(contract_syntax::TypeExpr::Action(None, span)) = prop.ty.as_ref() {
-            edits.push((*span, Ty::Action(Some(params)).to_string()));
+            let ty = types.shapes.as_named_at(&Ty::Action(Some(params)), *span);
+            edits.push((*span, ty.to_string()));
         }
     }
     edits

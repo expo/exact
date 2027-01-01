@@ -899,6 +899,19 @@ fn check_cmd(args: &[String]) -> ExitCode {
         eprintln!("contract check: use `--action-signatures` with `--json` and without `--fix`");
         return ExitCode::from(2);
     }
+    let mut suggestion = None;
+    let mut check = |path: &std::path::Path, source: Option<&str>| {
+        if signatures {
+            let (report, fix) = contract::edits::check_action_signatures(path, source);
+            suggestion = fix;
+            report
+        } else if let Some(buf) = source {
+            session.set_contract_overlay(path, buf);
+            session.check_path_source(path, buf)
+        } else {
+            contract::check_path(path)
+        }
+    };
     let report = if stdin_mode {
         if fix_mode {
             eprintln!("contract check: `--fix` cannot be combined with `--stdin`");
@@ -913,8 +926,7 @@ fn check_cmd(args: &[String]) -> ExitCode {
         let target = stdin_as
             .or(input)
             .unwrap_or_else(|| "app.contract".to_string());
-        session.set_contract_overlay(&target, buf.as_str());
-        session.check_path_source(std::path::Path::new(&target), &buf)
+        check(std::path::Path::new(&target), Some(&buf))
     } else {
         let Some(target) = input else {
             eprintln!("{USAGE}");
@@ -930,7 +942,7 @@ fn check_cmd(args: &[String]) -> ExitCode {
                 }
             }
         } else {
-            contract::check_path(path)
+            check(path, None)
         }
     };
 
@@ -938,10 +950,7 @@ fn check_cmd(args: &[String]) -> ExitCode {
         let mut json = report.to_json_value();
         if signatures {
             json["suggestions"] = serde_json::Value::Array(
-                contract::edits::action_signature_fix(&report)
-                    .iter()
-                    .map(|fix| fix.to_json_value())
-                    .collect(),
+                suggestion.iter().map(|fix| fix.to_json_value()).collect(),
             );
         }
         println!("{json}");

@@ -1083,6 +1083,11 @@ impl Loader<'_, '_> {
         }
         let step = crate::module_targets::PackageStep::source(&specifier);
         let used = self.load_resolved(resolved, step, &described(u), u.span)?;
+        if u.by_platform {
+            if let Some(edits) = &mut self.cx.signatures {
+                edits.interfaces.insert(used);
+            }
+        }
         self.check_selected(u, index, used, interface)?;
         if !self.declaration_shapes(index, used, u) {
             for m in &mut self.units[used].file.modules {
