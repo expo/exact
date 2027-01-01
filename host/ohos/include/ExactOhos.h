@@ -111,7 +111,8 @@ bool exact_ohos_back(ExactOhosSession *session);
 /* All the text of a field. Marked text is not chosen yet, as while a person writes pinyin. */
 void exact_ohos_text(ExactOhosSession *session, uint32_t node, const char *text, size_t length,
                      bool marked);
-/* The keyboard is done with the field: by its action key if submit is true. */
+/* If submit is true, a person pressed the action key of the keyboard, and the field keeps the focus.
+ * If it is false, the keyboard has gone, and the field loses the focus. */
 void exact_ohos_text_end(ExactOhosSession *session, uint32_t node, bool submit);
 /* Presses a button of an alert that the shell shows. */
 void exact_ohos_press(ExactOhosSession *session, uint32_t node);

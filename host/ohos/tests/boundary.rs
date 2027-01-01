@@ -9,6 +9,7 @@ const APP: &str = r##"component App:
   state taps = 0
   state name = ""
   state answer = ""
+  state waiting = false
   state ticked = false
   mutation told as shape string
   action tap:
@@ -23,6 +24,12 @@ const APP: &str = r##"component App:
     answer = "yes"
   action open:
     showModal("sheet")
+  action wait:
+    waiting = true
+  action tick:
+    ticked = true
+  task alarm when waiting:
+    after(100, tick)
   view:
     column height=480 background-color="#336699":
       box height=20 background-color=(taps == 1 ? "#00ff00" : "#ff0000")
@@ -33,7 +40,9 @@ const APP: &str = r##"component App:
       input value=name input=write submit=shout aria-label="Name" height=40
       button "Ask" press=ask appearance="none" height=40
       button "Open" press=open appearance="none" height=40
-      text "Hello ǀǀǀ" height=40 color="#ffffff"
+      text "  Hello  ǀǀǀ\nǀ" white-space="pre-line" height=40 color="#ffffff"
+      button "Wait" press=wait appearance="none" height=40
+      box height=20 background-color=(ticked ? "#00ff00" : "#ff0000")
       dialog id="sure" role="alertdialog" aria-label="Sure?":
         text "It cannot be undone."
         button "Yes" press=yes commandfor="sure" command="close"
@@ -60,6 +69,7 @@ enum Seed {
     NoScript,
     AlertDrawn,
     StaysInFront,
+    TimerForgotten,
     OldScale,
 }
 
@@ -281,8 +291,10 @@ fn use_app((plan, script): &(Vec<u8>, Vec<u8>), seed: Option<Seed>) -> Result<()
         past.iter().all(|&byte| byte == 7) || seed == Some(Seed::BlueFirst),
         "stride",
     )?;
-    let (from, to) = phone.ink(240..270).ok_or("text")?;
+    let (from, to) = phone.ink(240..258).ok_or("text")?;
     check(from < 4 && (48..60).contains(&to), "text")?;
+    let (_, to) = phone.ink(262..276).ok_or("second line")?;
+    check(to < 8, "second line")?;
     let asked = &phone.shell().asked;
     let bars = asked.iter().filter(|(ch, _)| *ch == 'ǀ').count();
     check(asked.contains(&('x', 400)) && bars == 1, "font requests")?;
@@ -310,6 +322,7 @@ fn use_app((plan, script): &(Vec<u8>, Vec<u8>), seed: Option<Seed>) -> Result<()
         woken.map_err(|_| "script")?;
         check(phone.frame() >= 0 && seed != Some(Seed::NoScript), "script")?;
     }
+    check(phone.shell().field.is_some(), "keyboard stays")?;
     exact_ohos_text_end(phone.session(), node, false);
     phone.frame();
     check(phone.shell().field.is_none(), "keyboard away")?;
@@ -349,14 +362,24 @@ fn use_app((plan, script): &(Vec<u8>, Vec<u8>), seed: Option<Seed>) -> Result<()
     phone.frame();
     check(back && phone.at(300, 300) == GROUND, "back")?;
 
-    // The background, and another surface.
+    // The background, where a timer waits, and another surface.
+    phone.tap(20., 300.);
+    let wait = exact_ohos_next_frame(phone.session());
+    check((0. ..=100.).contains(&wait), "timer")?;
     if seed != Some(Seed::StaysInFront) {
         exact_ohos_foreground(phone.session(), false);
     }
     phone.tap(20., 100.);
     check(phone.frame() == 0, "background")?;
+    check(exact_ohos_next_frame(phone.session()) == -1., "background")?;
+    if seed != Some(Seed::TimerForgotten) {
+        std::thread::sleep(Duration::from_secs_f64(wait / 1000.));
+    }
+    check(phone.frame() == 0, "background")?;
     exact_ohos_foreground(phone.session(), true);
-    check(phone.frame() == 1, "foreground")?;
+    check(exact_ohos_next_frame(phone.session()) == 0., "timer")?;
+    check(phone.frame() == 1 && phone.at(5, 330) == GREEN, "timer")?;
+    check(exact_ohos_next_frame(phone.session()) == -1., "timer")?;
     let scale = if seed == Some(Seed::OldScale) {
         SCALE
     } else {
@@ -381,6 +404,7 @@ fn seeded_an_app_is_used_through_the_boundary() {
         (Seed::NoScript, "script"),
         (Seed::AlertDrawn, "alert drawn once"),
         (Seed::StaysInFront, "background"),
+        (Seed::TimerForgotten, "timer"),
         (Seed::OldScale, "resize"),
     ];
     for (seed, step) in seeds {
@@ -401,6 +425,11 @@ fn seeded_a_session_says_why_it_stopped() {
     assert_eq!(phone.frame(), -1);
     assert!(phone.error().unwrap().ends_with("cannot hold the picture"));
     assert_eq!(phone.frame(), -1, "it does not go on");
+
+    let mut phone = Phone::open(&plan, &script, None);
+    let (pixels, length) = (phone.pixels.as_mut_ptr(), phone.pixels.len());
+    let drew = unsafe { exact_ohos_frame(phone.session(), pixels, length, usize::MAX) };
+    assert_eq!(drew, -1, "no buffer has rows so far apart");
 
     // A worker can answer after the session has closed.
     let mut phone = Phone::open(&plan, &script, None);

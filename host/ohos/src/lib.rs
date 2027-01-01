@@ -253,7 +253,9 @@ impl App {
         painted.frame.materialize();
         let frame = &painted.frame;
         let row = frame.width as usize * 4;
-        if stride < row || pixels.len() < stride * (frame.height as usize - 1) + row {
+        let needed = stride.checked_mul(frame.height as usize - 1);
+        let needed = needed.and_then(|above| above.checked_add(row));
+        if stride < row || needed.is_none_or(|needed| pixels.len() < needed) {
             return Err(format!("{} bytes cannot hold the picture", pixels.len()));
         }
         let rows = frame.pixels.chunks_exact(frame.width as usize);

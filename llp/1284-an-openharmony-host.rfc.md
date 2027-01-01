@@ -10,7 +10,7 @@
 
 | Id | Statement | Check | Status |
 |---|---|---|---|
-| `1284/boundary` | A shell uses an app through the C boundary alone: picture, fonts, touch, typing, script, alert, sheet, back, background and resize (D2). | `cargo test -p exact-ohos --test boundary seeded_an_app_is_used_through_the_boundary` | holds |
+| `1284/boundary` | A shell uses an app through the C boundary alone: picture, fonts, touch, typing, script, timer, alert, sheet, back, background and resize (D2). | `cargo test -p exact-ohos --test boundary seeded_an_app_is_used_through_the_boundary` | holds |
 | `1284/reason` | A session that cannot go on says why and ignores later calls (D2). | `cargo test -p exact-ohos --test boundary seeded_a_session_says_why_it_stopped` | holds |
 | `1284/link` | The library links for `aarch64-unknown-linux-ohos` with the pinned SDK and needs only the system's `libc.so` (D3). | `sh host/ohos/check.sh` | holds |
 
