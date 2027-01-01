@@ -212,9 +212,11 @@ impl Canvas {
             target: HostTime(began.checked_add(period).ok_or("clock overflow")?),
             period,
         };
-        // A cold driver may compile the garden pipelines synchronously
-        // during the first submit. Later frames only wait for completion.
-        let seconds = if self.serial == 0 { 30 } else { 5 };
+        // A cold driver may compile pipelines synchronously during the first
+        // submit, and again when a loaded model is first drawn. Other frames
+        // only wait for completion.
+        let compiles = self.serial == 0 || cfg!(feature = "preview");
+        let seconds = if compiles { 30 } else { 5 };
         let deadline = Instant::now() + Duration::from_secs(seconds);
         let picture = loop {
             let answer = self

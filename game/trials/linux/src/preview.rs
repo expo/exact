@@ -87,12 +87,38 @@ impl Places {
 mod files;
 
 #[cfg(test)]
+#[path = "../../../asset-bake/tests/common/encode.rs"]
+#[allow(dead_code)]
+mod encode;
+
+#[cfg(test)]
 mod tests {
     use super::*;
 
     fn convert(glb: &[u8]) -> Vec<u8> {
         let model = exact_game_glb::convert(glb, "triangle.glb", 60, &Default::default());
         model.unwrap().bundle().unwrap()
+    }
+
+    /// A triangle with a picture that takes several frames to reach the device.
+    fn painted() -> Vec<u8> {
+        let texels: Vec<u8> = (0..1u32 << 20)
+            .flat_map(|i| [i as u8, (i >> 8) as u8, 90, 255])
+            .collect();
+        let png = encode::rgba_png(1024, 1024, &texels);
+        let (json, mut bin) = files::split(&files::textured("", true));
+        let view = format!(
+            r#""byteLength":24}},{{"buffer":0,"byteOffset":{},"byteLength":{}}}]"#,
+            bin.len(),
+            png.len()
+        );
+        bin.extend(png);
+        let whole = format!(r#""byteLength":{}"#, bin.len());
+        let json = json
+            .replace(r#""byteLength":116"#, &whole)
+            .replace(r#""byteLength":24}]"#, &view)
+            .replace(r#""uri":"""#, r#""bufferView":5,"mimeType":"image/png""#);
+        files::glb(&json, bin)
     }
 
     fn answered(canvas: &mut Canvas, now: &mut u64) -> (u64, Answer, String) {
@@ -149,5 +175,41 @@ mod tests {
         let (answer, cleared) = send(&mut canvas, 6, "stage", None);
         assert_eq!(answer, (6, Answer::Cleared, String::new()));
         assert_eq!(cleared, empty);
+    }
+
+    #[test]
+    #[ignore = "requires the baked Vulkan bundle and a device"]
+    fn each_frame_takes_a_request_while_an_earlier_model_loads() {
+        const PERIOD: u64 = 16_666_667;
+        let bundle = std::fs::read(std::env::var("EXACT_LINUX_WORLD").unwrap()).unwrap();
+        let digest = std::env::var("EXACT_LINUX_SHA").unwrap();
+        let mut canvas = Canvas::preview(&bundle, &digest).unwrap();
+        let model = convert(&painted());
+        let mut answers = [None; 12];
+        let mut frames = 0;
+        while answers.contains(&None) {
+            assert!(frames < 120, "{answers:?}");
+            let places = canvas.places.as_mut().unwrap();
+            if frames < answers.len() {
+                let bytes = (frames % 3 != 2 || frames == 11).then_some(model.as_slice());
+                places.send(frames as u64, "stage", bytes).unwrap();
+            }
+            canvas
+                .draw([96, 64], frames as u64 * PERIOD, PERIOD)
+                .unwrap();
+            let places = canvas.places.as_mut().unwrap();
+            while let Some((id, answer)) = places.answer().unwrap() {
+                assert_eq!(answers[id as usize].replace(answer), None);
+            }
+            frames += 1;
+        }
+        for (id, answer) in answers.into_iter().enumerate() {
+            let expected = match id {
+                11 => Answer::Loaded,
+                2 | 5 | 8 => Answer::Cleared,
+                _ => Answer::Refused,
+            };
+            assert_eq!(answer, Some(expected), "request {id}");
+        }
     }
 }

@@ -116,10 +116,10 @@ impl Window {
     }
 
     fn frame(&mut self) {
-        let engine = &mut self.host.engine;
-        self.models.before_frame(engine, &mut self.game).unwrap();
+        let host = &mut self.host;
+        self.models.before_frame(host, &mut self.game).unwrap();
         self.game.draw();
-        self.models.after_frame(engine, &mut self.game).unwrap();
+        self.models.after_frame(host, &mut self.game).unwrap();
         self.host.settle().unwrap();
         self.host.frame().unwrap();
     }
@@ -228,6 +228,29 @@ fn a_closed_window_stops_its_downloads() {
     let stop = window.models.active[0]._stop.0.clone();
     drop(window);
     assert!(stop.load(Ordering::Relaxed));
+}
+
+#[test]
+fn an_address_names_a_server_and_no_account() {
+    for url in ["https://example.org/fox.model", "https://[::1]:8443/fox"] {
+        assert_eq!(refused(url), None, "{url}");
+    }
+    for url in [
+        "http://example.org/fox",
+        "https://",
+        "https:///fox",
+        "https://:443/fox",
+        "https://exa mple.org/fox",
+        "fox.model",
+    ] {
+        assert_eq!(refused(url), Some(ADDRESS), "{url}");
+    }
+    for url in [
+        "https://fox:den@example.org/fox",
+        "https://fox@example.org/fox",
+    ] {
+        assert_eq!(refused(url), Some(ACCOUNT), "{url}");
+    }
 }
 
 /// Answer one request on this machine with `reply`.

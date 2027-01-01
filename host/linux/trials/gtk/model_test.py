@@ -10,7 +10,7 @@ import threading
 from pathlib import Path
 
 from Xlib import X, display
-from desktop_test import close, interaction, until
+from desktop_test import close, find, interaction, spi, until
 
 
 def triangle(clip=None):
@@ -139,14 +139,17 @@ def drive(app, connection, site, asked):
         send("type", "--delay", 1, f"{site}/{name}.model")
         click(get("Preview"))
 
+    def loaded():
+        # A cold driver compiles pipelines for the first moving and the first still model.
+        until(app, "Loaded", lambda: find(spi.Registry.getDesktop(0), "Loaded"), timeout=30)
+
     def gone(name):
-        from desktop_test import find, spi
         until(app, f"no {name}", lambda: find(spi.Registry.getDesktop(0), name) is None)
 
     get("Empty")
     until(app, "empty stage", lambda: lit() == 0)
     load("moving")
-    get("Loaded")
+    loaded()
     get("Walk, 1.00 s")
     shown = lit()
     assert shown > 500, shown
@@ -166,7 +169,7 @@ def drive(app, connection, site, asked):
     get("Loading…")
     until(app, "stalled request", lambda: "/stalled.model" in asked)
     load("still")
-    get("Loaded")
+    loaded()
     gone("Walk, 1.00 s")
     assert lit() == shown
 

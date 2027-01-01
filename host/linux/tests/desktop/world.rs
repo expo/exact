@@ -240,3 +240,26 @@ fn only_a_game_with_places_takes_a_model() {
     let (_, asks) = asking(r#"send answer = requestPermission("accelerometer", "world")"#);
     assert!(describe(&root, &asks, false).is_err());
 }
+
+#[test]
+fn only_a_game_with_places_links_an_http_client() {
+    let client = |game: &str| {
+        let output = std::process::Command::new(env!("CARGO"))
+            .current_dir(env!("CARGO_MANIFEST_DIR"))
+            .args(["tree", "--offline", "--locked", "--edges", "normal"])
+            .args(["--prefix", "none", "--format", "{p}", "--features", game])
+            .output()
+            .unwrap();
+        let text = String::from_utf8(output.stdout).unwrap();
+        assert!(
+            text.contains("gtk4 "),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        ["ureq ", "rustls "].map(|name| text.lines().any(|line| line.starts_with(name)))
+    };
+    assert_eq!(client("preview-trial"), [true, true]);
+    for game in ["world-trial", "swarm-trial", "plant-trial"] {
+        assert_eq!(client(game), [false, false], "{game}");
+    }
+}

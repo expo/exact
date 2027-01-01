@@ -73,19 +73,29 @@ impl Default for ModelRequests {
     }
 }
 
-fn secure(url: &str) -> bool {
-    url.parse::<ureq::http::Uri>()
-        .is_ok_and(|uri| uri.scheme_str() == Some("https") && uri.host().is_some())
+const ADDRESS: &str = "Use an HTTPS address for the model.";
+const ACCOUNT: &str = "Use an address without a user name or password for the model.";
+
+/// Why a download does not ask for `url`. As in a browser, an address carries no credentials.
+fn refused(url: &str) -> Option<&'static str> {
+    let uri = url.parse::<ureq::http::Uri>().ok();
+    let secure = uri.filter(|uri| uri.scheme_str() == Some("https"));
+    match secure.as_ref().and_then(|uri| uri.authority()) {
+        Some(server) if server.as_str().contains('@') => Some(ACCOUNT),
+        Some(server) if !server.host().is_empty() => None,
+        _ => Some(ADDRESS),
+    }
 }
 
 impl ModelRequests {
     /// Start what the page asked for, and give the game one request that is ready. Call it
     /// before each frame.
-    pub fn before_frame<const D: bool, const E: bool, const R: bool, const S: u32>(
+    pub fn before_frame(
         &mut self,
-        engine: &mut CoreEngine<D, E, R, S>,
+        host: &mut crate::Host,
         game: &mut impl Places,
     ) -> Result<(), String> {
+        let engine = &mut host.engine;
         while let Some(send) = engine.pop_model_send() {
             self.start(engine, send);
         }
@@ -109,11 +119,12 @@ impl ModelRequests {
 
     /// Answer the requests that the last frame finished. The caller settles the page afterwards,
     /// so the answer is shown together with that frame.
-    pub fn after_frame<const D: bool, const E: bool, const R: bool, const S: u32>(
+    pub fn after_frame(
         &mut self,
-        engine: &mut CoreEngine<D, E, R, S>,
+        host: &mut crate::Host,
         game: &mut impl Places,
     ) -> Result<(), String> {
+        let engine = &mut host.engine;
         while let Some((id, answer)) = game.answer()? {
             // A replaced request has its answer already.
             if let Some(at) = self.active.iter().position(|r| r.id == id) {
@@ -131,8 +142,8 @@ impl ModelRequests {
         let earlier = self.active.iter().position(|r| r.send.place == send.place);
         let refusal = if engine.model_target(&send).is_none() {
             Some("Show the game before changing a model.")
-        } else if send.url.as_deref().is_some_and(|url| !secure(url)) {
-            Some("Use an HTTPS address for the model.")
+        } else if let Some(why) = send.url.as_deref().and_then(refused) {
+            Some(why)
         } else if earlier.is_none() && self.active.len() == PLACES {
             Some("Wait for a model request to finish before starting another place.")
         } else if send.url.is_some() && Arc::strong_count(&self.threads) > THREADS {

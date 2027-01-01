@@ -4,6 +4,7 @@ mod app_code;
 mod drawing;
 mod images;
 mod live;
+mod models;
 mod package;
 mod programs;
 mod providers;
@@ -172,21 +173,6 @@ impl Product {
 
 const KEPT_REFUSAL: &str = "Name the sources of app.ts that use a secret in `dataActor` in app.json, or use app.ts without secrets in a Linux device collection.";
 
-/// Refuses a model call that no game of the window can answer (LLP 1183.007 L6).
-fn models(root: &Path, plan: &exact_plan::Plan) -> Result<(), String> {
-    exact_plan_analysis::arguments::model_call(plan, "linux", |call, canvas| {
-        let manifest = contract::Manifest::read(root)?;
-        let game = serde_json::from_value::<api::World>(manifest.json["worlds"][canvas].clone());
-        if game.is_ok_and(|game| game.descriptor().models) {
-            return Ok(());
-        }
-        Err(format!(
-            "{call} needs a Linux game with places for models. Name \"exact-game-animated-preview\" as worlds.{canvas} in app.json, or leave {call} out of the Linux entry."
-        ))
-    })
-    .map(drop)
-}
-
 fn collection(
     map: &contract::SourceMap,
     bytes: Vec<u8>,
@@ -208,7 +194,7 @@ fn collection(
         ).into());
     }
     let root = map.compiled_app_root();
-    models(root, plan.plan())?;
+    models::check(root, plan.plan())?;
     let app_code = stage::check_app_code(root, exact_library_build::Host::Linux, plan.plan())?;
     let actor = actor::sources(root, plan.plan())?;
     let used_code = app_code.as_ref().filter(|c| c.used);
@@ -361,7 +347,7 @@ pub(super) fn check(
         exact_library_build::Host::Linux,
         plan,
     )?;
-    models(map.compiled_app_root(), plan)?;
+    models::check(map.compiled_app_root(), plan)?;
     if let Some(setting) = updates::setting(map.compiled_app_root(), plan)? {
         let (app, _) = setting.prepare(map, plan, None)?;
         draws(map.compiled_app_root(), &app)?;
@@ -695,6 +681,7 @@ fn compiled(
         contract::PortCompiled::Ordinary(mut plan, map) => {
             select_scroll_views(&map, &mut plan);
             stage::check_app_code(root, exact_library_build::Host::Linux, &plan)?;
+            models::check(root, &plan)?;
             if let Some(setting) = updates::setting(root, &plan)? {
                 if release.is_none() {
                     return Err("Use exact build linux --release for an update-enabled app. Use a test channel for rehearsal.".into());
