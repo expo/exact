@@ -163,6 +163,9 @@ fn compile_path_lowered(
     let (loaded, mut sources) =
         sources::load_partial_with_sources(cx, path, src, &app_root, &mut refused);
     if let PathMode::Check(checked) = &mut mode {
+        if let Some(edits) = &mut cx.signatures {
+            edits.capture(&sources);
+        }
         checked.texts.extend(
             sources
                 .paths()
@@ -698,19 +701,19 @@ fn compile_file_as_shared<'a>(
                     contract_lower::tags::style,
                     strings,
                 )
-            } else if let Some(out) = holes_out {
+            } else {
                 let (res, holes) = contract_types::check_all_with_holes(
                     file,
                     mapped,
                     contract_lower::tags::style,
                     strings,
                 );
-                for (sp, info) in holes {
-                    out.insert((sp.source_id, sp.line, sp.col, sp.end_col), info);
+                if let Some(out) = holes_out {
+                    for (sp, info) in holes {
+                        out.insert((sp.source_id, sp.line, sp.col, sp.end_col), info);
+                    }
                 }
                 res
-            } else {
-                contract_types::check_all(file, mapped, contract_lower::tags::style, strings)
             };
             let fresh = fresh_result.map_err(|all| {
                 // Reused types where checking again refuses: stale.
@@ -732,6 +735,10 @@ fn compile_file_as_shared<'a>(
             fresh
         }
     };
+    if let Some(edits) = &mut cx.signatures {
+        edits.annotations =
+            contract_lower::action_annotations(file, &checked.types, &checked.expanded);
+    }
     if let Some(selected) = &mut cx.selected {
         declare_inferred_types(selected, &checked);
         if let Some(ready) = cx.selected_ready.take() {

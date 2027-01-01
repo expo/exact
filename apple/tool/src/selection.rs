@@ -391,6 +391,7 @@ pub fn shared_native_hints(plan: &Plan) -> bool {
         || exact_core_plan::share_results_required(plan)
         || exact_core_plan::native_tables::editor_find(plan)
         || exact_core_plan::native_tables::hint_size(plan)
+        || exact_core_plan::native_tables::hint_choices(plan)
         || field_insets(plan)
         || markdown_labels(plan)
         || field_selection(plan)
@@ -1111,8 +1112,8 @@ pub use access::{
 };
 mod keys;
 pub(crate) use keys::{
-    canvas_keyboard, custom_controls, key_box, key_canvas, keyboard_controls, separator_base,
-    separator_keys, window_keys,
+    canvas_keyboard, control_events, custom_controls, key_box, key_canvas, keyboard_controls,
+    separator_base, separator_keys, window_keys,
 };
 
 fn appearance_none(plan: &Plan, node: &NodesRow) -> bool {

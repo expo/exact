@@ -322,9 +322,29 @@ component App:
         text label
 ```
 
-Each child is one version. Write the widest first, and put the parts of one version in a `row` or `column`. A version fits when its natural width, the width at which nothing in it wraps, is at most the width that the box has inside its padding. A text that may wrap therefore counts with its longest line. A percentage in the width, margin or padding of a version adds nothing to its natural width.
+Each child is one version. Put your preferred version first. With `"horizontal"`, a version fits when its natural width, including margins, is at most the width inside the box's padding. Text counts with its longest unwrapped line. A percentage in the width, margin or padding of a version adds nothing to its natural width.
 
-- The choice is part of layout. It is made again when the box, a text, a font or the reader's text size changes, and no frame shows two versions. A version is never chosen by its height.
+Use `-exact-view-that-fits="vertical"` to choose by height. In this panel the button keeps its place and its focus. The picture appears only when the message fits below it.
+
+```contract
+component App:
+  state message = "We need your permission to continue. Check the settings on this device."
+  action next:
+    message = "Thanks for checking."
+  view:
+    column height=240:
+      view -exact-view-that-fits="vertical" flex=1 min-height=0:
+        column gap=8:
+          image "symbol:star" alt="" width=64 height=64
+          text message
+        scroll:
+          text message
+      button "Continue" press=next
+```
+
+The box gets the space left after the button. Exact wraps each version at the available width and compares its height, including margins, with the height inside the box's padding. A `scroll` directly inside a vertical box fills that space unless you give the scroll a height or maximum height. Give the box a height or use `flex=1 min-height=0` in a column with a height limit. Without a height constraint the box can grow with its first version.
+
+- The choice is part of layout. It is made again when the box, a text, a font or the reader's text size changes, and no frame shows two versions.
 - Only the version on screen is drawn, takes presses and focus, and is read by a screen reader. If the focus is in a version that goes away, it is lost.
 - All versions stay mounted, so a counter, a typed text or a request in one keeps its state while another is on screen. This differs from `if`, which starts anew. Keep state that two versions share in the component around them.
 - The box is as wide as an empty `view` would be: in a column or a `view` it fills the line. Where a box takes its width from its contents, as in a `row`, that is the width of the first version. It gets narrower if there is less room, and it never follows the choice.
@@ -357,6 +377,19 @@ A text that wraps shrinks until three things hold:
 - No word is wider than the box, unless `overflow-wrap` lets a word break.
 
 A text that is still too large at the limit is cut off there. The `text` elements inside a paragraph shrink by the same share as the paragraph. iOS, macOS and Linux refuse `markup` and images in it. The size follows the words, the box and the reader's text size.
+
+To scroll through the rest, give the `scroll` a height and the text the same `min-height` in points. A positive minimum in points gives `text-fit` a target. The text can grow past it. Leave off `height`, `max-height` and `line-clamp` on the text.
+
+```contract
+component App:
+  state panel = 96
+  state words = "A long flashcard sentence that wraps across lines and should shrink to fit\nLast line"
+  view:
+    scroll height=panel:
+      text words white-space="pre-wrap" font-size=24 min-height=panel flex-shrink=0 text-fit="shrink 75%" user-select="text"
+```
+
+Here the text shrinks from 24 to 18 points. If the lines still need more than 96 points, `flex-shrink=0` keeps the paragraph at its full height so you can scroll to the last line. Widen the window and the same paragraph fits again at a larger size.
 
 The host measures a text that wraps 15 to 35 times to find its size, and again only when one of these changes. In a virtualized list, that happens for the rows near the screen.
 
@@ -807,7 +840,7 @@ A part block styles a piece of an element that has no element of its own. Write 
 
 | Part | On | Rows |
 | --- | --- | --- |
-| `::placeholder` | A text field, not `input type="color"` | `color`, and `font-size` on the web, iOS, macOS and Android |
+| `::placeholder` | A text field, not `input type="color"` | `color`, and `font-size` on the web, iOS, macOS, Linux and Android |
 | `::selection` | Text | `color`, `background-color` |
 | `::slider-track`, `::slider-fill` | `input type="range"` | `background-color`, and the track's `height` |
 | `::slider-thumb` | `input type="range"` | `width`, `background-color`, `box-shadow`, and a `transition` of `box-shadow`. `:hover::slider-thumb` and `:active::slider-thumb` take `box-shadow`. |
@@ -836,7 +869,7 @@ A placeholder colour can follow state, such as `color=(invalid ? "#bc002d" : "#6
 
 This app passes `exact check` on the web, iOS, Android and macOS. Linux refuses `::selection`.
 
-Give a search hint a fixed size while the entered text follows the reader’s body size. Here the hint stays at 16 points on iOS and macOS, 16dp on Android and 16px on the web. Clear the field to see the hint again. Omit the size to use the editor’s font size.
+Give a search hint a fixed size while the entered text follows the reader’s body size. Here the hint stays at 16 points on iOS and macOS, 16dp on Android and 16px on Linux and the web. Clear the field to see the hint again. Omit the size to use the editor’s font size.
 
 ```contract
 component App:
@@ -849,7 +882,7 @@ component App:
         font-size=16
 ```
 
-On iOS and macOS, use a whole number from 1 to 127 on a text input or a textarea. A one-line hint shares the entered text’s baseline. A textarea hint starts at the top of the text area and wraps at its own size. Leave out the hint size in a system search bar or a field with `field-sizing="content"`.
+On iOS, macOS and Linux, use a whole number from 1 to 127 on a text input or a textarea. A one-line hint shares the entered text’s baseline. A textarea hint starts at the top of the text area and wraps at its own size. Leave out the hint size in a system search bar or a field with `field-sizing="content"`.
 
 On Android, use the same range on text inputs and textareas with fixed bounds. Leave out the hint size on growing textareas and vertical inputs because the field measures its content in the editor’s font. Here the hint stays at 16dp when the reader changes the body size.
 
@@ -890,7 +923,7 @@ component App:
 
 | Part | Web | iOS | macOS | Android | Linux |
 | --- | --- | --- | --- | --- | --- |
-| `::placeholder` | Colour and size | Colour and fixed size | Colour and fixed size | Colour and fixed size | Colour |
+| `::placeholder` | Colour and size | Colour and fixed size | Colour and fixed size | Colour and fixed size | Colour and fixed size |
 | `::selection` | Yes | Not yet | Not yet | Not yet | Refused |
 | `::slider-*` | Yes | Not yet | Not yet | All but `box-shadow` and `transition` | Refused |
 | `::backdrop` | Yes | Painted panels | Panel previews | Yes | The colour |
@@ -1145,7 +1178,7 @@ On every host except Windows, each sample keeps its width and baseline while sta
 
 ### Keep a button as wide as its longest title
 
-Name the titles a button can show in `-exact-sizing-titles`. It takes a list of one-line strings, written or computed.
+Name the titles a native button can show in `-exact-sizing-titles`. It takes a list of one-line strings, written or computed.
 
 ```text
 button (revealed ? "Hide" : "Reveal character") press=toggle
@@ -1153,6 +1186,30 @@ button (revealed ? "Hide" : "Reveal character") press=toggle
 ```
 
 The button is as wide as the longest of these titles and its own, in its current font, style and control size. On iOS, macOS, Android and Windows its height comes from the tallest. On the web, every space in a named title counts. An authored `width` wins. On the web, iOS, macOS, Android and Windows, `text-align` places the shown title. VoiceOver, copy and Find read only the shown title. The button must show one `text`, itself or in an `if`. It can show one symbol beside the text, and the width holds the symbol and the `gap` you write once. The symbol has to stay the same: write the `image` outside every `if`, with one literal source. A Linux button already has one size for every title, and iOS sizes a button in a native bar itself. See the [exercise row](../../@main/contract/reference/docs/recipes/content-design.md#keep-the-next-button-in-place). If the button can take all the remaining space in a full-width row, use `flex=1 min-width=0`.
+
+For a custom button whose labels use different weights, put both labels in the same grid cell. Each contributes its width in its own font. Changing opacity keeps both in layout, so Next stays in place when playback starts or stops.
+
+```contract
+component App:
+  state playing = false
+  state french = false
+  derive play = french ? "Lire" : "Play"
+  derive pause = french ? "Mettre en pause" : "Pause"
+  action toggle:
+    playing = !playing
+  action translate:
+    french = !french
+  view:
+    row align-items="center":
+      button "Previous" disabled=true
+      button appearance="none" display="grid" padding=8 press=toggle aria-label=(playing ? pause : play):
+        text play grid-row=1 grid-column=1 text-align="center" opacity=(playing ? 0 : 1) aria-hidden=true
+        text pause grid-row=1 grid-column=1 text-align="center" font-weight=700 opacity=(playing ? 1 : 0) aria-hidden=true
+      button "Next" disabled=true
+      button "Translate" press=translate
+```
+
+Press Translate to size the cell for the French labels. The button has one hit target. Its `aria-label` names the current action, and `aria-hidden=true` keeps both text nodes out of the accessibility tree.
 
 ## Icons and symbols
 

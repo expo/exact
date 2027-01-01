@@ -79,6 +79,9 @@ pub(super) fn target_flags(plan: &CoreArchivePlan) -> Vec<&'static str> {
     catalogue_flags(&mut flags, &plan.catalogue, plan.images);
     let markdown = plan.appkit_host && flags.contains(&"exact_native");
     flags.extend(core_product::plan_cfgs(plan));
+    if plan.app_code {
+        flags.extend(plan.app_services.cfgs().flat_map(|name| ["--cfg", name]));
+    }
     flags.extend(cfgs([
         (
             !(plan.system_spacing || plan.development),
@@ -101,20 +104,6 @@ pub(super) fn target_flags(plan: &CoreArchivePlan) -> Vec<&'static str> {
         (plan.interest, "exact_invokers"),
         (plan.app_code, "exact_app_library"),
         (plan.app_code && plan.app_http, "exact_app_http"),
-        (
-            plan.app_code && plan.app_services.timers,
-            "exact_app_timers",
-        ),
-        (plan.app_code && plan.app_services.life, "exact_app_life"),
-        (
-            plan.app_code && plan.app_services.secrets,
-            "exact_app_library_secrets",
-        ),
-        (plan.app_code && plan.app_services.files, "exact_app_files"),
-        (
-            plan.app_code && plan.app_services.background,
-            "exact_app_background",
-        ),
     ]));
     flags
 }
@@ -293,6 +282,7 @@ pub(super) fn account_archive<'a>(
         app_socket: hooks.app_socket,
         app_code: hooks.app_code,
         app_http: hooks.app_http,
+        app_services: hooks.app_services,
         restoration_state: hooks.state_only_scene,
         catalogue,
         archive,
@@ -309,6 +299,7 @@ pub(super) fn account_archive<'a>(
         accessibility_actions: hooks.accessibility_actions,
         access_focus: hooks.access_focus,
         focus_pairs: hooks.focus_pairs,
+        control_events: hooks.control_events,
         access_disabled: hooks.access_disabled,
         link_moves: hooks.link_moves,
         drag_results: hooks.drag_results,
@@ -369,7 +360,8 @@ pub(super) fn command(
         || hooks.context_events
         || hooks.hover_pointer
         || hooks.pointer_events
-        || hooks.access_focus;
+        || hooks.access_focus
+        || hooks.control_events;
     // Native controls also carry typography, including the line height for system gaps.
     let supported = (!needs_native || flags.contains(&"exact_native"))
         && (!(selected.system_spacing || selected.text_language || selected.text_line_ink)
@@ -472,6 +464,11 @@ pub(super) fn command(
         (hooks.access_focus, "-access-focus", "exact_access_focus"),
         (hooks.focus_pairs, "-focus-pairs", "exact_focus_pairs"),
         (
+            hooks.control_events,
+            "-control-events",
+            "exact_control_events",
+        ),
+        (
             hooks.access_disabled,
             "-access-disabled",
             "exact_access_disabled",
@@ -541,37 +538,17 @@ pub(super) fn command(
             "-app-http",
             "exact_app_http",
         ),
-        (
-            hooks.app_code && hooks.app_services.timers,
-            "-app-timers",
-            "exact_app_timers",
-        ),
-        (
-            hooks.app_code && hooks.app_services.life,
-            "-app-life",
-            "exact_app_life",
-        ),
-        (
-            hooks.app_code && hooks.app_services.secrets,
-            "-app-secrets",
-            "exact_app_library_secrets",
-        ),
-        (
-            hooks.app_code && hooks.app_services.files,
-            "-app-files",
-            "exact_app_files",
-        ),
-        (
-            hooks.app_code && hooks.app_services.background,
-            "-app-bg",
-            "exact_app_background",
-        ),
         (selected.list_primary, "-list-primary", "exact_list_primary"),
     ] {
         if needed {
             directory.as_mut_os_string().push(suffix);
             flags.extend(["--cfg", flag]);
         }
+    }
+    if hooks.app_code {
+        let suffix = hooks.app_services.folder_suffix();
+        directory.as_mut_os_string().push(suffix);
+        flags.extend(hooks.app_services.cfgs().flat_map(|name| ["--cfg", name]));
     }
     if selected.system_spacing {
         directory.as_mut_os_string().push("-spacing");

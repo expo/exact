@@ -406,6 +406,7 @@ impl swift_hooks::SwiftHooks {
 
     pub(super) fn reads_input_rows(&self) -> bool {
         self.press_detail
+            || self.control_events
             || self.alerts
             || self.hrefs
             || self.file_drops
@@ -927,6 +928,7 @@ pub(super) struct SwiftFlags {
 }
 
 pub(super) struct SwiftLinkInputs<'a> {
+    pub staged: &'a extensions::Staged,
     pub share_code: Option<&'a share_target::ShareCode>,
     pub shared_host: bool,
     pub app: &'a str,

@@ -5,6 +5,7 @@ pub(super) fn link(
     mut action: BuildAction<'_>,
 ) -> Result<Option<Product>> {
     let BuildInputs {
+        products,
         options,
         app,
         source,
@@ -431,10 +432,10 @@ pub(super) fn link(
         hooks.shaders = has_shader(&plan);
         hooks.surface_events =
             hooks.surfaces && (reloadable || hooks.canvas_capture || hears_surfaces(&plan));
-        sources.swift(
-            hooks.focus_pairs && hooks.field && origin.is_none(),
-            "focus/FocusPairs",
-        );
+        let observe_fields = origin.is_none() || hooks.control_events;
+        if observe_fields {
+            hooks.link_focus_pairs(&mut sources, key_surface);
+        }
         let mut delivery_header = String::new();
         let secrets =
             own.config.app_secrets || origin.as_ref().is_some_and(|app| app.account_secrets);
@@ -449,8 +450,8 @@ pub(super) fn link(
         let other_input = captured_inputs::add_event_sources(
             &mut sources,
             &plan,
-            hooks.field && origin.is_none(),
-            reloadable || canvas_field_events,
+            hooks.field && observe_fields,
+            reloadable || canvas_field_events || hooks.control_events,
             hooks.needs_native_input()
                 || own.config.uikit.title_editor
                 || own.config.list_selection
@@ -856,7 +857,7 @@ pub(super) fn link(
             own.config.hover_look,
             own.config.focus_look,
             companion,
-            hooks.scene_content,
+            &hooks,
             &mut sources,
             &mut header,
             &mut registry,
@@ -1430,8 +1431,10 @@ pub(super) fn link(
     let packages = keeps
         .then(|| linked::packages(&mut own.packages, app_dir, &out))
         .transpose()?;
+    let staged = extensions::package(&bundle, &products, simulator)?;
     let result = linked::compile_and_link(
         &swift_link::SwiftLinkInputs {
+            staged: &staged,
             share_code: share_code.as_ref(),
             flags,
             shared_host,

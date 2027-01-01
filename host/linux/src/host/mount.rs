@@ -187,6 +187,8 @@ impl<
             companion: TerminalCompanion::default(),
             sheet: None,
             menus: Default::default(),
+            #[cfg(feature = "popover-actions")]
+            popovers: Vec::new(),
             #[cfg(feature = "shortcut-menu")]
             shortcut: None,
             #[cfg(all(target_os = "linux", feature = "desktop"))]
@@ -225,7 +227,7 @@ impl<
             asks: Vec::new(),
             #[cfg(feature = "videos")]
             seeks: Vec::new(),
-            #[cfg(feature = "sounds")]
+            #[cfg(feature = "sound-turns")]
             sounds: Default::default(),
             #[cfg(all(feature = "desktop", feature = "web-links"))]
             links: Vec::new(),

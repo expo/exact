@@ -731,9 +731,17 @@ pub fn check_mac(
     app_dir: &Path,
     standalone: bool,
 ) -> Option<(&'static str, String)> {
-    let key = exact_core_plan::delivery_check_key(plan)?;
-    check_request(plan, key, "To use deliveryCheck() or checkStatus on macOS, add a signed delivery.json beside app.contract and build a standalone app.", || {
-        if standalone { configured(app_dir) } else { Ok(false) }
+    let (key, missing) = if exact_core_plan::calls_command(plan, exact_core_plan::MAC_RELAUNCH) {
+        ("command.relaunch", "To use relaunch() on macOS, add a signed delivery.json beside app.contract and build a standalone app.")
+    } else {
+        (exact_core_plan::delivery_check_key(plan)?, "To use deliveryCheck() or checkStatus on macOS, add a signed delivery.json beside app.contract and build a standalone app.")
+    };
+    check_request(plan, key, missing, || {
+        if standalone {
+            configured(app_dir)
+        } else {
+            Ok(false)
+        }
     })
 }
 
@@ -746,7 +754,10 @@ fn check_request(
     if exact_core_plan::any_command(plan, |name, n| {
         name == exact_core_plan::DELIVERY_CHECK && n != 0
     }) {
-        return Some((key, "Call deliveryCheck() without arguments. The installed delivery.json supplies the origin.".into()));
+        return Some((
+            exact_core_plan::DELIVERY_CHECK_KEY,
+            "Call deliveryCheck() without arguments. The installed delivery.json supplies the origin.".into(),
+        ));
     }
     match linked() {
         Ok(true) => None,
@@ -931,6 +942,7 @@ pub(super) struct AccountArchive<'a> {
     pub app_socket: bool,
     pub app_code: bool,
     pub app_http: bool,
+    pub app_services: exact_library_build::ServicesNeed,
     pub restoration_state: bool,
     pub catalogue: &'a str,
     pub archive: crate::selection::OriginArchive,
@@ -947,6 +959,7 @@ pub(super) struct AccountArchive<'a> {
     pub accessibility_actions: bool,
     pub access_focus: bool,
     pub focus_pairs: bool,
+    pub control_events: bool,
     pub access_disabled: bool,
     pub link_moves: bool,
     pub drag_results: bool,
@@ -1023,6 +1036,7 @@ fn archive_variant(
         (account.is_some_and(|a| a.pointer_titles), "-titles"),
         (account.is_some_and(|a| a.access_focus), "-access-focus"),
         (account.is_some_and(|a| a.focus_pairs), "-focus-pairs"),
+        (account.is_some_and(|a| a.control_events), "-control-events"),
         (account.is_some_and(|a| a.list_rotors), "-list-rotors"),
         (account.is_some_and(|a| a.combobox), "-combobox"),
         (account.is_some_and(|a| a.glass_unions), "-glass-unions"),
@@ -1165,6 +1179,9 @@ fn archive_variant(
     if account.is_some_and(|a| a.app_socket) {
         name.push_str("-socket");
     }
+    if let Some(account) = account.filter(|a| a.app_code) {
+        name.push_str(&account.app_services.folder_suffix());
+    }
     let actor = account
         .filter(|a| !a.origin.account_actor.is_empty())
         .map(|a| a.origin.account_actor.join("\n"));
@@ -1208,6 +1225,7 @@ fn archive_variant(
             (account.accessibility_actions, "exact_accessibility_actions"),
             (account.access_focus, "exact_access_focus"),
             (account.focus_pairs, "exact_focus_pairs"),
+            (account.control_events, "exact_control_events"),
             (account.access_disabled, "exact_access_disabled"),
             (account.link_moves, "exact_link_drags"),
             (account.drag_results, "exact_drag_results"),
@@ -1273,6 +1291,9 @@ fn archive_variant(
             (account.app_code, "exact_app_library"),
             (account.app_code && account.app_http, "exact_app_http"),
         ]));
+        if account.app_code {
+            flags.extend(account.app_services.cfgs().flat_map(|name| ["--cfg", name]));
+        }
         let clipboard = app.account_clipboard;
         for feature in selected([
             (clipboard, "exact-apple-session/clipboard-writer"),
