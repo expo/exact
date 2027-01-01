@@ -396,3 +396,46 @@ test('an embedded module that has ended leaves no listener', async () => {
     await page.context().close();
   }
 }, 60000);
+
+test('vertical fits the wrapped message above the focused button', () => open('vertical', `component App:
+  state large = false
+  state message = "We need your permission to continue. Check the settings on this device."
+  action resize:
+    large = !large
+  view:
+    column height="100dvh":
+      view -exact-view-that-fits="vertical" flex=1 min-height=0 testId="box" padding=5 box-sizing="border-box":
+        column gap=8 testId="full":
+          view width=64 height=64
+          text message font-size=(large ? 32 : 16) testId="label"
+        scroll testId="short":
+          text message font-size=(large ? 32 : 16)
+      button "Continue" height=40 press=resize testId="next"
+`, [], async page => {
+  const button = page.getByTestId('next');
+  await button.focus();
+  const check = async (width, height, version) => {
+    await page.setViewportSize({ width, height });
+    await frames(page);
+    expect(await shown(page, 'full', 'short'), `${width} × ${height}`).toEqual([version]);
+    expect(await button.evaluate(node => node === document.activeElement)).toBe(true);
+  };
+  await check(280, 500, 'full');
+  const natural = await page.getByTestId('full').evaluate(node => Math.ceil(node.getBoundingClientRect().height));
+  const fits = natural + 10 + 40;
+  await check(280, fits, 'full');
+  await check(280, fits - 1, 'short');
+  await check(160, fits, 'short');
+  await check(280, fits, 'full');
+  await button.press('Enter');
+  await check(280, fits, 'short');
+  await check(280, 90, 'short');
+  const port = await page.getByTestId('short').evaluate(node => {
+    node.scrollTop = 10;
+    return [node.clientHeight, node.scrollTop];
+  });
+  expect(port).toEqual([40, 10]);
+  await button.press('Enter');
+  await check(280, fits, 'full');
+  expect(await page.evaluate(() => [window.wrong, window.changes])).toEqual([[], 4]);
+}), 60000);

@@ -97,7 +97,8 @@ pub(crate) fn check_collection(
 }
 
 /// The parents of a node: one, or for a component's `children` one at each place that
-/// draws them. Bit `2 * bounded column + stacks` is set for each kind of parent.
+/// draws them. Bits 0 to 3 encode `2 * bounded column + stacks`. Bit 4 is a
+/// box that offers its height to one version at a time.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) struct Parents(u8);
 
@@ -107,11 +108,12 @@ impl Parents {
     const NONE: Self = Self(0);
     /// A box that a computed value sizes.
     const COMPUTED: Self = Self(1 << 2);
+    const VERTICAL: Self = Self(1 << 4);
 
     fn each(self) -> impl Iterator<Item = (bool, bool)> {
-        (0..4u8)
+        (0..5u8)
             .filter(move |kind| self.0 >> kind & 1 == 1)
-            .map(|kind| (kind & 2 != 0, kind & 1 != 0))
+            .map(|kind| (kind & 2 != 0, kind & 1 != 0 || kind == 4))
     }
 
     fn and(self, other: Self) -> Self {
@@ -120,12 +122,42 @@ impl Parents {
 
     /// The element itself as a parent, at each place where it is drawn.
     pub(crate) fn inside(self, tag: &str, fixed: &[(StyleId, &str)], attrs: &[Attr]) -> Self {
+        let fits = attrs.iter().rfind(|a| a.name == "-exact-view-that-fits");
+        if fits.is_some_and(|a| is_keyword(&a.value, "vertical"))
+            && (flex_bounds(attrs)
+                || attrs
+                    .iter()
+                    .rfind(|a| a.name == "height")
+                    .is_some_and(|a| limits_height(&a.value)))
+        {
+            return Self::VERTICAL;
+        }
         let stacks = u8::from(stacks(tag, fixed, attrs));
         self.each().fold(Self::NONE, |all, (bounded, _)| {
             all.and(Self(
                 1 << (2 * u8::from(bounded_column(tag, attrs, bounded)) + stacks),
             ))
         })
+    }
+
+    /// A scroll that is itself a version takes the space left for the message (LLP 1186.009).
+    pub(crate) fn scroll_version(self, tag: &str, attrs: &[Attr], span: Span) -> Option<Vec<Attr>> {
+        if tag != "scroll"
+            || self != Self::VERTICAL
+            || attrs
+                .iter()
+                .any(|a| matches!(a.name.as_str(), "height" | "max-height"))
+        {
+            return None;
+        }
+        let mut attrs = attrs.to_vec();
+        attrs.push(Attr {
+            name: "height".into(),
+            value: Expr::Str("100%".into(), span),
+            span,
+            written: crate::IMPLIED,
+        });
+        Some(attrs)
     }
 }
 
