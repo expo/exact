@@ -277,8 +277,8 @@ pub fn check_pictures(
 #[derive(Default)]
 struct Pictures {
     names: std::collections::BTreeSet<String>,
-    computed: bool,
-    computed_tab: bool,
+    prefixes: std::collections::BTreeSet<String>,
+    tab_prefixes: std::collections::BTreeSet<String>,
 }
 
 fn picture_path(source: &str) -> String {
@@ -289,21 +289,27 @@ fn picture_path(source: &str) -> String {
         .join("/")
 }
 
-fn local_prefix(start: &str) -> bool {
-    "assets/".starts_with(start) || start.starts_with("assets/")
+fn add_prefix(prefixes: &mut std::collections::BTreeSet<String>, start: &str) {
+    if "assets/".starts_with(start) || start.starts_with("assets/") {
+        prefixes.insert(start.to_owned());
+    }
 }
 
 fn page_pictures(plan: &exact_plan::Plan) -> Pictures {
     let mut pictures = Pictures::default();
     for node in plan.nodes.iter() {
         for binding in exact_core_plan::node_bindings(plan, &node) {
-            pictures.computed |= contract::visit_image_source(
-                plan,
-                binding,
-                node.arm,
-                |s| pictures.add(&picture_path(s)),
-                |start| local_prefix(&picture_path(start)),
-            );
+            contract::visit_image_source(plan, binding, node.arm, |s, prefix| {
+                let mut path = picture_path(s);
+                if prefix {
+                    if s.ends_with('/') && !path.is_empty() {
+                        path.push('/');
+                    }
+                    add_prefix(&mut pictures.prefixes, &path);
+                } else {
+                    pictures.add(&path);
+                }
+            });
         }
     }
     pictures
@@ -313,17 +319,14 @@ fn icon_pictures(plan: &exact_plan::Plan) -> Pictures {
     use exact_core_plan::native_tables::bundled_tab_icon;
     let mut pictures = Pictures::default();
     selection::visit_menu_pictures(plan, |binding, arm| {
-        pictures.computed |= contract::visit_image_source(
-            plan,
-            binding,
-            arm,
-            |s| {
-                if !s.contains(['%', '\\']) && !s.split('/').any(|part| matches!(part, "" | ".")) {
-                    pictures.add(s);
-                }
-            },
-            local_prefix,
-        );
+        contract::visit_image_source(plan, binding, arm, |s, prefix| {
+            if prefix {
+                add_prefix(&mut pictures.prefixes, s);
+            } else if !s.contains(['%', '\\']) && !s.split('/').any(|part| matches!(part, "" | "."))
+            {
+                pictures.add(s);
+            }
+        });
     });
     let mut cache = exact_core_plan::ComponentCache::default();
     let mounts: exact_core_plan::Mounts = exact_core_plan::Mounts::new(plan, &mut cache);
@@ -331,17 +334,13 @@ fn icon_pictures(plan: &exact_plan::Plan) -> Pictures {
         if let Some(path) = source {
             pictures.add(path);
         } else {
-            pictures.computed_tab |= contract::visit_image_source(
-                plan,
-                binding,
-                arm,
-                |s| {
-                    if bundled_tab_icon(s) {
-                        pictures.add(s);
-                    }
-                },
-                local_prefix,
-            );
+            contract::visit_image_source(plan, binding, arm, |s, prefix| {
+                if prefix {
+                    add_prefix(&mut pictures.tab_prefixes, s);
+                } else if bundled_tab_icon(s) {
+                    pictures.add(s);
+                }
+            });
         }
     });
     pictures
@@ -361,7 +360,7 @@ impl Pictures {
     }
 
     fn needed(&self) -> bool {
-        self.computed || self.computed_tab || !self.names.is_empty()
+        !self.prefixes.is_empty() || !self.tab_prefixes.is_empty() || !self.names.is_empty()
     }
 
     fn selects<E>(
@@ -369,9 +368,11 @@ impl Pictures {
         name: &str,
         prefix: impl FnOnce() -> std::result::Result<Vec<u8>, E>,
     ) -> std::result::Result<bool, E> {
+        let source = name.strip_prefix("ExactImages/").unwrap_or(name);
         Ok(self.names.contains(name)
-            || self.computed_tab && exact_core_plan::native_tables::bundled_tab_icon(name)
-            || self.computed
+            || self.tab_prefixes.iter().any(|p| name.starts_with(p))
+                && exact_core_plan::native_tables::bundled_tab_icon(name)
+            || self.prefixes.iter().any(|p| source.starts_with(p))
                 && (picture_name(name) || name.starts_with("assets/") && picture_bytes(&prefix()?)))
     }
 

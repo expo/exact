@@ -592,3 +592,25 @@ fn an_older_binary_names_the_picture_it_cannot_replace() {
     );
     assert!(!reason.contains("another.png"), "{reason}");
 }
+
+#[test]
+fn a_source_check_without_assets_needs_no_picture_reader() {
+    let (_, bootstrap) = ios_fixture();
+    let source = "component App:\n  view:\n    image \"assets/mark.png\" alt=\"\"\n";
+    let plan = contract::compile(source).unwrap().encode();
+    let raw = serde_json::to_vec(&release_record(&plan, &bootstrap, true)).unwrap();
+    let files = [
+        ("App.app/App", b"release".as_slice()),
+        ("App.app/delivery.json", &bootstrap),
+        ("app.contract", source.as_bytes()),
+        (
+            "assets/mark.png",
+            include_bytes!("../../../apple/tool/tests/navigation/panes/assets/mark.png"),
+        ),
+        ("linked-expressions.json", &raw),
+        ("App.app/hello.plan", &plan),
+    ];
+    let command = selected_build(&raw).replace("--ios-build", "exact push ios --check --against");
+    let out = run(&command, &files).0;
+    assert_eq!(out.verdict, Verdict::Pass, "{:?}", out.findings);
+}

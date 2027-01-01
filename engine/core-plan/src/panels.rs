@@ -118,7 +118,7 @@ fn tab_bars<const SELECT: u32>(
                 }
                 let (mut local, mut remote) = (false, false);
                 for b in node_bindings(p, &image).filter(|b| b.is_prop(PropId::ImageSource)) {
-                    mounts.visit_sources(id, b, image.arm, |binding, arm, word| {
+                    mounts.visit_sources(bar, id, b, image.arm, |binding, arm, word| {
                         icon(bar, binding, arm, word);
                         local |=
                             word.is_none_or(|s| s.starts_with("symbol:") || bundled_tab_icon(s));
@@ -179,6 +179,7 @@ impl<const SELECT: u32> crate::Mounts<'_, SELECT> {
     /// elsewhere has no say.
     fn visit_sources(
         &self,
+        bar: NodesId,
         tab: NodesId,
         binding: BindingsRow,
         arm: Option<ArmsId>,
@@ -209,14 +210,20 @@ impl<const SELECT: u32> crate::Mounts<'_, SELECT> {
                 if !seen.insert(id) {
                     continue;
                 }
+                // A call can supply the image in a tab or the tab in its bar.
+                let mut found = false;
                 for call in p.component_uses.iter().filter(|u| u.def == def) {
-                    if !self.nearest(call.parent, call.arm).contains(&tab) {
-                        continue;
+                    let parents = self.nearest(call.parent, call.arm);
+                    if parents.contains(&tab) || parents.contains(&bar) {
+                        found = true;
+                        match call.args.iter().nth(prop as usize) {
+                            Some(arg) => pending.push((p.arg(arg).expr, call.arm)),
+                            None => visit(binding, arm, None),
+                        }
                     }
-                    match call.args.iter().nth(prop as usize) {
-                        Some(arg) => pending.push((p.arg(arg).expr, call.arm)),
-                        None => visit(binding, arm, None),
-                    }
+                }
+                if !found {
+                    visit(binding, arm, None);
                 }
             }
         }

@@ -44,28 +44,27 @@ fn uses_source(plan: &Plan, include_media: bool, matches: fn(&str, Part) -> bool
     })
 }
 
-/// Visit the complete names in an image binding, including the icons of
-/// inline atoms. Return whether an open source could match the prefix test.
+/// Visit each complete name or literal prefix in an image binding, including
+/// the icons of inline atoms. An unknown source has the empty prefix.
 pub fn visit_image_source(
     plan: &Plan,
     binding: exact_plan::BindingsRow,
     arm: Option<ArmsId>,
-    mut name: impl FnMut(&str),
-    prefix: impl Fn(&str) -> bool,
-) -> bool {
-    source_matches(
+    mut visit: impl FnMut(&str, bool),
+) {
+    let unknown = source_matches(
         plan,
         binding,
         || arm,
         false,
         |text, part| {
-            if part == Part::Start {
-                return prefix(text);
-            }
-            name(text);
+            visit(text, part == Part::Start);
             false
         },
-    )
+    );
+    if unknown {
+        visit("", true);
+    }
 }
 
 fn source_matches(

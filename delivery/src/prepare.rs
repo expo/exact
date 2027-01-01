@@ -435,6 +435,51 @@ fn asset(dir: &Directory, m: &BundleManifest, name: &str) -> Result<Vec<u8>> {
     Ok(bytes)
 }
 
+/// The candidate build lists every reader it links. Check the plans against
+/// the readers the binary has, and sign exactly the list that passed.
+pub fn retain_picture_readers(
+    app: &DeliveryBootstrap,
+    listed: &mut std::collections::BTreeSet<String>,
+) -> bool {
+    let readers: &[&str] = match app.target.as_str() {
+        "ios-arm64" => &[IOS_PICTURES, IOS_RELEASE_ICONS],
+        MAC_TARGET => &[MAC_PICTURES],
+        _ => return false,
+    };
+    let mut changed = false;
+    for &reader in readers {
+        if !app.linked_capabilities.contains(reader) {
+            changed |= listed.remove(reader);
+        }
+    }
+    changed
+}
+
+/// A signed manifest must pass unchanged on the device. If the signer
+/// targeted another build, name the file that needs the missing reader.
+fn signed_candidate(
+    verified: &exact_trust::VerifiedOutcome,
+    bytes: &[u8],
+    app: &DeliveryBootstrap,
+    envelope: &crate::BinaryEnvelope,
+    candidate: &Path,
+    needs: PlanNeeds,
+) -> Result<(ReleaseId, BundleManifest)> {
+    match verify_head(verified, bytes, envelope) {
+        Err(Error::Envelope(why)) if why.starts_with("capability ") => {
+            let mut manifest: BundleManifest = serde_json::from_slice(bytes)?;
+            if retain_picture_readers(app, &mut manifest.linked_capabilities) {
+                let dir = blobs(candidate)?;
+                let files = (&dir, &manifest);
+                check_plan_needs(files, files, needs, None, None)?;
+                return Err(invalid(format!("{why}. Run exact push --check and sign its digest with the shipped delivery.json.")));
+            }
+            Err(Error::Envelope(why))
+        }
+        result => result,
+    }
+}
+
 /// With no destination, the candidate is an unsigned bundle manifest. Staging
 /// accepts a signed head and the digest of the earlier comparison.
 pub fn compare(
@@ -501,34 +546,31 @@ pub fn compare_with(
         .as_ref()
         .map(|_| serde_json::from_slice::<SignedUpdateMetadata>(&bytes))
         .transpose()?;
-    let manifest_bytes = signed
+    let adjusted;
+    let mut manifest_bytes = signed
         .as_ref()
         .map_or(&bytes[..], |m| m.manifest.as_bytes());
     let mut root = held_root(&verified)?;
     let (release, new) = if let Some(metadata) = &signed {
         let current = admit(&state, metadata, now)?;
-        let (release, manifest) = verify_head(&current, manifest_bytes, &config.envelope)?;
+        let (release, manifest) = signed_candidate(
+            &current,
+            manifest_bytes,
+            &app,
+            &config.envelope,
+            candidate,
+            needs,
+        )?;
         check_advance(id, &prior, &verified, release, metadata, now)?;
         root = held_root(&current)?;
         (Some(release), manifest)
     } else {
         let mut m: BundleManifest = serde_json::from_slice(manifest_bytes)?;
-        if let Err(error) = check_envelope(&m, &config.envelope) {
-            // The candidate build can list a picture reader the installed app lacks.
-            // Ask the plan which file needs it, without admitting the altered list.
-            if matches!(&error, Error::Envelope(why) if why.starts_with("capability ")) {
-                let mut missing = false;
-                for cap in [IOS_PICTURES, IOS_RELEASE_ICONS, MAC_PICTURES] {
-                    if !app.linked_capabilities.contains(cap) {
-                        missing |= m.linked_capabilities.remove(cap);
-                    }
-                }
-                if missing {
-                    check_plan_needs((&source, &old), (&blobs(candidate)?, &m), needs, None, None)?;
-                }
-            }
-            return Err(error);
+        if retain_picture_readers(&app, &mut m.linked_capabilities) {
+            adjusted = serde_json::to_vec(&m)?;
+            manifest_bytes = &adjusted;
         }
+        check_envelope(&m, &config.envelope)?;
         (None, m)
     };
     let src = blobs(candidate)?;

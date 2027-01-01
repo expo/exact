@@ -401,7 +401,13 @@ Stage the update to check its blobs and compatibility before publishing.
 Build the candidate from source with the same `delivery.json`. Take two
 parts of the manifest from the files at the top of the built app:
 
-- Copy `linked_capabilities` from its `delivery.json` unchanged.
+- Copy `linked_capabilities` from the candidate’s `delivery.json` unchanged.
+  Use the **shipped** `delivery.json` for `--bootstrap` when checking and
+  signing. If that build lacks a picture reader, `exact push --check`
+  omits the reader from the manifest it approves and checks that no file
+  needs it. Pass the reported `manifest_sha256` to `exact sign` with the
+  same candidate file. The signer makes the same omission and verifies
+  the digest before signing.
 - Copy every entry of its `delivery-assets.json` into the manifest's
   `assets`, beside `evolution.json`, and publish the files as blobs. The
   entries are `hello.plan` (`origin.plan` for an app with an origin
@@ -695,9 +701,13 @@ from the candidate app.
 
 Run the publication check against the shipped build. If it names the
 picture and a missing reader, ship a new binary with that reader first.
-If a computed source can name a local picture without an extension, the
-check looks at the file’s first bytes. An address that always starts
-with `https://` needs no local picture reader.
+An older app can still take a text change that keeps its bundled icon.
+For a tab icon such as `` `assets/tabs/${name}.png` ``, replacing
+`assets/page.png` alone needs only the page reader. Replacing
+`assets/tabs/home.png` needs the icon reader too. If a computed source
+can name a local picture without an extension, the check looks at the
+file’s first bytes. An address that always starts with `https://` needs
+no local picture reader.
 
 The running release supplies each picture it lists. Leave out a name
 to use the file in the installed app. A failed read of a listed file

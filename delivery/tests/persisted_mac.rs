@@ -669,3 +669,38 @@ fn a_check_refuses_a_chain_that_starts_too_late_as_the_publication_does() {
         }
     }
 }
+
+#[test]
+fn a_mac_publisher_cannot_skip_an_extensionless_picture() {
+    let (f, boot) = setup();
+    let resources = f.dir.path().join("resources");
+    let origin = f.dir.path().join("origin");
+    fs::create_dir_all(resources.join("assets")).unwrap();
+    fs::create_dir(&origin).unwrap();
+    let png = b"\x89PNG\r\n\x1a\n";
+    let files = [("plan.bin", b"new".as_slice()), ("assets/mark", png)];
+    let manifest = f.manifest(&files);
+    for (name, bytes) in files {
+        fs::write(resources.join(name), bytes).unwrap();
+    }
+    let roots = only(&boot);
+    let check = mac_saved_states(&origin, &boot, b"old", (&manifest, b"new"), NEEDS, &roots);
+    let publish = publish_mac(
+        &origin,
+        &resources,
+        &boot,
+        b"old",
+        &manifest,
+        NEEDS,
+        &roots,
+        |_| Ok(signed(&f, 1, &manifest)),
+    );
+    for result in [check.map(drop), publish.map(drop)] {
+        let error = result.unwrap_err().to_string();
+        assert!(
+            error.contains("assets/mark") && error.contains(MAC_PICTURES),
+            "{error}"
+        );
+    }
+    assert!(!origin.join("update.json").exists());
+}

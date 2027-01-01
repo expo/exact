@@ -157,7 +157,7 @@ const TAB_TITLE_PROBE_SWIFT: &str = r##"
 import UIKit
 
 func releaseIcon(_ owner: AnyObject, _ name: String) throws -> Data? {
-  guard name == "assets/mark.png", let session = owner as? SessionView else { return nil }
+  guard name.hasSuffix("/mark.png"), let session = owner as? SessionView else { return nil }
   return try MainActor.assumeIsolated { try session.tabPicture.get() }
 }
 
@@ -235,11 +235,11 @@ struct TabTitleMain {
     session.syncTabBarHost()
     verify("missing icon", "Account", title: "Account", image: false)
 
-    func mark(_ result: Result<Data?, Error>) -> CGSize? {
+    func mark(_ result: Result<Data?, Error>, _ path: String = "assets/mark.png") -> CGSize? {
       session.tabPicture = result
       snap.sideTexts.texts[4] = "7:Account6:person0:"
       session.syncTabBarHost()
-      snap.sideTexts.texts[4] = "7:Account15:assets/mark.png0:"
+      snap.sideTexts.texts[4] = "7:Account\(path.utf8.count):\(path)0:"
       session.syncTabBarHost()
       if #available(iOS 18.0, *) { return tbc.tabs[1].image?.size }
       return tbc.tabBar.items?[1].image?.size
@@ -247,6 +247,9 @@ struct TabTitleMain {
     let stripe = UIGraphicsImageRenderer(size: CGSize(width: 8, height: 32)).pngData { _ in }
     check(mark(.success(nil)) == CGSize(width: 23, height: 6), "missing bundled tab picture")
     check(mark(.success(stripe)) == CGSize(width: 6, height: 23), "stale release tab picture")
+    for path in ["assets//mark.png", "assets/./mark.png"] {
+      check(mark(.success(stripe), path) == nil, "noncanonical tab icon \(path)")
+    }
     check(mark(.failure(URLError(.cannotOpenFile))) == nil, "failed read showed bundled tab picture")
     snap.sideTexts.texts[4] = "7:Account6:person0:"
     session.syncTabBarHost()

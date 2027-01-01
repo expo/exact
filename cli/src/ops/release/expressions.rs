@@ -102,7 +102,9 @@ impl Build {
         self.verify_plan(None, &bootstrap, &[], ("hello.plan", &plan.encode()))?;
         let installed: exact_delivery::DeliveryBootstrap = serde_json::from_slice(&bytes)
             .map_err(|e| format!("Restore delivery.json from the selected build ({e})."))?;
-        let needs = exact_apple_tool::build::delivery::ios_source_needs(cwd, &plan)?;
+        let mut needs = exact_apple_tool::build::delivery::ios_source_needs(cwd, &plan)?;
+        // Only a prepared update can supply picture files.
+        exact_delivery::prepare::retain_picture_readers(&installed, &mut needs);
         let missing: Vec<_> =
             exact_delivery::missing_capabilities(&needs, &installed.linked_capabilities)
                 .map_err(|what| format!("The update changes {what}. Restore the installed definitions or ship a new binary."))?

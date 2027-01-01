@@ -639,3 +639,51 @@ fn an_ios_update_needs_the_button_symbol_reader() {
         assert_eq!(stage(needs, &after, needs.clone()), "staged");
     }
 }
+
+#[test]
+fn signed_pictures_follow_a_component_that_supplies_the_tab() {
+    let source = include_str!("../../tests/test_identifiers/app.contract").replace(
+        "  tab other",
+        "  tab saved \"/saved\"\n  tab recent \"/recent\"\n  tab other",
+    ) + r#"        Extra(path="assets/tab.png", name="saved", pick=pick)
+        Extra(path="assets/recent.png", name="recent", pick=pick)
+
+component Extra(path: string, name: string, pick: action(string)):
+  view:
+    TabButton(path=path, name=name, pick=pick)
+
+component TabButton(path: string, name: string, pick: action(string)):
+  view:
+    button role="tab" press=pick(name):
+      image (path) alt=""
+      text name
+"#;
+    let (plan, mut update) = drawing(&source);
+    assert_eq!(plan.component_uses.len(), 2);
+    assert!(exact_core_link::native_tabs(&plan, true).bar);
+    let cap = "host.ios.v1.release_icons";
+    assert!(update.linked_capabilities.remove(cap));
+    update.assets.insert("assets/tab.png".into(), blob(b"tab"));
+    let why = check_ios_update(Some(&plan), &plan, &update).unwrap_err();
+    assert!(why.contains("assets/tab.png") && why.contains(cap), "{why}");
+}
+
+#[test]
+fn signed_pictures_respect_a_computed_icon_directory() {
+    let menu = MENU.replace(r#""symbol:star""#, "`assets/tabs/${picked}.png`");
+    let tabs = include_str!("../../tests/test_identifiers/app.contract")
+        .replace(r#""symbol:layers""#, "`assets/tabs/${value}.png`");
+    for source in [tabs, menu] {
+        let (plan, mut update) = drawing(&source);
+        let cap = "host.ios.v1.release_icons";
+        assert!(update.linked_capabilities.remove(cap));
+        update
+            .assets
+            .insert("assets/page.png".into(), blob(b"page"));
+        check_ios_update(Some(&plan), &plan, &update).unwrap();
+        let name = "assets/tabs/home.png";
+        update.assets.insert(name.into(), blob(b"tab"));
+        let why = check_ios_update(Some(&plan), &plan, &update).unwrap_err();
+        assert!(why.contains(name) && why.contains(cap), "{why}");
+    }
+}

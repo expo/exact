@@ -995,7 +995,8 @@ final class TabBarHost: NSObject, UITabBarControllerDelegate, UINavigationContro
       guard source.hasPrefix("assets/") else {
         return session.symbolImage(source, points: points)
       }
-      guard !source.split(separator: "/").contains(".."),
+      let parts = source.split(separator: "/", omittingEmptySubsequences: false)
+      guard !parts.contains(where: { $0.isEmpty || $0 == "." || $0 == ".." }),
         let image = try? releaseIcon(session as AnyObject, source).map(UIImage.init(data:))
           ?? UIImage(named: source, in: .main, compatibleWith: traits),
         image.size.width > 0, image.size.height > 0
@@ -1051,8 +1052,7 @@ final class TabBarHost: NSObject, UITabBarControllerDelegate, UINavigationContro
           let img = tabImage(spec.symbol)
           let title = spec.barTitle(for: img)
           let tab: UITab
-          // UIKit enforces a single UISearchTab system identifier per UITabBarController;
-          // fall back to a distinct UITab for any duplicate rel="search" entry.
+          // UIKit allows one UISearchTab per controller. Later searches get a regular tab.
           if spec.isSearch && !searchAssigned {
             searchAssigned = true
             let st = UISearchTab { _ in vc }

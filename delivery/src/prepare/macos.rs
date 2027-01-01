@@ -18,6 +18,26 @@ pub(super) fn check_files(app: &DeliveryBootstrap, manifest: &BundleManifest) ->
     crate::check_mac_files(&app.linked_capabilities, manifest).map_err(invalid)
 }
 
+fn picture(name: &str) -> bool {
+    name.starts_with("assets/") || name.starts_with("ExactImages/assets/")
+}
+
+/// The Mac builder includes only pictures under these paths, even for
+/// extensionless names. Direct callers must meet the same condition.
+fn check_pictures(installed: &DeliveryBootstrap, manifest: &BundleManifest) -> Result<bool> {
+    let Some(name) = manifest.assets.keys().find(|name| picture(name)) else {
+        return Ok(false);
+    };
+    if !installed.linked_capabilities.contains(MAC_PICTURES)
+        || !manifest.linked_capabilities.contains(MAC_PICTURES)
+    {
+        return Err(invalid(format!(
+            "The update brings {name}. Ship a Mac build with {MAC_PICTURES}."
+        )));
+    }
+    Ok(true)
+}
+
 /// The bundle of an update built in `resources`. `roots` leads on from the root of `installed`.
 pub fn mac_manifest(
     installed: &DeliveryBootstrap,
@@ -45,17 +65,7 @@ pub fn mac_manifest(
         plan_requirements: None,
     };
     validated_blobs(&manifest.assets)?;
-    let picture =
-        |name: &str| name.starts_with("assets/") || name.starts_with("ExactImages/assets/");
-    if let Some(name) = manifest.assets.keys().find(|name| picture(name)) {
-        if !installed.linked_capabilities.contains(MAC_PICTURES)
-            || !manifest.linked_capabilities.contains(MAC_PICTURES)
-        {
-            return Err(invalid(format!(
-                "The update brings {name}. Ship a Mac build with {MAC_PICTURES}."
-            )));
-        }
-    } else {
+    if !check_pictures(installed, &manifest)? {
         manifest.linked_capabilities.remove(MAC_PICTURES);
     }
     if let Err(error) = check_envelope(&manifest, &configuration(installed).envelope) {
@@ -197,13 +207,14 @@ fn saved_states(
     needs: PlanNeeds,
     roots: &RootList,
 ) -> Result<(String, Option<(u64, String)>)> {
+    check_pictures(installed, candidate.0)?;
     (needs.installed)(
         candidate.0,
         (shipped, false),
         ("plan.bin", candidate.1),
         None,
         None,
-        &|_| Ok(Vec::new()),
+        &|_| Err("Mac picture files must be listed by the build.".into()),
     )
     .map_err(invalid)?;
     let mut newest = None;

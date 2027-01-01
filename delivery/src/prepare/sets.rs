@@ -374,7 +374,14 @@ pub fn release_set(
             let state = config.bootstrap.into_trust_state();
             let meta: SignedUpdateMetadata = serde_json::from_slice(&bytes)?;
             let current = admit(&state, &meta, now)?;
-            let (id, new) = verify_head(&current, meta.manifest.as_bytes(), &config.envelope)?;
+            let (id, new) = signed_candidate(
+                &current,
+                meta.manifest.as_bytes(),
+                &app,
+                &config.envelope,
+                &candidate,
+                needs,
+            )?;
             for item in &plan.shared {
                 let matched = new
                     .assets
