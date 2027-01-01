@@ -1216,6 +1216,7 @@ pub(crate) fn session(plan: &Plan, options: Session) -> Result<String, String> {
     let source = select_template(&source, "tab-contexts", tab_contexts(plan));
     let source = select_template(&source, "reset", crate::app_data::client::resets(plan));
     let source = select_template(&source, "select", ops.select);
+    let source = select_template(&source, "check-path", !fallback && reached(plan).moves);
     let expanded = expanded(plan);
     let source = select_template(&source, "peers", has_peers(plan));
     let source = select_template(&source, "tabs", expanded);

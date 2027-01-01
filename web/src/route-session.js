@@ -46,8 +46,8 @@ function routeNext(op,live,raw,d,arrival,capture){
     [cover,raw]=raw;op='replace';
     if(!live.stack.slice(0,-1).some(e=>e[0]===cover)){routeURL(raw);return live;}
   }
-  /*}else{*//*}cover*//*fallback{*//*}else{*/const decoded=!d&&!arrival/*back{*/&&op!=='back'/*}else{*//*}back*//*select{*/&&op!=='select'/*}else{*//*}select*//*modal{*/&&op!=='dismiss'/*}else{*//*}modal*/&&routeURL(raw);
-  /*}fallback*//*cover{*//* The screen on top stays, so nothing leaves it. */
+  /*}else{*//*}cover*//*check-path{*/const decoded=!d&&!arrival/*back{*/&&op!=='back'/*}else{*//*}back*//*select{*/&&op!=='select'/*}else{*//*}select*//*modal{*/&&op!=='dismiss'/*}else{*//*}modal*/&&routeURL(raw);
+  /*}else{*//*}check-path*//*cover{*//* The screen on top stays, so nothing leaves it. */
   if(cover===undefined){
 /*}else{*//*}cover*/  /*guard-reset{*/if(op!=='preview'){/*}else{*//*}guard-reset*/
   /*sheets{*/if(published)sheetShown.add(published.stack.at(-1)[0]);
@@ -84,7 +84,7 @@ function routeNext(op,live,raw,d,arrival,capture){
   /*tabs{*/
   /*select{*/if(op==='select'){const tab=routeTab(out.tabs,raw);if(!tab)throw Error('select needs a declared tab');if(out.tab===raw)tab[1]=tab[1].slice(0,1);out.tab=raw;return out;}/*}else{*//*}select*/
   /*}else{*//*}tabs*//*back{*/if(op==='back'){out.stack=out.stack.slice(0,Math.max(1,out.stack.length-1));return out;}/*}else{*//*}back*/
-  /*modal{*/if(op==='dismiss'){let cut=Math.max(1,out.stack.length-1);for(let i=out.stack.length-1;i>0;i--){const pr=routeRows.find(r=>r.name===out.stack[i][1])?.presentation;if(pr==='sheet'||pr==='fullscreen'||(pr==='modalOnCompact'&&(typeof routeSplitWidth==='function'?routeSplitWidth():(typeof r!=='undefined'&&r.clientWidth>0?r.clientWidth:(typeof matchMedia==='function'&&matchMedia('(max-width:599px)').matches?0:1024)))<600)){cut=i;break;}}out.stack=out.stack.slice(0,cut);return out;}/*}else{*//*}modal*/d??=/*fallback{*//*}else{*/decoded||/*}fallback*/routeURL(raw);
+  /*modal{*/if(op==='dismiss'){let cut=Math.max(1,out.stack.length-1);for(let i=out.stack.length-1;i>0;i--){const pr=routeRows.find(r=>r.name===out.stack[i][1])?.presentation;if(pr==='sheet'||pr==='fullscreen'||(pr==='modalOnCompact'&&(typeof routeSplitWidth==='function'?routeSplitWidth():(typeof r!=='undefined'&&r.clientWidth>0?r.clientWidth:(typeof matchMedia==='function'&&matchMedia('(max-width:599px)').matches?0:1024)))<600)){cut=i;break;}}out.stack=out.stack.slice(0,cut);return out;}/*}else{*//*}modal*/d??=/*check-path{*/decoded||/*}else{*//*}check-path*/routeURL(raw);
   /*tabs{*//*reset{*/if(op==='reset'){out.tabs=[];/*reset-rows{*/$didReset=true;/*}else{*//*}reset-rows*//*local-fence{*/routeFenceBump();/*}else{*//*}local-fence*//*answers{*/$dropAnswers();/*}else{*//*}answers*/}/*}else{*//*}reset*//*}else{*//*reset{*/if(op==='reset'){out.stack=[];/*reset-rows{*/$didReset=true;/*}else{*//*}reset-rows*//*local-fence{*/routeFenceBump();/*}else{*//*}local-fence*//*answers{*/$dropAnswers();/*}else{*//*}answers*/}/*}else{*//*}reset*//*}tabs*/
   /*guard-reset{*/if(op==='preview'){out.tabs=[];op='reset';}/*}else{*//*}guard-reset*/
   /*tabs{*/if(!out.tabs.length)for(const row of routeRows.filter(r=>!r.notfound&&r.parent===null)){/*visit-params{*/const selected=d.row===row;/*}else{*/const url=d.row===row?d.url:routePathname(row);/*}visit-params*/out.tabs.push([row.name,[mint(row,/*visit-params{*/selected?d.url:routePathname(row),selected?d.params:null/*}else{*/url/*}visit-params*/,row.name,d.row===row?d.fragment||'':'')]]);}/*}else{*//*}tabs*/
@@ -246,8 +246,7 @@ const routeSuccessor=(router,old)=>old&&router.was?.find(w=>routeWas(w,old))?.[2
 const routeTook=(router,old,e)=>routeSuccessor(router,old)?.[0]===e[0];
 const routeEntryVisit=()=>current().scope===routeScope&&current().router?.stack?.at(-1);
 const routeHeir=()=>routeSuccessor(nav,routeEntryVisit());
-/* After a cross-site jump WebKit can send popstate without a current entry.
-A reload recovers its key. Keep only the router for each key in this tab. */
+/* A reload recovers the entry key when WebKit sends popstate without a current entry. */
 addEventListener('popstate',()=>{if(!navigation.currentEntry)location.reload();});
 function routeBackup(entry){return 'exact:covered:'+entry.key;}
 addEventListener('pagehide',()=>{
