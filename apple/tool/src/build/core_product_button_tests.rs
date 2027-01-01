@@ -318,6 +318,16 @@ fn only_products_with_keyboard_controls_link_focus_recovery() {
         (r#"button "Bold""#, true, false),
         (r##"link "Help" href="#help""##, true, false),
         (r#"button "Open""#, true, true),
+        (
+            "column role=\"listbox\":\n      button \"One\" role=\"option\"",
+            true,
+            false,
+        ),
+        (
+            "column role=\"tree\":\n      button \"One\" role=\"treeitem\"",
+            true,
+            false,
+        ),
     ] {
         let listener = if events { " focusin=go" } else { "" };
         let plan = contract::compile(&format!(
@@ -341,6 +351,11 @@ component Pane:
         let flags = own.config.product_rustflags();
         assert_eq!(flags.contains(&"exact_control_focus"), controls, "{view}");
         assert_eq!(flags.contains(&"exact_control_events"), events, "{view}");
+        assert_eq!(
+            flags.contains(&"exact_choice_keys"),
+            view.contains("role="),
+            "{view}"
+        );
     }
 }
 

@@ -267,6 +267,10 @@ fn rustflags(plan: &CoreArchivePlan, linkage: Linkage) -> Vec<&'static str> {
         let fixed = !(plan.uikit.delivery_check || can_change || plan.appkit_host);
         flags.extend(cfgs([
             (product, SELECTS),
+            (
+                fixed && plan.uikit.image_events && !flags.contains(&"exact_native"),
+                "exact_image_events",
+            ),
             (plan.uikit.shortcut_rows, "exact_shortcuts"),
             (plan.uikit.hatches, "exact_hatches"),
             (plan.field_decorations, "exact_field_decorations"),
@@ -523,6 +527,7 @@ pub(super) fn ios_dynamic_recipe(
         (true, "exact_slider_limits"),
         (true, "exact_control_focus"),
         (true, "exact_control_events"),
+        (true, "exact_choice_keys"),
         (true, "exact_keyboard_context"),
         (true, "exact_suggestions"),
         (true, "exact_composition"),
@@ -608,6 +613,7 @@ pub(super) fn core_links(out: &Path, source: &str) -> Result<String> {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct UIKitFeatures {
     pub(super) simulator_saves: bool,
+    pub(super) image_events: bool,
     pub(super) remote_tab_icons: bool,
     pub(super) tab_placement: bool,
     pub(super) tab_customization: bool,
@@ -670,7 +676,6 @@ pub struct UIKitFeatures {
     pub(super) multiple_dates: bool,
     pub(super) access_focus: bool,
     pub(super) pointer_titles: bool,
-    pub(super) access_disabled: bool,
     pub(super) sheet_return: bool,
     pub(super) sheet_stops: bool,
     pub(super) modal_blur: bool,
@@ -737,7 +742,9 @@ pub struct CoreArchivePlan {
     pub mac_combobox: bool,
     pub mac_access_sets: bool,
     pub mac_type_select: bool,
-    /// A toolbar or a grid is one Tab stop and takes the arrow keys.
+    pub access_disabled: bool,
+    pub choice_keys: bool,
+    /// The app uses the Mac key-view loop for group navigation.
     pub mac_key_groups: bool,
     pub mac_alert_quit: bool,
     pub mac_first_click: bool,
@@ -991,6 +998,7 @@ impl CoreArchivePlan {
     }
 
     pub(super) fn select_controls(&mut self, hooks: &swift_hooks::SwiftHooks) {
+        self.uikit.image_events = hooks.image_events.any();
         self.file_picker = hooks.file_picker;
         self.file_folders = hooks.file_folders;
         self.file_photos = hooks.file_photos;
@@ -1150,7 +1158,7 @@ pub(super) fn plan_cfgs(plan: &CoreArchivePlan) -> impl Iterator<Item = &'static
         (plan.accessibility_actions, "exact_accessibility_actions"),
         (plan.uikit.access_focus, "exact_access_focus"),
         (plan.focus_pairs, "exact_focus_pairs"),
-        (plan.uikit.access_disabled, "exact_access_disabled"),
+        (plan.access_disabled, "exact_access_disabled"),
         (
             plan.uikit.scroll_drag_end || plan.scroll_drags,
             "exact_scroll_drags",
@@ -1209,6 +1217,7 @@ pub(super) fn plan_cfgs(plan: &CoreArchivePlan) -> impl Iterator<Item = &'static
         (mac && plan.mac_first_click, "exact_mac_first_click"),
         (!mac && plan.uikit.control_focus, "exact_control_focus"),
         (!mac && plan.uikit.control_events, "exact_control_events"),
+        (plan.choice_keys, "exact_choice_keys"),
         (mac && plan.mac_key_groups, "exact_mac_key_groups"),
         (mac && plan.mac_swipes, "exact_mac_swipes"),
         (mac && plan.font_smoothing, "exact_font_smoothing"),

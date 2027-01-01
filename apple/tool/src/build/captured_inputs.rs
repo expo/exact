@@ -11,6 +11,7 @@ pub struct CapturedInputs {
 pub struct LinkSelection {
     pub motion: bool,
     pub native: bool,
+    pub image_events: bool,
     pub reports: bool,
     pub development: bool,
     pub inspect: bool,
@@ -126,7 +127,7 @@ impl CapturedInputs {
         let controller = navigation || links.dialog_owner;
         let inspect = links.inspect || links.development;
         // Workers accept posted input. Viewport and decision queries are synchronous.
-        let posted = links.native && self.shown;
+        let posted = (links.native || links.image_events) && self.shown;
         let receipts = self.clock || appkit;
         let counted = self.shown && self.clock && !appkit;
         if counted {
@@ -214,7 +215,8 @@ impl CapturedInputs {
             let take = publishes_images && name == "take";
             let access = link_or(take && links.accessible, "_accessible","");
             let pair = link_or(take && links.reports, "_paired","");
-            let symbol = format!("{prefix}{name}{access}{pair}");
+            let entry = if name == "native" && !links.native { "image_result" } else { name };
+            let symbol = format!("{prefix}{entry}{access}{pair}");
             *header += &format!("{result} {symbol}({args});\n");
             *swift += &format!("let exact_{namespace}_{name} = {symbol}\n");
         }
@@ -376,10 +378,10 @@ impl super::swift_hooks::SwiftHooks {
 
     pub(super) fn layout_sources(&self, keyboard: bool, sources: &mut Vec<PathBuf>) {
         sources.swift(
-            keyboard || self.viewport || self.growing_textarea,
+            keyboard || self.viewport || self.resize_textarea,
             "keyboard/LayoutAnimation",
         );
-        sources.swift(self.growing_textarea, "keyboard/FieldResize");
+        sources.swift(self.resize_textarea, "keyboard/FieldResize");
     }
 
     pub(crate) fn select_editors(
@@ -436,6 +438,15 @@ impl super::swift_hooks::SwiftHooks {
         sources.swift(self.field_presses, "fonts/FieldPress");
         sources.swift(self.field_presses, "selection/PressTextArea");
         sources.swift(self.growing_textarea, "swift/GrowingTextArea");
+        self.select_line_layout(sources);
+        sources.swift(self.field_selection, "swift/TextAreaSelection");
+        sources.swift(self.padded_fields, "swift/InsetTextField");
+        sources.swift(self.spaced_fields, "swift/FieldSpacing");
+        sources.swift(self.search_field, "search/SearchField");
+        sources.swift(search_insets, "search/InsetSearchTextField");
+    }
+
+    pub(super) fn select_line_layout(&self, sources: &mut Vec<PathBuf>) {
         let reader = self.font_lines
             && sources
                 .iter()
@@ -444,11 +455,6 @@ impl super::swift_hooks::SwiftHooks {
         sources.swift(self.growing_textarea || reader, "fonts/LayoutLines");
         sources.swift(self.growing_textarea, "fonts/EditorLines");
         sources.swift(reader, "fonts/ReaderLayout");
-        sources.swift(self.field_selection, "swift/TextAreaSelection");
-        sources.swift(self.padded_fields, "swift/InsetTextField");
-        sources.swift(self.spaced_fields, "swift/FieldSpacing");
-        sources.swift(self.search_field, "search/SearchField");
-        sources.swift(search_insets, "search/InsetSearchTextField");
     }
 }
 
