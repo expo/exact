@@ -339,6 +339,23 @@ fn only_an_app_that_colours_a_line_keeps_its_colour() {
     assert!(controls.iter().all(|c| inline::parts(c).is_none()));
 }
 
+#[test]
+fn a_link_keeps_its_underline_beside_a_run_that_moves_its_own() {
+    let link = |offset: &str| {
+        let (controls, lines, _) = decorated(&format!(
+            "      link href=\"/\":\n        text:\n          text \"Plain \"\n          text \"Offset\" text-decoration=\"underline\" {offset}\n"
+        ));
+        assert_eq!(controls[0].role, Role::Link);
+        (lines, text::moved(&controls[0]).len())
+    };
+    let plain = "Underline 0..6";
+    assert_eq!(link(""), (vec![format!("{plain}, Underline 6..12")], 0));
+    assert_eq!(
+        link("text-underline-offset=\"4px\""),
+        (vec![plain.to_owned()], 1)
+    );
+}
+
 /// The tops of the rows that a colour leads in, in premultiplied BGRA.
 fn bands(pixels: &[u8], width: i32, lead: usize) -> Vec<[i32; 2]> {
     let mut bands: Vec<[i32; 2]> = Vec::new();

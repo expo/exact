@@ -764,7 +764,7 @@ impl Labels {
             let edge = |v: f32| -(v.ceil() as i32) - 2;
             let ink = rect.inset([
                 edge(edges.top * sy + above),
-                edge((edges.right - spare) * sx),
+                edge((edges.right + shift - spare) * sx),
                 edge(edges.bottom * sy - above),
                 edge(edges.left * sx),
             ]);

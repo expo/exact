@@ -3,7 +3,6 @@
 use super::*;
 use display::paint::LineLook;
 use std::{cell::RefCell, ffi::c_void};
-use windows::Win32::Foundation::E_NOTIMPL;
 use windows_core::{implement, ComObject, IUnknown, Ref, BOOL};
 
 /// A part of a line, in the units of its layout.
@@ -121,8 +120,14 @@ impl IDWritePixelSnapping_Impl for Lines_Impl {
         Ok(true.into())
     }
 
-    fn GetCurrentTransform(&self, _: *const c_void, _: *mut DWRITE_MATRIX) -> Result<()> {
-        Err(E_NOTIMPL.into())
+    fn GetCurrentTransform(&self, _: *const c_void, matrix: *mut DWRITE_MATRIX) -> Result<()> {
+        let identity = DWRITE_MATRIX {
+            m11: 1.,
+            m22: 1.,
+            ..Default::default()
+        };
+        unsafe { matrix.write(identity) };
+        Ok(())
     }
 
     fn GetPixelsPerDip(&self, _: *const c_void) -> Result<f32> {

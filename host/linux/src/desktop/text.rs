@@ -251,14 +251,19 @@ pub(super) fn attrs(c: &Control) -> pango::AttrList {
     }
     let mut start = 0;
     let mut looks = line_looks(c).iter().peekable();
+    let link = c.role == Role::Link;
     for (i, &run) in c.runs.iter().enumerate() {
         let mut run = run;
         // The theme has a colour for a link.
         if links(c).iter().any(|(r, _)| r.contains(&(start as usize))) {
             run.ink = None;
         }
+        let look = looks.next_if(|(run, _)| *run == i).map(|(_, look)| look);
+        if link && look.is_none_or(|look| look.offset.is_none()) {
+            run.decoration |= 1;
+        }
         run.apply(&attrs, start);
-        if let Some((_, look)) = looks.next_if(|(run, _)| *run == i) {
+        if let Some(look) = look {
             run.colour_lines(&attrs, start, &look.inks);
         }
         start = run.end;
@@ -270,10 +275,8 @@ pub(super) fn attrs(c: &Control) -> pango::AttrList {
         if let Some(style) = c.style {
             run.face.weight = style.weight as u16;
         }
+        run.decoration |= u8::from(link);
         run.apply(&attrs, 0);
-    }
-    if c.role == Role::Link && !inline::moves_lines(c) {
-        attrs.insert(pango::AttrInt::new_underline(pango::Underline::Single));
     }
     attrs
 }

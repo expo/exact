@@ -259,6 +259,29 @@ mod native {
 
     #[cfg(feature = "forms")]
     #[test]
+    fn seeded_the_underline_of_a_balanced_text_reaches_its_end_at_every_alignment() {
+        let shown = |align: &str| {
+            let source = format!(
+                r##"component App:
+  view:
+    column width=300 height=160 background-color="#ffffff" color="#ff0000" font-size=20 line-height="40px":
+      text "HHHH HHHH HHHH HHHH" width=240 text-wrap="balance" {align} text-decoration="underline #00ff00" text-underline-offset="6px"
+"##
+            );
+            let [left, right] = greens(&render_at(&source, (300, 160), 96));
+            (right - left, right)
+        };
+        let (width, _) = shown("text-align=\"left\"");
+        for align in ["text-align=\"right\"", "direction=\"rtl\""] {
+            let (found, right) = shown(align);
+            assert!(found + 1 >= width, "{align}: {found} {width}");
+            assert!(right >= 238, "{align}: {right}");
+        }
+        assert!(shown("text-align=\"center\"").0 + 1 >= width);
+    }
+
+    #[cfg(feature = "forms")]
+    #[test]
     fn seeded_a_line_takes_neither_the_lines_of_other_runs_nor_those_of_another_kind() {
         let shown = |first: &str, second: &str| {
             let source = format!(
