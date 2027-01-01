@@ -1188,6 +1188,9 @@ fn prepare_inner(
         &collected.head_sources,
     )
     .map_err(|why| refusal(diagnostic::STATIC, why, "Restore the region boot"))?;
+    plan.facts.modules.workers.own |= files
+        .keys()
+        .any(|path| path.starts_with("assets/exact-turn."));
     let reader_wasm = plan.facts.replies.reads();
     let app_worker = manifest.get("web_source_worker").is_some() && (client_shell || reader_wasm);
     let needs_reader_policy = app_worker || reader_wasm;

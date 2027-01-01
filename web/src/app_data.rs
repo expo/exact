@@ -470,6 +470,13 @@ fn specialize_app_code(
         .flat_map(|(lang, used, _)| used.iter().map(move |name| (name.clone(), *lang)))
         .collect();
     let langs_present: Vec<code::Language> = lang_sources.iter().map(|(l, _, _)| *l).collect();
+    let turns = |i: usize| {
+        code::Turns::select(
+            &folders[i],
+            langs_present[i],
+            direct_owners.values().any(|&owner| owner == i),
+        )
+    };
     let prefix_for = |i: usize| {
         let lang = langs_present[i];
         if langs_present[..i].contains(&lang) {
@@ -574,6 +581,7 @@ fn specialize_app_code(
                 used,
                 offered,
                 code_val,
+                turns(i),
                 &grants,
                 use_factory,
                 &prefix,
@@ -711,6 +719,7 @@ fn specialize_app_code(
                 used,
                 offered,
                 code_val,
+                turns(i),
                 &grants,
                 account,
                 &prefix,
@@ -796,6 +805,7 @@ fn specialize_app_code(
             used,
             offered,
             code_val,
+            turns(i),
             &grants,
             use_factory,
             &prefix_for(i),

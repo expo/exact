@@ -474,6 +474,18 @@ fn uses_secrets_code(code: &[CodeText]) -> bool {
     .in_code(code)
 }
 
+/// Only turns can cross a browser worker boundary. Direct calls are synchronous.
+pub fn uses_blocking(folder: &Path, language: Language) -> bool {
+    let code = crate::code_text::library_code(&folder.join(language.file_name()), language);
+    Names {
+        any: &["blocking", "exact_blocking", "exact_app_blocking"],
+        cpp: &["blocking"],
+        zig: &["blocking"],
+        flat: &["blocking"],
+    }
+    .in_code(&code)
+}
+
 fn uses_files_code(code: &[CodeText]) -> bool {
     Names {
         any: &[

@@ -1003,3 +1003,53 @@ mod['exact:close']();
         "P9 violated: exact-swift adapter leaked into non-Swift web app"
     );
 }
+
+#[test]
+fn only_blocking_libraries_without_direct_calls_load_a_worker() {
+    let temp = tempfile::tempdir().unwrap();
+    let app = temp.path();
+    fs::write(app.join("app.json"), "{}").unwrap();
+    let names = ["greeting".to_owned()];
+    for (suffix, worker) in [
+        ("// blocking()", false),
+        ("fn pause() { blocking(|| 7); }", true),
+        (
+            "fn pause() { blocking(|| 7); }\nfn twice(x: f64) -> f64 { x+x }",
+            false,
+        ),
+    ] {
+        let mut code = format!("{SIMPLE_APP_RS}\n{suffix}");
+        if suffix.contains("twice") {
+            code = code.replace("Simple: greeting", "Simple: greeting; twice");
+        }
+        fs::write(app.join("app.rs"), code).unwrap();
+        let module = build_code_module(
+            Some(app),
+            &contract::compile(SIMPLE_CONTRACT).unwrap(),
+            &names,
+            &names,
+            CompiledCode::Plain(vec![]),
+            Turns::select(
+                app,
+                Language::Rust,
+                !exact_library_build::direct::inspect(app)
+                    .unwrap()
+                    .functions
+                    .is_empty(),
+            ),
+            &parse_fetch_grants(&json!({})).unwrap(),
+            false,
+            "app",
+            "app",
+        )
+        .unwrap();
+        assert_eq!(
+            module
+                .assets
+                .keys()
+                .any(|p| p.starts_with("assets/exact-turn.")),
+            worker,
+            "{suffix}"
+        );
+    }
+}

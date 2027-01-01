@@ -122,7 +122,9 @@ export function inspectModule(module) {
  * `services` is `(replies, opfs) => ({ send, stop, ... })` or `{ send, stop, ... }`.
  */
 export function start(module, services) {
+// @local
   const { exports: libraryExports, instance: initialDirect } = inspectModule(module);
+// @worker exports
   const opfs = createOpfsStore();
 
   let directInstance = initialDirect;
@@ -230,6 +232,8 @@ export function start(module, services) {
   }
 
   function isReady() {
+// @local
+// @worker ready
     return opening !== null && (opening.again || !opening.events.isEmpty());
   }
 
@@ -272,6 +276,8 @@ export function start(module, services) {
           } else {
             const call = opening.calls.get(message.id);
             if (call && call.resolve !== null) {
+// @local
+// @worker drop
               call.resolve = null;
               call.reject = null;
               opening.events.dropped(message.id);
@@ -530,6 +536,7 @@ export function start(module, services) {
       answered: false,
     };
 
+// @local
     const imports = {
       exact: {
         wake(openingArg) {
@@ -593,6 +600,7 @@ export function start(module, services) {
     if (app === 0) return failOpen('the library could not start');
 
     state.app = app;
+// @worker opening
     state.events.opened(failed);
     opening = state;
     return null;
@@ -1098,6 +1106,7 @@ export function start(module, services) {
     }
   }
 
+// @local
   function executeTurn(state, events) {
     const records = events.recordsBytes();
     const views = events.views;
@@ -1156,6 +1165,7 @@ export function start(module, services) {
       state.trapped = true;
       return { error: `the library trapped: ${err.message}` };
     }
+// @worker batch
     if (copied.error) {
       return { error: `the library's work was refused: ${copied.error}` };
     }
@@ -1196,7 +1206,9 @@ export function start(module, services) {
       events.prependClock(wallSecs, wallNanos, monoSecs, monoNanos, entropy);
     }
 
+// @local
     const result = executeTurn(state, events);
+// @worker run
     if (result.error) {
       if (state.afterFailure && !state.answered) ended = result.error;
       failed = true;
@@ -1280,6 +1292,7 @@ export function start(module, services) {
       stream.fail(new LibraryFailure('unavailable', why));
     }
     state.streams.clear();
+// @local
     // Do not call exact_close on an instance that trapped.
     if (!state.trapped) {
       try {
@@ -1288,6 +1301,7 @@ export function start(module, services) {
         // A trap while closing stays inside the library.
       }
     }
+// @worker close
     state.live = false;
     state.kept.clear();
     state.keptBytes = 0;

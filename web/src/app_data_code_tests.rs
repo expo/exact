@@ -992,6 +992,7 @@ impl TypesApp {
             "blocked".into(),
         ],
         CompiledCode::Plain(fs::read(&wasm).unwrap()),
+        Turns::Inline,
         &parse_fetch_grants(&serde_json::from_str(&manifest).unwrap()).unwrap(),
         true,
         "account",

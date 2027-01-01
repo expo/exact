@@ -19,6 +19,10 @@ use std::{
 };
 use wasmparser::{ExternalKind, Parser as WasmParser, Payload, Validator};
 
+#[path = "app_data_worker.rs"]
+mod worker;
+pub(crate) use worker::Turns;
+
 #[path = "app_data_code_link.rs"]
 mod link;
 pub(crate) use link::{
@@ -487,8 +491,8 @@ pub(crate) fn compile_code_file(
         | Language::Laser
         | Language::Blood
         | Language::Alien
-        | Language::Swift => digest(&app.join("app.json")),
-        _ => None,
+        | Language::Swift
+        | Language::Kotlin => digest(&exact_library_build::code_config::manifest_path(app)),
     };
     let current_lock = match lang {
         Language::Rust => digest(&app.join("Cargo.lock")),
@@ -769,6 +773,14 @@ pub(super) fn add_carrier_assets(
     assets: &mut BTreeMap<String, Vec<u8>>,
     extra_modules: &mut Vec<String>,
 ) -> String {
+    carrier_assets(assets, extra_modules, false).0
+}
+
+fn carrier_assets(
+    assets: &mut BTreeMap<String, Vec<u8>>,
+    extra_modules: &mut Vec<String>,
+    in_worker: bool,
+) -> (String, String) {
     let mut add = |stem: &str, bytes: Vec<u8>| add_mjs_asset(assets, extra_modules, stem, bytes);
     let link = |js: &str, from: &str, file: &str| {
         js.replace(&format!("'./{from}.mjs'"), &quote(&format!("./{file}")))
@@ -778,13 +790,14 @@ pub(super) fn add_carrier_assets(
     let services_file = add("exact-services", services_src.into_bytes());
     let net_src = link(&link(NET_JS, "abi", &abi_file), "services", &services_file);
     let net_file = add("exact-net", net_src.into_bytes());
+    let (template, batch) = worker::carrier(in_worker);
     let carrier_src = link(
-        &link(CARRIER_JS, "abi", &abi_file),
+        &link(&template, "abi", &abi_file),
         "services",
         &services_file,
     );
     let carrier_src = link(&carrier_src, "net", &net_file);
-    add("exact-library", carrier_src.into_bytes())
+    (add("exact-library", carrier_src.into_bytes()), batch)
 }
 
 /// Generates the ES module for compiled app code sources alongside content-addressed assets.
@@ -796,6 +809,7 @@ pub(crate) fn build_code_module(
     rust_sources: &[String],
     rust_offered: &[String],
     code: CompiledCode,
+    turns: Turns,
     grants: &FetchGrants,
     account: bool,
     module_prefix: &str,
@@ -803,7 +817,11 @@ pub(crate) fn build_code_module(
 ) -> Result<AppModule, String> {
     let mut assets = BTreeMap::new();
     let mut extra_modules = Vec::new();
-    let carrier_file = add_carrier_assets(&mut assets, &mut extra_modules);
+    let (carrier_file, batch) = carrier_assets(
+        &mut assets,
+        &mut extra_modules,
+        matches!(turns, Turns::Worker { .. }),
+    );
 
     let (wasm_bytes, wasm_file, kotlin_files, swift_adapter) = match code {
         CompiledCode::Plain(wasm) => {
@@ -834,6 +852,19 @@ pub(crate) fn build_code_module(
     let wasm_path = format!("assets/{wasm_file}");
     let runtime_js = direct_runtime_js(&carrier_file);
     let runtime_file = format!("exact-direct-rt.{}.mjs", hash12(runtime_js.as_bytes()));
+    let worker = match turns {
+        Turns::Inline => None,
+        Turns::Worker { restartable } => Some((
+            worker::stage(
+                &mut assets,
+                &mut extra_modules,
+                kotlin_files.as_ref(),
+                swift_adapter.as_deref(),
+                &batch,
+            ),
+            restartable,
+        )),
+    };
     let (js, uses_direct_rt) = generate_esm(
         app,
         plan,
@@ -846,6 +877,7 @@ pub(crate) fn build_code_module(
             .as_ref()
             .map(|(adapter, imports)| (adapter.as_str(), imports.as_str())),
         swift_adapter.as_deref(),
+        worker,
         grants,
         account,
     )?;
@@ -886,6 +918,7 @@ fn generate_esm(
     runtime_file: &str,
     kotlin: Option<(&str, &str)>,
     swift_adapter: Option<&str>,
+    worker: Option<(String, bool)>,
     grants: &FetchGrants,
     account: bool,
 ) -> Result<(String, bool), String> {
@@ -1007,7 +1040,10 @@ fn generate_esm(
     js.push_str(READER_JS);
     emit_net_service(&mut js, grants);
     emit_pkg_service(app, plan, &pkg_rows, &mut js)?;
-    if kotlin.is_some() {
+    if let Some((script, restartable)) = worker {
+        let options = if kotlin.is_some() { ",$KO" } else { "" };
+        writeln!(js, "let $mod;const $load=()=>$mod??=WebAssembly.compileStreaming(fetch($W){options}).then(compiled=>({{compiled,expected:$T,url:new URL('./{script}',import.meta.url),restartable:{restartable}}})).catch(e=>{{$mod=null;throw e;}});").unwrap();
+    } else if kotlin.is_some() {
         js.push_str(
             "let $mod;const $load=()=>$mod??=WebAssembly.compileStreaming(fetch($W),$KO).then($m=>$KA($m,$KI)).catch(e=>{$mod=null;throw e;});\n",
         );
