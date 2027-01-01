@@ -229,6 +229,14 @@ impl Hand {
         }
     }
 
+    /// Wait until the menu of GTK that says `item` is gone, and press on `text`. On X11, GTK drops
+    /// the first press after a menu that no press closed.
+    async fn left_menu(&self, item: &str, text: &str) {
+        self.eventually(|window| labelled(window.upcast_ref(), item).is_none())
+            .await;
+        self.click("1", text).await;
+    }
+
     /// Wait for the next frame. A change of the page moves its boxes only then.
     pub async fn drawn(&self) {
         let clock = self.0.frame_clock().unwrap();
@@ -342,6 +350,7 @@ async fn use_context_menus() {
     hand.click("3", "note").await;
     hand.shows("Paste").await;
     hand.key("Escape").await;
+    hand.left_menu("Paste", "1 saved").await;
     hand.shows("none A B A B").await;
     // 76 is the F10 key. For its name, xdotool can hold Alt too, because Alt changes that key.
     for (key, asked) in [("Menu", "none A B A B A"), ("shift+76", "none A B A B A A")] {
@@ -418,8 +427,7 @@ async fn copy_selected_words() {
     hand.shows("Copy").await;
     assert!(!copies(), "nothing is selected");
     hand.key("Escape").await;
-    // An open menu takes the next click.
-    hand.eventually(|_| shown("Copy").is_none()).await;
+    hand.left_menu("Copy", "Asked free").await;
 
     select("Kept words", 4);
     hand.click("3", "Kept words").await;
@@ -437,7 +445,7 @@ async fn copy_selected_words() {
     let copied = hand.0.clipboard().read_text_future().await.unwrap();
     assert_eq!(copied.as_deref(), Some("Free"));
 
-    hand.eventually(|_| shown("Copy").is_none()).await;
+    hand.left_menu("Copy", "Asked free").await;
     hand.click("3", "Cover words").await;
     hand.shows("Card words").await;
     glib::timeout_future(Duration::from_millis(200)).await;
