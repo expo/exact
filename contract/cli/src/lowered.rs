@@ -12,6 +12,7 @@ use exact_plan::collection::{Admission, CollectionPlan, SERVED_PAGED_DIGEST};
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
+pub(crate) mod costs;
 pub(crate) mod host_checks;
 mod loaded;
 mod selected;
@@ -156,6 +157,7 @@ fn compile_path_lowered(
     warned: Option<&mut Vec<CompileError>>,
     mut mode: PathMode<'_>,
 ) -> Result<(LoweredPlan, Option<SourceMap>), Vec<CompileError>> {
+    costs::begin()?;
     let app_root = app_root(path)?;
     // A file's syntax refusals do not stop the passes after it: they check
     // what parsed, and the refusals lead what they report (`Refused::join`).
@@ -234,6 +236,7 @@ pub(crate) fn compile_publication_in(
     warned: Option<&mut Vec<CompileError>>,
     captured: Option<CapturedManifest<'_>>,
 ) -> Result<(LoweredPlan, Option<SourceMap>), Vec<CompileError>> {
+    costs::begin()?;
     let source_dir = app_root(path)?;
     let root = match app {
         Some(app) => app.canonicalize().map_err(|error| {
@@ -311,7 +314,8 @@ pub(crate) fn compile_publication_in(
             tier,
             target,
         );
-        compile_loaded_lowered(
+        cx.publishing = true;
+        let compiled = compile_loaded_lowered(
             cx,
             path,
             &root,
@@ -320,27 +324,14 @@ pub(crate) fn compile_publication_in(
             options,
             collect,
             &mut refused,
-        )
+        );
+        cx.publishing = false;
+        compiled
     });
     if let Some(warned) = warned.filter(|_| refused.errors.is_empty()) {
         warned.extend(own);
     }
-    let mut published = refused.join(compiled)?;
-    // A web build turns the bodies into script, where this storage saves nothing.
-    if target.is_some_and(|target| target != "web") {
-        published.0 = match published.0 {
-            LoweredPlan::Ordinary(mut plan) => {
-                plan.share_code_shapes();
-                LoweredPlan::Ordinary(plan)
-            }
-            LoweredPlan::Collection(plan, envelope) => {
-                let shared = plan.share_code_shapes(envelope);
-                let (plan, envelope) = shared.map_err(|e| vec![loaded::envelope_error(path, e)])?;
-                LoweredPlan::Collection(plan, envelope)
-            }
-        };
-    }
-    Ok(published)
+    refused.join(compiled)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -518,6 +509,7 @@ pub(crate) fn compile_file_lowered<'a>(
         None,
         (None, false),
         BTreeMap::new(),
+        None,
     )
 }
 
@@ -533,6 +525,7 @@ fn compile_file_lowered_with_holes<'a>(
     mut holes_out: Option<&mut TypedHoles>,
     targets: (Option<&str>, bool),
     declared_views: BTreeMap<String, DeclaredView>,
+    mut costs: Option<&mut costs::Report>,
 ) -> Result<(LoweredPlan, Option<contract_lower::Sites>), Vec<CompileError>> {
     contract_lower::FramingCensus::report_slot_expansion(file);
     // Each later try starts from what the build held before the first.
@@ -560,18 +553,30 @@ fn compile_file_lowered_with_holes<'a>(
             }
             cx.retention.clone_from(retention);
         }
-        let result = compile_file_as_shared(
-            cx,
-            (shared, file),
-            assets,
-            strings.clone(),
-            target,
-            warned.as_deref_mut(),
-            finalize_account.as_mut().map(|f| &mut **f as _),
-            holes_out.as_deref_mut(),
-            targets,
-            declared_views.clone(),
-        );
+        let designs = cx.retention.is_some();
+        let mut once = |shared: &File| {
+            compile_file_as_shared(
+                cx,
+                (shared, file),
+                assets,
+                strings.clone(),
+                target,
+                warned.as_deref_mut(),
+                finalize_account.as_mut().map(|f| &mut **f as _),
+                holes_out.as_deref_mut(),
+                targets,
+                declared_views.clone(),
+                costs.as_deref_mut(),
+            )
+        };
+        // The design server keeps what one compile checked for the next, so its calls are apart.
+        let shares = (!designs).then(|| once(shared));
+        let result = shares.filter(|result| !needs_calls_apart(result));
+        let result = result.unwrap_or_else(|| {
+            let mut apart = shared.clone();
+            apart.names.vnext_mut().expand_all_calls = true;
+            once(&apart)
+        });
         // No errors means that the build stopped where the design server asked.
         match result {
             Err(all) if !all.is_empty() => Err(all),
@@ -608,6 +613,21 @@ pub(crate) fn or_keyed<T>(
     contract_syntax::inline::or_shared(file, compile)
 }
 
+/// The refusal of a compile whose findings need each call expanded for the checks. It leaves no
+/// warning, and is never shown.
+const CALLS_APART: &str = "check-calls-apart";
+
+fn needs_calls_apart<T>(result: &Result<T, Vec<CompileError>>) -> bool {
+    (result.as_ref().err().into_iter().flatten()).any(|e| e.id == CALLS_APART)
+}
+
+/// Whether `error` could be needed at other calls than the one it is at.
+fn stands_in(shared: &contract_syntax::inline::Shared, error: &CompileError) -> bool {
+    let related = error.related.iter().map(|r| (r.span, &*r.note));
+    (related.chain([(error.span, &*error.message)]))
+        .any(|(span, text)| shared.stands_in(span, text))
+}
+
 /// One compile of `file`, which is `authored` with the calls shared that it says.
 #[allow(clippy::too_many_arguments)]
 fn compile_file_as_shared<'a>(
@@ -621,6 +641,7 @@ fn compile_file_as_shared<'a>(
     holes_out: Option<&mut TypedHoles>,
     (host, web_target): (Option<&str>, bool),
     declared_views: BTreeMap<String, DeclaredView>,
+    costs: Option<&mut costs::Report>,
 ) -> Result<(LoweredPlan, Option<contract_lower::Sites>), Vec<CompileError>> {
     // Every arm of the whole program is checked, those for the web too.
     let web_target = web_target || cx.selected.is_some();
@@ -649,6 +670,7 @@ fn compile_file_as_shared<'a>(
     // Only ordinary plans can skip lowering. Other calls collect additional outputs
     // or finalize an account while lowering the collection port.
     let cache_key = (cx.cache.is_some()
+        && costs.is_none()
         && !verification
         && holes_out.is_none()
         && !port
@@ -775,11 +797,13 @@ fn compile_file_as_shared<'a>(
         keep_design_scan: cx.retention.is_some(),
         offered_design_scan: cx.retention.as_mut().and_then(|r| r.offered_scan.take()),
         observe_icon_paths: cx.observed_paths.is_some() || cache_key.is_some(),
-        capture_framing_census: false,
+        capture_framing_census: costs.is_some(),
+        costs: costs.as_ref().map(|report| report.output.clone()),
         record_reads: cache_key.is_some(),
         in_box: Default::default(),
     };
     let mut captured = contract_lower::LowerCapture::default();
+    let shared = checked.expanded.shared_calls().clone();
     let result = match analysis {
         Ok(_) => {
             let phase = progress::phase("evaluate", || []);
@@ -861,6 +885,19 @@ fn compile_file_as_shared<'a>(
             Err(with_lint(symbols::authored_action_hints(file, all)))
         }
     };
+    if (result.as_ref().err().into_iter().flatten()).any(|e| stands_in(&shared, e))
+        || lower_warnings
+            .iter()
+            .any(|e| shared.stands_in(e.span, &e.message))
+    {
+        let message = "Each call is checked apart.".into();
+        return Err(vec![contract_lower::LowerError {
+            id: CALLS_APART,
+            message,
+            span: file.components[0].span,
+        }
+        .into()]);
+    }
     let calls = std::mem::take(&mut captured.unnamed_calls);
     let included = |mut error: CompileError| {
         if let (Some(element), Some(calls)) = (
@@ -898,6 +935,11 @@ fn compile_file_as_shared<'a>(
     }
     if let Some(paths) = &mut cx.observed_paths {
         paths.append(&mut captured.icon_paths);
+    }
+    if let Some(report) = costs {
+        if let Some(census) = captured.framing_census.take() {
+            report.rows = census.into_cost_rows();
+        }
     }
     if let Some(ret) = cx.retention.as_mut() {
         ret.capture = captured;
