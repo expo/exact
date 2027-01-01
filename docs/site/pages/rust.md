@@ -808,9 +808,11 @@ A Watch entry can call sources in `app.rs`, `app.c`, `app.cpp`, `app.zig`, `app.
 To call WatchKit from Swift, use `Platform.mainThread`. The application and device are borrowed for the duration of the closure.
 
 ```swift
-let width = try await Platform.mainThread { handles in
-  Double(handles.device!.screenBounds.width)
-}
+#if os(watchOS)
+  let width = try await Platform.mainThread { handles in
+    Double(handles.device!.screenBounds.width)
+  }
+#endif
 ```
 
 Declare additional system frameworks in `app.json`, for example `"host": {"watchos": {"frameworks": ["HealthKit", "CoreMotion"]}}`. Supply the entitlements and purpose strings the framework requires. You can also call packages such as `@exact/device` directly. The build names the package if its selected Swift provider cannot run on the Watch. Put an app-owned Swift provider in `modules/<slug>/watchos/`.
