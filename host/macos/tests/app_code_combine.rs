@@ -957,7 +957,19 @@ async function saveClip(path: string): Promise<number> {
   const header = await readFile({ path: destination, start: 0, end: 1 });
   return header[0];
 }
-export async function sendMovie(): Promise<string> {
+// Publish the first frame so the probe can wait for the upload as remote work.
+export function sendMovie(): AsyncIterator<string> {
+  let step = 0
+  return {
+    async next() {
+      step++
+      if (step === 1) return { done: false as const, value: "uploading" }
+      if (step === 2) return { done: false as const, value: await upload() }
+      return { done: true as const, value: undefined }
+    }
+  }
+}
+async function upload(): Promise<string> {
   const folder = "app:/data/clips"
   await mkdir({path: folder})
   const name = folder + "/one"
