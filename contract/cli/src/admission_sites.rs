@@ -712,25 +712,33 @@ fn check_node_features(
 
 /// A popover of iOS and macOS points at letters, so a range without one would open nothing.
 fn caret_refusal(plan: &Plan, target: &str, map: Option<&SourceMap>) -> Option<CompileError> {
-    if !matches!(target, "ios" | "macos") {
+    use exact_plan_analysis::arguments::{forward, stack_effect};
+    if !matches!(target, "ios" | "macos") || !exact_core_plan::native_tables::popover_range(plan) {
         return None;
     }
+    // The number of each value on the stack, where it is written as one.
+    let join = |stack: &mut Vec<Option<f64>>, other: Vec<Option<f64>>| {
+        let pairs = stack.iter_mut().zip(other);
+        pairs.for_each(|(number, other)| *number = number.filter(|n| Some(*n) == other));
+        Some(())
+    };
     let (id, pc) = plan.actions.iter().enumerate().find_map(|(id, action)| {
-        let ops: Vec<_> = exact_plan::bytecode::instructions_of(plan.code_at(action.body))
-            .flatten()
-            .collect();
-        // The two offsets come before the two names.
-        let call = ops.windows(5).find(|ops| {
-            let [start, end, _, _, call] = ops else {
-                return false;
-            };
-            call.op == Opcode::Command
-                && call.args[1] == 4
-                && plan.str(StrId(call.args[0] as u32)) == "showPopover"
-                && [start, end].iter().all(|op| op.op == Opcode::Number)
-                && start.number == end.number
-        })?;
-        Some((ActionsId(id as u32), call[4].pc))
+        let code = exact_plan::bytecode::instructions_of(plan.code_at(action.body));
+        let mut found = None;
+        forward(code.map(Result::ok), join, |stack, op| {
+            let (taken, left) = stack_effect(plan, op)?;
+            let first = stack.len().checked_sub(taken)?;
+            if op.op == Opcode::Command
+                && plan.str(StrId(op.args[0] as u32)) == "showPopover"
+                && matches!(stack[first..], [Some(start), Some(end), _, _] if start == end)
+            {
+                found.get_or_insert(op.pc);
+            }
+            stack.truncate(first);
+            stack.extend(left.then(|| (op.op == Opcode::Number).then_some(op.number)));
+            Some(())
+        });
+        Some((ActionsId(id as u32), found?))
     })?;
     let site = map.and_then(|map| map.command(id, pc));
     let mut error = CompileError::from(contract_lower::LowerError {

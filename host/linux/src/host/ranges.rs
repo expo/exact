@@ -114,7 +114,7 @@ struct Scrolled {
     at: usize,
     /// How much of that row is above the edge, or how much of a single line is left of it.
     hidden: f32,
-    /// The caret after an edit. The editor scrolls to it and has yet to say how far.
+    /// The caret after an edit or a selection. The editor scrolls to it and has yet to say how far.
     caret: Option<usize>,
 }
 
@@ -216,6 +216,11 @@ impl<
         });
     }
 
+    /// The app selects text in the focused `field`, and the editor will scroll to this end of it.
+    pub(super) fn field_selected(&mut self, field: u32, caret: usize) {
+        self.tell(field, |scrolled| scrolled.caret = Some(caret));
+    }
+
     /// Drop what is known of each field that is not `mounted`.
     pub fn forget_ranges(&mut self, mounted: impl Fn(u32) -> bool) {
         if let Some(ranges) = &mut self.ranges {
@@ -307,13 +312,20 @@ impl<
         let inside = |at: usize| at.saturating_sub(before).min(length);
         let (from, to) = (inside(start), inside(end));
         let point = |at: usize| at..at;
-        let asked = [
+        let mut asked = vec![
             from..to,
             point(from),
             point(inside(top)),
             point(length),
             point(caret.map_or(0, inside)),
         ];
+        // A line break has a place too, as in Chromium, so a blank line counts.
+        let mut at = 0;
+        asked.extend(text.chars().filter_map(|c| {
+            let own = at;
+            at += c.len_utf16();
+            (c == '\n' && (from..to).contains(&own)).then(|| point(own))
+        }));
         let found = ranges
             .text
             .boxes(&view, field, (text, before), size, &asked)?;
@@ -339,15 +351,20 @@ impl<
             corner[axis] = corner[axis].max(near + extent(caret) - port).min(near);
         }
         // A caret at the edge of the text's box stands inside it.
-        let [x, y, _, height] = first(1)?;
-        let x = match x - corner[0] {
-            past if past >= size.0 && past < size.0 + 1. => corner[0] + size.0 - 1.,
-            _ => x,
+        let place = |&[x, y, _, height]: &Area| {
+            let x = match x - corner[0] {
+                past if past >= size.0 && past < size.0 + 1. => corner[0] + size.0 - 1.,
+                _ => x,
+            };
+            [x, y, 1., height]
         };
-        let drawn = found[0].iter().any(|area| area[2] > 0.);
-        let caret = [[x, y, 1., height]];
-        let lines = if drawn { &found[0][..] } else { &caret };
-        let [x, y, w, h] = first_visible(lines, corner, size)?;
+        let mut lines: Vec<_> = found[0].iter().copied().filter(|a| a[2] > 0.).collect();
+        lines.extend(found[5..].iter().flatten().map(place));
+        if lines.is_empty() {
+            lines.push(place(&first(1)?));
+        }
+        lines.sort_by(|a, b| a[1].total_cmp(&b[1]));
+        let [x, y, w, h] = first_visible(&lines, corner, size)?;
         Some([content.x as f32 + x, content.y as f32 + y, w, h])
     }
 

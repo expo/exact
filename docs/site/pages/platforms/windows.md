@@ -356,7 +356,7 @@ component App:
 
 `retainFocus` keeps the caret in the note while a person presses a name. The panel stands at the first line of the range that shows and follows it as the field or the page scrolls. It closes when the range scrolls out of view or the text no longer has it. Call `showPopover` again in `input` to move it with the text.
 
-The offsets count UTF-16 units, as [on the other platforms](../interactions.md#popovers). Password and search fields, fields with `markup` and fields with `atoms` are refused.
+The offsets count UTF-16 units, as [on the other platforms](../interactions.md#popovers). Password, search and color inputs, fields with `markup` and fields with `atoms` are refused.
 
 ## Add a menu bar
 

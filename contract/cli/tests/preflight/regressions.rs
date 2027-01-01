@@ -1237,19 +1237,24 @@ fn popover_offsets_require_a_host_that_measures_its_fields() {
     }
     // Only Windows points at a caret.
     let page = std::fs::read_to_string(&path).unwrap();
-    app.write(
-        "app.contract",
-        &page.replace("selectionEnd=3", "selectionEnd=1"),
-    );
-    contract::compile_path_ported_for_target(&path, "windows").unwrap();
-    for target in ["ios", "macos"] {
-        let errors = contract::compile_path_ported_for_target(&path, target)
-            .err()
-            .unwrap();
-        let caret = |e: &contract::CompileError| {
-            e.message.contains("cannot point at the caret") && e.span.line == 3
-        };
-        assert!(errors.iter().any(caret), "{errors:?}");
+    let caret = page.replace("selectionEnd=3", "selectionEnd=1");
+    let caret = caret.replace("  action point:", "  state part = \"ing\"\n  action point:");
+    for name in [
+        r#""reading", source"#,
+        r#"`read${part}`, source"#,
+        r#"part == "ing" ? "reading" : "other", source"#,
+    ] {
+        app.write("app.contract", &caret.replace("\"reading\", source", name));
+        contract::compile_path_ported_for_target(&path, "windows").unwrap();
+        for target in ["ios", "macos"] {
+            let errors = contract::compile_path_ported_for_target(&path, target)
+                .err()
+                .unwrap();
+            let caret = |e: &contract::CompileError| {
+                e.message.contains("cannot point at the caret") && e.span.line == 4
+            };
+            assert!(errors.iter().any(caret), "{name} {errors:?}");
+        }
     }
 }
 

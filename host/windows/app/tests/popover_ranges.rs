@@ -152,6 +152,49 @@ fn a_panel_stands_at_the_first_line_of_a_range_that_shows() {
     assert_eq!(corner(&d), None);
 }
 
+/// A line break has a place of its own, also in a line without letters.
+#[test]
+fn a_range_of_blank_lines_stands_at_the_first_that_shows() {
+    // Lines: 1 letters, 2 to 5 blank, 6 letters.
+    let (blank, mixed, end) = ([4, 6], [0, 8], [2, 8]);
+    let source = page(&[blank, mixed, end]);
+    let source = source.replace(LINES.replace('\n', "\\n").as_str(), "aa\\n\\n\\n\\n\\nbb");
+    let mut d = open(&source);
+    click(&mut d, "note");
+    // The third line has the unit 4.
+    point(&mut d, blank);
+    assert_eq!(corner(&d), Some((20, under(3))));
+    scroll(&mut d, 5, 0.);
+    assert_eq!(corner(&d), Some((20, under(1))));
+    scroll(&mut d, 4, 4.);
+    point(&mut d, mixed);
+    assert_eq!(corner(&d), Some((20, under(1) - 4)));
+    scroll(&mut d, 0, 0.);
+    assert_eq!(corner(&d), Some((20, under(1))));
+    point(&mut d, end);
+    assert_eq!(corner(&d), Some((20 + 2 * a(), under(1))));
+}
+
+/// The editor scrolls to a selection after the action that makes it.
+#[test]
+fn a_panel_opens_at_the_words_that_its_action_selects() {
+    let (first, last) = ([2, 5], [60, 62]);
+    let select = "setSelectionRange(\"note\", from, to)\n    showPopover(";
+    let source = page(&[first, last]).replace(
+        "  action point:\n    showPopover(",
+        &format!("  action point:\n    {select}"),
+    );
+    assert!(source.contains(select));
+    let mut d = open(&source);
+    click(&mut d, "note");
+    point(&mut d, last);
+    assert_eq!(corner(&d), Some((20 + 5 * a(), under(3))));
+    scroll(&mut d, 33, 0.);
+    assert_eq!(corner(&d), Some((20 + 5 * a(), under(3))));
+    point(&mut d, first);
+    assert_eq!(corner(&d), Some((20 + 2 * a(), under(1))));
+}
+
 /// The letters around the caret do not say where it is when they are all the same.
 #[test]
 fn a_repeated_letter_does_not_hide_the_caret() {

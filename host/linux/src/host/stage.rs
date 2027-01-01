@@ -740,6 +740,19 @@ impl<
                         }
                     }
                     if self.focused_field() == Some(node) {
+                        // A popover after it can point at the text that it brings into view.
+                        #[cfg(feature = "field-ranges")]
+                        if let EditorCommand::Range {
+                            offsets: [start, end],
+                            backward,
+                            ..
+                        } = command
+                        {
+                            if self.editable(node) {
+                                let caret = if backward { start } else { end };
+                                self.field_selected(node, caret as usize);
+                            }
+                        }
                         let generation = self.snapshot.item(node).unwrap().node.generation;
                         self.aimed.push(Aim::Focused(node, generation, command));
                     }
