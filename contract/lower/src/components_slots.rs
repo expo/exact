@@ -17,7 +17,7 @@ pub(crate) struct Scrolled<'a> {
     row_windows: BTreeSet<&'a str>,
     /// Those of `row_windows` whose list has a border.
     bordered: BTreeSet<&'a str>,
-    /// Those with `children` in a box that the call sizes.
+    /// Those whose caller or placement decides how to size a scroll in `children`.
     sized: BTreeSet<&'a str>,
     /// In a native build, those with `children` in boxes that place an element with a `position`
     /// differently, and those that have such an element.
@@ -62,6 +62,16 @@ impl<'a> Scrolled<'a> {
                 })
             })
         };
+        // A shared fill has one set of styles. Expand a scroll at its placements
+        // when only some of them give it the height of a vertical panel.
+        let mut sized = around(|c, _, attrs| crate::scroll_bounds::sized_by_call(c, attrs));
+        sized.extend(holding_slot_wrappers(components, |c| {
+            if slots(c) < 2 {
+                return false;
+            }
+            let places = places(c, components, &style);
+            places.iter().any(|p| p.vertical) && places.iter().any(|p| !p.vertical)
+        }));
         Self {
             scrollers: around(|_, tag, _| is_scroller(tag)),
             lists: around(|_, tag, attrs| {
@@ -72,7 +82,7 @@ impl<'a> Scrolled<'a> {
                 crate::collection::is_virtual_list(tag, attrs)
                     && attrs.iter().any(|a| property(a).starts_with("border"))
             }),
-            sized: around(|c, _, attrs| crate::scroll_bounds::sized_by_call(c, attrs)),
+            sized,
             repeated,
             positioned,
             windows: std::cell::OnceCell::new(),
@@ -213,17 +223,24 @@ fn flows(row: &Node, tag: &str, bordered: bool, file: &File) -> bool {
 /// Whether the virtualized list of `c` with these `attrs` and `children` lowers alike for every
 /// loop that a call supplies. The list says how high a row is, since each call has rows of its own,
 /// and it reads no key of a row.
-pub(crate) fn holds_window(c: &Component, attrs: &[Attr], children: &[Node]) -> bool {
+pub(crate) fn check_window(
+    c: &Component,
+    attrs: &[Attr],
+    children: &[Node],
+) -> Result<(), &'static str> {
     let slots = Node::walk(&c.view).filter(|n| matches!(n, Node::Children { .. }));
-    matches!(children, [Node::Children { .. }])
-        && slots.count() == 1
+    if slots.count() > 1 {
+        return Err("virtual-list-children-in-multiple-places");
+    }
+    let shared = matches!(children, [Node::Children { .. }])
         && attrs.iter().any(|a| a.name == "estimated-item-height")
         && !attrs.iter().any(|a| {
             matches!(
                 a.name.as_str(),
                 "keep-mounted" | "display" | "class" | "press" | "scroll-snap-type"
             )
-        })
+        });
+    shared.then_some(()).ok_or("placed-scroller")
 }
 
 /// The property that `a` sets, without its condition.
@@ -359,6 +376,7 @@ fn draws(nodes: &[Node]) -> bool {
 pub(crate) struct Place<'n> {
     /// The element, or `None` where that is the one around the call.
     tag: Option<&'n str>,
+    vertical: bool,
     /// Whether it is a list with the platform's rows.
     pub(crate) rows: bool,
     pub(crate) cards: bool,
@@ -381,6 +399,7 @@ pub(crate) fn places<'n, 's>(
     let mut found = BTreeSet::new();
     let outside = Place {
         tag: None,
+        vertical: false,
         rows: false,
         cards: false,
         element: None,
@@ -429,6 +448,7 @@ fn visit<'n, 's>(
                 all.extend(attrs.iter().cloned());
                 let place = Place {
                     tag: Some(tag),
+                    vertical: crate::scroll_bounds::vertical(&all),
                     rows: crate::cells::rows(tag, &all, children, false),
                     cards: crate::cells::cards(tag, &all),
                     element: Some(node),

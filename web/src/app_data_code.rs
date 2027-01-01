@@ -140,16 +140,9 @@ pub(crate) fn read_all_app_code(app: &Path) -> Result<Vec<(Language, Vec<u8>)>, 
     Ok(out)
 }
 
-/// Parses `net.fetch` lines from `app.json` `"grants"` using `exact_grants`, and refuses
-/// native-only grants (`secret.keep`, `background.sync`, `background_tasks`) on the web using the
-/// table's refusal sentences (P15).
+/// The `net.fetch` and `net.websocket` lines of `app.json` that a page can honor. The other lines
+/// are for the app's native hosts: a call that needs one fails in the browser and says why.
 pub(crate) fn parse_fetch_grants(manifest: &serde_json::Value) -> Result<FetchGrants, String> {
-    if manifest["background_tasks"]
-        .as_array()
-        .is_some_and(|rows| !rows.is_empty())
-    {
-        return Err(exact_library_build::capabilities::host_refusal("web_background").into());
-    }
     let mut out = FetchGrants::default();
     let lines = manifest["grants"]
         .as_array()
@@ -160,12 +153,6 @@ pub(crate) fn parse_fetch_grants(manifest: &serde_json::Value) -> Result<FetchGr
         let line = raw.trim();
         let mut words = line.split_whitespace();
         let cap = words.next();
-        if cap == Some("secret.keep") {
-            return Err(exact_library_build::capabilities::host_refusal("web_secrets").into());
-        }
-        if cap == Some("background.sync") {
-            return Err(exact_library_build::capabilities::host_refusal("web_background").into());
-        }
         if cap == Some("net.websocket") {
             let rest: Vec<&str> = words.collect();
             if rest.first().copied() == Some("self") {
@@ -188,12 +175,6 @@ pub(crate) fn parse_fetch_grants(manifest: &serde_json::Value) -> Result<FetchGr
                     }
                     Grant::WebSocketScheme(scheme) => {
                         push_ws_target(&mut out, FetchTarget::Scheme(scheme.clone()))?
-                    }
-                    Grant::WebSocketLocalNetwork { .. } => {
-                        return Err(exact_library_build::capabilities::host_refusal(
-                            "web_ws_local_network",
-                        )
-                        .into());
                     }
                     _ => {}
                 }
@@ -227,12 +208,6 @@ pub(crate) fn parse_fetch_grants(manifest: &serde_json::Value) -> Result<FetchGr
                 }
                 Grant::FetchScheme(scheme) => {
                     push_target(&mut out, FetchTarget::Scheme(scheme.clone()), None)?
-                }
-                Grant::FetchLocalNetwork { .. } => {
-                    return Err(exact_library_build::capabilities::host_refusal(
-                        "web_local_network",
-                    )
-                    .into());
                 }
                 Grant::FetchMethods { target, methods } => {
                     let list = methods.iter().map(|m| m.as_str().to_owned()).collect();
@@ -284,11 +259,7 @@ fn push_ws_target(out: &mut FetchGrants, target: FetchTarget) -> Result<(), Stri
             }
             RuleTarget::Scheme(formatted)
         }
-        FetchTarget::LocalNetwork { .. } => {
-            return Err(
-                exact_library_build::capabilities::host_refusal("web_ws_local_network").into(),
-            );
-        }
+        FetchTarget::LocalNetwork { .. } => return Ok(()),
     };
     out.ws_rules.push(rule_target);
     Ok(())
@@ -329,11 +300,7 @@ fn push_target(
             }
             RuleTarget::Scheme(formatted)
         }
-        FetchTarget::LocalNetwork { .. } => {
-            return Err(
-                exact_library_build::capabilities::host_refusal("web_local_network").into(),
-            );
-        }
+        FetchTarget::LocalNetwork { .. } => return Ok(()),
     };
     out.rules.push(FetchRule {
         target: rule_target,

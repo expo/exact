@@ -1430,6 +1430,23 @@ component App:
 range refinement `…..…` has lower bound greater than upper bound
 ```
 
+### `syntax-refresh-all`
+
+```contract
+source getName() -> string:
+  url "https://api.example.com/name"
+component App:
+  resource name = getName()
+  action reload:
+    refresh all name
+  view:
+    button name press=reload
+```
+
+```text
+6:5 [syntax-refresh-all] `refresh all` asks for every open visit of a route's screen, and no such screen declares `name`. Write `refresh name`, which asks for all of it.
+```
+
 ### `syntax-refused-idiom`
 
 ```contract
@@ -3532,7 +3549,7 @@ component Row(@footer: view):
 ### `type-model-argument`
 
 ```text
-`loadModel` answers `true` once the model is on the device, and `unloadModel` answers `false`: declare `mutation shown as shape bool`
+`loadModel` answers `true` once the model is on the device, and `unloadModel` answers `false`: declare `mutation shown as shape bool`, or `mutation shown as shape LoadedModel` to hear the model's animations too, in an app with no type of its own of that name
 `loadModel` takes the name of the game's canvas as a literal, the name of a place and the URL of a converted model: `send shown = loadModel("world", "stage", url)`
 `unloadModel` takes the name of the game's canvas as a literal and the name of a place: `send shown = unloadModel("world", "stage")`
 … names no canvas surface `…`
@@ -3626,7 +3643,7 @@ component A:
 ```
 
 ```text
-3:5 [type-open-url-argument] `openURL` takes the URL, then optionally the `id` of the element whose `change` hears `opened` or `failed`: `openURL(url)`, `openURL(url, "opened")`
+3:5 [type-open-url-argument] `openURL` takes the URL, then optionally the `id` of the element whose `change` hears `opened` or `failed`: `openURL(url)`, `openURL(url, "opened")`. Add `target="_self"` to open it in the current tab on the web. `target="_blank"` is the default
 ```
 
 ### `type-open-window`
@@ -4966,7 +4983,7 @@ component A:
 ```
 
 ```text
-3:15 [type-unknown] unknown type `actionfoo`; known named types: `number`, `string`, `bool`, `unit`, `action`, `AtomEvent`, `AtomFace`, `CharacterRange`, `ClipboardEvent`, `CompositionEvent`, `DOMRect`, `DOMRectReadOnly`, `DragDataItem`, `DragEvent`, `ExactAccount`, `ExactTime`, `Failure`, `FocusEvent`, `FrameCapture`, `FrameDownload`, `FrameMessage`, `FrameNavigation`, `FrameNewWindow`, `FrameUserPrompt`, `Geometry`, `Grapheme`, `HistorySwipeEvent`, `InputEvent`, `IntersectionObserverEntry`, `KeyboardEvent`, `KeyboardGeometryEvent`, `ListActionEvent`, `MIDIMessageEvent`, `MarkdownSelection`, `MediaMetadata`, `MediaSessionActionDetails`, `MouseEvent`, `Picked`, `PointerEvent`, `PointerSample`, `RangeResult`, `ReorderEvent`, `ScrollDragEvent`, `ScrollEvent`, `ScrollMetrics`, `Selection`, `SnapEvent`, `SnapTarget`, `TextDecorationSpan`, `TextDecorations`, `TextRange`, `ToggleEvent`, `WheelEvent`
+3:15 [type-unknown] unknown type `actionfoo`; known named types: `number`, `string`, `bool`, `unit`, `action`, `AtomEvent`, `AtomFace`, `CharacterRange`, `ClipboardEvent`, `CompositionEvent`, `DOMRect`, `DOMRectReadOnly`, `DragDataItem`, `DragEvent`, `ExactAccount`, `ExactTime`, `Failure`, `FocusEvent`, `FrameCapture`, `FrameDownload`, `FrameMessage`, `FrameNavigation`, `FrameNewWindow`, `FrameUserPrompt`, `Geometry`, `Grapheme`, `HistorySwipeEvent`, `InputEvent`, `IntersectionObserverEntry`, `KeyboardEvent`, `KeyboardGeometryEvent`, `ListActionEvent`, `LoadedModel`, `MIDIMessageEvent`, `MarkdownSelection`, `MediaMetadata`, `MediaSessionActionDetails`, `ModelClip`, `MouseEvent`, `Picked`, `PointerEvent`, `PointerSample`, `RangeResult`, `ReorderEvent`, `ScrollDragEvent`, `ScrollEvent`, `ScrollMetrics`, `Selection`, `SnapEvent`, `SnapTarget`, `TextDecorationSpan`, `TextDecorations`, `TextRange`, `ToggleEvent`, `WheelEvent`
 ```
 
 ### `type-unknown-action`
@@ -7058,7 +7075,7 @@ this target cannot open the origin collection `…`
 ```text
 A horizontal strip moves items within one list. Remove `reorderGroup` or use vertical lists.
 reordering is not built for a virtualized list in another's row
-… cannot reorder a horizontal strip. Target iOS or macOS, or remove `reorderdrop` and `reorderFor`. To keep every clip mounted, also remove `virtualized` and options such as `estimated-item-width`. On Android and Linux, a strip that stays virtualized needs `direction="ltr"` if the app can run from right to left.
+… cannot reorder a horizontal strip. Target iOS or macOS, or remove `reorderdrop` and `reorderFor`. To keep every clip mounted, also remove `virtualized` and options such as `estimated-item-width`.
 ```
 
 ### `lower-collection-served-write`
@@ -7340,6 +7357,7 @@ component A:
 
 ```text
 An `input` has one font, so it cannot draw the `…` of `decoration …`. Use a `textarea`, or remove `…`
+Only a `textarea` can round the background of `decoration …`. Remove `border-radius` or keep that decoration in a separate file
 Remove either `atoms` or `decorations`
 The `…` of `decoration …` can change line breaks on `text`. Remove `…` or keep that decoration in a separate file
 `decorations` paints a `text` with its own string outside an inline run or SVG, a plain `textarea` or an `input` whose `type` is `text`, `search`, `email`, `url` or `tel`. A `markup="markdown"` field's paint is its Markdown editor's
@@ -7348,10 +7366,11 @@ The `…` of `decoration …` can change line breaks on `text`. Remove `…` or 
 ### `lower-decoration-style`
 
 ```text
+The `border-radius` of `decoration …` takes one nonnegative length in points. Use `border-radius=6`
 `decoration …`'s `…` takes a literal value
 `decoration …`'s line takes no colour of its own. Write `…` without the colour, and the line is drawn in the decoration's `color`
 `…` cannot draw the `…` of `decoration …` in a field. Remove `decorations` to keep the plain field, or target web, iOS, macOS, Android, Linux or Windows.
-`…` cannot style a decoration. Use `color`, `background-color`, `text-decoration`, `text-decoration-line`, `font-style` or `font-weight`
+`…` cannot style a decoration. Use `color`, `background-color`, `border-radius`, `text-decoration`, `text-decoration-line`, `font-style` or `font-weight`
 ```
 
 ### `lower-default-surface`
@@ -10552,7 +10571,7 @@ notification action names must be nonempty, contain neither `,` nor `=`, and be 
 ### `contract-module-kind`
 
 ```text
-To read the stream `…` from `…` in app.ts on Android, use an app without dataActor.
+To call `…` from `…` on Android, use Contract or remove dataActor from app.json.
 To read the stream `…` from `…` in app.ts on iOS or macOS, use a standalone app without dataActor or collections.
 Use `…` from `…` as a Contract resource. TypeScript can call only `async` operations….
 `…` is a send of `…`: a mutation sends it, `send m = …(…)`
@@ -10632,7 +10651,7 @@ Remove `…` on … or use it in a macOS entry.
 Remove actions from scheduleLocal on …. iOS, macOS, Linux and Windows support local reminder buttons.
 Remove alternate_icons for … or build for iOS or Android.
 Remove controls for …. Recording controls require a standalone iOS development build.
-Remove delivery.json or dataActor. Apple updates cannot change the shared sources or WebSocket transport linked into the app.
+Remove delivery.json or dataActor. Updates cannot change the shared sources or WebSocket transport linked into the app.
 Remove notificationclick on …. iOS, macOS, Android, Linux, Windows and the web deliver reminder clicks.
 Remove tapUrl from scheduleLocal on …. Use iOS, macOS, Android, Linux, Windows or the web to open reminder paths.
 Remove … for `…` or choose a supported target. ….
@@ -10778,7 +10797,7 @@ component A:
 ### `contract-ts-driver`
 
 ```text
-A confined dataActor needs bytecode alone for iOS, Linux or macOS. Rebuild without --map.
+A confined dataActor needs bytecode alone for Android, iOS, Linux or macOS. Rebuild without --map.
 The installed exact-ts-build does not match this build of Exact and cannot compile this app.ts. Run this from the clone: cargo install --locked --force --path js/ts-build --root "…"
 expected a stateless native bytecode profile
 invalid TypeScript driver refusal
@@ -11634,7 +11653,8 @@ iOS cannot load this image data URL. For SVG, bind `d` and `fill` on a `path` in
 ### `model-target`
 
 ```text
-`…` does not answer `…` yet: only the web hands a model to a running game. Call it only where the `platform` field of `exactPage()` is `"web"`.
+`android` answers `…` without the model's animations. Declare the mutation as `shape bool`, or call it only where the `platform` field of `exactPage()` is `"web"`.
+`…` does not answer `…` yet. Call it only where the `platform` field of `exactPage()` is `"web"` or `"android"`.
 ```
 
 ### `mouse-detail-target`

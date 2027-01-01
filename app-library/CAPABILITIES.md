@@ -245,10 +245,10 @@ Native hosts impose no batch size, record count, or kept-table limit of Exact's 
 | TypeScript (`app.ts`) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Refused | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) |
 | Rust (`app.rs`) | Works | Works | Works | Works | Works | Works | Works | Works |
 | C (`app.c`) | Works | Works | Works | Works | Works | Works | Works | Works |
-| C++ (`app.cpp`) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) |
-| Zig (`app.zig`) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) |
-| Laser S (`app.lsr`) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Refused |
-| Blood (`app.blood`) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Refused | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) |
+| C++ (`app.cpp`) | Works | Works | Works | Gap (2026-12-30) | Works | Works | Works | Works |
+| Zig (`app.zig`) | Works | Works | Works | Gap (2026-12-30) | Works | Works | Works | Works |
+| Laser S (`app.lsr`) | Works | Works | Works | Gap (2026-12-30) | Works | Works | Works | Refused |
+| Blood (`app.blood`) | Works | Works | Works | Gap (2026-12-30) | Refused | Works | Works | Works |
 | Swift (`app.swift`) | Works | Works | Works | Gap (2026-12-31) | Works | Works | Works | Works |
 | Kotlin (`app.kt`) | Works | Works | Works | Refused | Works | Works | Works | Works |
 | Alien (`app.aln`) | Works | Works | Works | Gap (2026-12-31) | Works | Works | Works | Gap (2026-12-31) |
@@ -262,36 +262,10 @@ Native hosts impose no batch size, record count, or kept-table limit of Exact's 
 - `app.ts` on Web (2026-12-30): Ordinary app.ts cannot await timers outside dataActor.
 - `app.ts` on Linux (2026-12-30): Ordinary app.ts cannot await timers outside dataActor.
 - `app.ts` on Windows (2026-12-30): Ordinary app.ts cannot await timers outside dataActor.
-- `app.cpp` on exact test (2026-12-30): C++ host services SDK is not written yet.
-- `app.cpp` on macOS (2026-12-30): C++ host services SDK is not written yet.
-- `app.cpp` on iOS (2026-12-30): C++ host services SDK is not written yet.
-- `app.cpp` on watchOS (2026-12-30): C++ host services SDK is not written yet.
-- `app.cpp` on Android (2026-12-30): C++ host services SDK is not written yet.
-- `app.cpp` on Web (2026-12-30): C++ host services SDK is not written yet.
-- `app.cpp` on Linux (2026-12-30): C++ host services SDK is not written yet.
-- `app.cpp` on Windows (2026-12-30): C++ host services SDK is not written yet.
-- `app.zig` on exact test (2026-12-30): Zig host services SDK is not written yet.
-- `app.zig` on macOS (2026-12-30): Zig host services SDK is not written yet.
-- `app.zig` on iOS (2026-12-30): Zig host services SDK is not written yet.
-- `app.zig` on watchOS (2026-12-30): Zig host services SDK is not written yet.
-- `app.zig` on Android (2026-12-30): Zig host services SDK is not written yet.
-- `app.zig` on Web (2026-12-30): Zig host services SDK is not written yet.
-- `app.zig` on Linux (2026-12-30): Zig host services SDK is not written yet.
-- `app.zig` on Windows (2026-12-30): Zig host services SDK is not written yet.
-- `app.lsr` on exact test (2026-12-30): Laser S host services SDK is not written yet.
-- `app.lsr` on macOS (2026-12-30): Laser S host services SDK is not written yet.
-- `app.lsr` on iOS (2026-12-30): Laser S host services SDK is not written yet.
-- `app.lsr` on watchOS (2026-12-30): Laser S host services SDK is not written yet.
-- `app.lsr` on Android (2026-12-30): Laser S host services SDK is not written yet.
-- `app.lsr` on Web (2026-12-30): Laser S host services SDK is not written yet.
-- `app.lsr` on Linux (2026-12-30): Laser S host services SDK is not written yet.
-- `app.blood` on exact test (2026-12-30): Blood host services SDK is not written yet.
-- `app.blood` on macOS (2026-12-30): Blood host services SDK is not written yet.
-- `app.blood` on iOS (2026-12-30): Blood host services SDK is not written yet.
-- `app.blood` on watchOS (2026-12-30): Blood host services SDK is not written yet.
-- `app.blood` on Web (2026-12-30): Blood host services SDK is not written yet.
-- `app.blood` on Linux (2026-12-30): Blood host services SDK is not written yet.
-- `app.blood` on Windows (2026-12-30): Blood host services SDK is not written yet.
+- `app.cpp` on watchOS (2026-12-30): watchOS host services for compiled app code are not wired yet.
+- `app.zig` on watchOS (2026-12-30): watchOS host services for compiled app code are not wired yet.
+- `app.lsr` on watchOS (2026-12-30): watchOS host services for compiled app code are not wired yet.
+- `app.blood` on watchOS (2026-12-30): watchOS host services for compiled app code are not wired yet.
 - `app.swift` on watchOS (2026-12-31): The Swift service program has not been verified on watchOS.
 - `app.aln` on watchOS (2026-12-31): Alien 0.1.1 has no watchOS target; remove app.aln or use app.rs, app.c, app.cpp, app.zig, app.lsr, app.blood, or app.swift on watchOS.
 - `app.aln` on Windows (2026-12-31): Alien 0.1.1 publishes no Windows host compiler binary (its unreleased cross-built alien.exe rejects --lib); remove app.aln on Windows or use another language.
@@ -303,10 +277,10 @@ Native hosts impose no batch size, record count, or kept-table limit of Exact's 
 | TypeScript (`app.ts`) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Refused | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) |
 | Rust (`app.rs`) | Works | Works | Works | Works | Works | Works | Works | Works |
 | C (`app.c`) | Works | Works | Works | Works | Works | Works | Works | Works |
-| C++ (`app.cpp`) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) |
-| Zig (`app.zig`) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) |
-| Laser S (`app.lsr`) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Refused |
-| Blood (`app.blood`) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Refused | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) |
+| C++ (`app.cpp`) | Works | Works | Works | Gap (2026-12-30) | Works | Works | Works | Works |
+| Zig (`app.zig`) | Works | Works | Works | Gap (2026-12-30) | Works | Works | Works | Works |
+| Laser S (`app.lsr`) | Works | Works | Works | Gap (2026-12-30) | Works | Works | Works | Refused |
+| Blood (`app.blood`) | Works | Works | Works | Gap (2026-12-30) | Refused | Works | Works | Works |
 | Swift (`app.swift`) | Works | Works | Works | Gap (2026-12-31) | Works | Works | Works | Works |
 | Kotlin (`app.kt`) | Works | Works | Works | Refused | Works | Works | Works | Works |
 | Alien (`app.aln`) | Works | Works | Works | Gap (2026-12-31) | Works | Works | Works | Gap (2026-12-31) |
@@ -320,36 +294,10 @@ Native hosts impose no batch size, record count, or kept-table limit of Exact's 
 - `app.ts` on Web (2026-12-30): Ordinary app.ts does not receive lifecycle or memory-warning streams.
 - `app.ts` on Linux (2026-12-30): Ordinary app.ts does not receive lifecycle or memory-warning streams.
 - `app.ts` on Windows (2026-12-30): Ordinary app.ts does not receive lifecycle or memory-warning streams.
-- `app.cpp` on exact test (2026-12-30): C++ host services SDK is not written yet.
-- `app.cpp` on macOS (2026-12-30): C++ host services SDK is not written yet.
-- `app.cpp` on iOS (2026-12-30): C++ host services SDK is not written yet.
-- `app.cpp` on watchOS (2026-12-30): C++ host services SDK is not written yet.
-- `app.cpp` on Android (2026-12-30): C++ host services SDK is not written yet.
-- `app.cpp` on Web (2026-12-30): C++ host services SDK is not written yet.
-- `app.cpp` on Linux (2026-12-30): C++ host services SDK is not written yet.
-- `app.cpp` on Windows (2026-12-30): C++ host services SDK is not written yet.
-- `app.zig` on exact test (2026-12-30): Zig host services SDK is not written yet.
-- `app.zig` on macOS (2026-12-30): Zig host services SDK is not written yet.
-- `app.zig` on iOS (2026-12-30): Zig host services SDK is not written yet.
-- `app.zig` on watchOS (2026-12-30): Zig host services SDK is not written yet.
-- `app.zig` on Android (2026-12-30): Zig host services SDK is not written yet.
-- `app.zig` on Web (2026-12-30): Zig host services SDK is not written yet.
-- `app.zig` on Linux (2026-12-30): Zig host services SDK is not written yet.
-- `app.zig` on Windows (2026-12-30): Zig host services SDK is not written yet.
-- `app.lsr` on exact test (2026-12-30): Laser S host services SDK is not written yet.
-- `app.lsr` on macOS (2026-12-30): Laser S host services SDK is not written yet.
-- `app.lsr` on iOS (2026-12-30): Laser S host services SDK is not written yet.
-- `app.lsr` on watchOS (2026-12-30): Laser S host services SDK is not written yet.
-- `app.lsr` on Android (2026-12-30): Laser S host services SDK is not written yet.
-- `app.lsr` on Web (2026-12-30): Laser S host services SDK is not written yet.
-- `app.lsr` on Linux (2026-12-30): Laser S host services SDK is not written yet.
-- `app.blood` on exact test (2026-12-30): Blood host services SDK is not written yet.
-- `app.blood` on macOS (2026-12-30): Blood host services SDK is not written yet.
-- `app.blood` on iOS (2026-12-30): Blood host services SDK is not written yet.
-- `app.blood` on watchOS (2026-12-30): Blood host services SDK is not written yet.
-- `app.blood` on Web (2026-12-30): Blood host services SDK is not written yet.
-- `app.blood` on Linux (2026-12-30): Blood host services SDK is not written yet.
-- `app.blood` on Windows (2026-12-30): Blood host services SDK is not written yet.
+- `app.cpp` on watchOS (2026-12-30): watchOS host services for compiled app code are not wired yet.
+- `app.zig` on watchOS (2026-12-30): watchOS host services for compiled app code are not wired yet.
+- `app.lsr` on watchOS (2026-12-30): watchOS host services for compiled app code are not wired yet.
+- `app.blood` on watchOS (2026-12-30): watchOS host services for compiled app code are not wired yet.
 - `app.swift` on watchOS (2026-12-31): The Swift service program has not been verified on watchOS.
 - `app.aln` on watchOS (2026-12-31): Alien 0.1.1 has no watchOS target; remove app.aln or use app.rs, app.c, app.cpp, app.zig, app.lsr, app.blood, or app.swift on watchOS.
 - `app.aln` on Windows (2026-12-31): Alien 0.1.1 publishes no Windows host compiler binary (its unreleased cross-built alien.exe rejects --lib); remove app.aln on Windows or use another language.
@@ -361,10 +309,10 @@ Native hosts impose no batch size, record count, or kept-table limit of Exact's 
 | TypeScript (`app.ts`) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Refused | Gap (2026-12-30) | Refused | Gap (2026-12-30) | Gap (2026-12-30) |
 | Rust (`app.rs`) | Works | Works | Works | Works | Works | Refused | Works | Works |
 | C (`app.c`) | Works | Works | Works | Works | Works | Refused | Works | Works |
-| C++ (`app.cpp`) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Refused | Gap (2026-12-30) | Gap (2026-12-30) |
-| Zig (`app.zig`) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Refused | Gap (2026-12-30) | Gap (2026-12-30) |
-| Laser S (`app.lsr`) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Refused | Gap (2026-12-30) | Refused |
-| Blood (`app.blood`) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Refused | Refused | Gap (2026-12-30) | Gap (2026-12-30) |
+| C++ (`app.cpp`) | Works | Works | Works | Gap (2026-12-30) | Works | Refused | Works | Works |
+| Zig (`app.zig`) | Works | Works | Works | Gap (2026-12-30) | Works | Refused | Works | Works |
+| Laser S (`app.lsr`) | Works | Works | Works | Gap (2026-12-30) | Works | Refused | Works | Refused |
+| Blood (`app.blood`) | Works | Works | Works | Gap (2026-12-30) | Refused | Refused | Works | Works |
 | Swift (`app.swift`) | Works | Works | Works | Gap (2026-12-31) | Works | Refused | Works | Works |
 | Kotlin (`app.kt`) | Works | Works | Works | Refused | Works | Refused | Works | Works |
 | Alien (`app.aln`) | Works | Works | Works | Gap (2026-12-31) | Works | Refused | Works | Gap (2026-12-31) |
@@ -377,32 +325,10 @@ Native hosts impose no batch size, record count, or kept-table limit of Exact's 
 - `app.ts` on Android (2026-12-30): app.ts exact:secret is capped at 64 KiB and does not expose accessibility, unlock prompts, access groups, or hardware keys.
 - `app.ts` on Linux (2026-12-30): app.ts exact:secret is capped at 64 KiB and does not expose hardware keys.
 - `app.ts` on Windows (2026-12-30): app.ts exact:secret is capped at 64 KiB and does not expose TPM hardware keys.
-- `app.cpp` on exact test (2026-12-30): C++ host services SDK is not written yet.
-- `app.cpp` on macOS (2026-12-30): C++ host services SDK is not written yet.
-- `app.cpp` on iOS (2026-12-30): C++ host services SDK is not written yet.
-- `app.cpp` on watchOS (2026-12-30): C++ host services SDK is not written yet.
-- `app.cpp` on Android (2026-12-30): C++ host services SDK is not written yet.
-- `app.cpp` on Linux (2026-12-30): C++ host services SDK is not written yet.
-- `app.cpp` on Windows (2026-12-30): C++ host services SDK is not written yet.
-- `app.zig` on exact test (2026-12-30): Zig host services SDK is not written yet.
-- `app.zig` on macOS (2026-12-30): Zig host services SDK is not written yet.
-- `app.zig` on iOS (2026-12-30): Zig host services SDK is not written yet.
-- `app.zig` on watchOS (2026-12-30): Zig host services SDK is not written yet.
-- `app.zig` on Android (2026-12-30): Zig host services SDK is not written yet.
-- `app.zig` on Linux (2026-12-30): Zig host services SDK is not written yet.
-- `app.zig` on Windows (2026-12-30): Zig host services SDK is not written yet.
-- `app.lsr` on exact test (2026-12-30): Laser S host services SDK is not written yet.
-- `app.lsr` on macOS (2026-12-30): Laser S host services SDK is not written yet.
-- `app.lsr` on iOS (2026-12-30): Laser S host services SDK is not written yet.
-- `app.lsr` on watchOS (2026-12-30): Laser S host services SDK is not written yet.
-- `app.lsr` on Android (2026-12-30): Laser S host services SDK is not written yet.
-- `app.lsr` on Linux (2026-12-30): Laser S host services SDK is not written yet.
-- `app.blood` on exact test (2026-12-30): Blood host services SDK is not written yet.
-- `app.blood` on macOS (2026-12-30): Blood host services SDK is not written yet.
-- `app.blood` on iOS (2026-12-30): Blood host services SDK is not written yet.
-- `app.blood` on watchOS (2026-12-30): Blood host services SDK is not written yet.
-- `app.blood` on Linux (2026-12-30): Blood host services SDK is not written yet.
-- `app.blood` on Windows (2026-12-30): Blood host services SDK is not written yet.
+- `app.cpp` on watchOS (2026-12-30): watchOS host services for compiled app code are not wired yet.
+- `app.zig` on watchOS (2026-12-30): watchOS host services for compiled app code are not wired yet.
+- `app.lsr` on watchOS (2026-12-30): watchOS host services for compiled app code are not wired yet.
+- `app.blood` on watchOS (2026-12-30): watchOS host services for compiled app code are not wired yet.
 - `app.swift` on watchOS (2026-12-31): The Swift service program has not been verified on watchOS.
 - `app.aln` on watchOS (2026-12-31): Alien 0.1.1 has no watchOS target; remove app.aln or use app.rs, app.c, app.cpp, app.zig, app.lsr, app.blood, or app.swift on watchOS.
 - `app.aln` on Windows (2026-12-31): Alien 0.1.1 publishes no Windows host compiler binary (its unreleased cross-built alien.exe rejects --lib); remove app.aln on Windows or use another language.
@@ -414,10 +340,10 @@ Native hosts impose no batch size, record count, or kept-table limit of Exact's 
 | TypeScript (`app.ts`) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Refused | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) |
 | Rust (`app.rs`) | Works | Works | Works | Works | Works | Works | Works | Works |
 | C (`app.c`) | Works | Works | Works | Works | Works | Works | Works | Works |
-| C++ (`app.cpp`) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) |
-| Zig (`app.zig`) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) |
-| Laser S (`app.lsr`) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Refused |
-| Blood (`app.blood`) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Refused | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) |
+| C++ (`app.cpp`) | Works | Works | Works | Gap (2026-12-30) | Works | Works | Works | Works |
+| Zig (`app.zig`) | Works | Works | Works | Gap (2026-12-30) | Works | Works | Works | Works |
+| Laser S (`app.lsr`) | Works | Works | Works | Gap (2026-12-30) | Works | Works | Works | Refused |
+| Blood (`app.blood`) | Works | Works | Works | Gap (2026-12-30) | Refused | Works | Works | Works |
 | Swift (`app.swift`) | Works | Works | Works | Gap (2026-12-31) | Works | Works | Works | Works |
 | Kotlin (`app.kt`) | Works | Works | Works | Refused | Works | Works | Works | Works |
 | Alien (`app.aln`) | Works | Works | Works | Gap (2026-12-31) | Works | Works | Works | Gap (2026-12-31) |
@@ -431,36 +357,10 @@ Native hosts impose no batch size, record count, or kept-table limit of Exact's 
 - `app.ts` on Web (2026-12-30): Ordinary app.ts does not expose OPFS private files or bundled assets.
 - `app.ts` on Linux (2026-12-30): Ordinary app.ts has no native folder paths or OS file watchers.
 - `app.ts` on Windows (2026-12-30): Ordinary app.ts has no native folder paths or OS file watchers.
-- `app.cpp` on exact test (2026-12-30): C++ host services SDK is not written yet.
-- `app.cpp` on macOS (2026-12-30): C++ host services SDK is not written yet.
-- `app.cpp` on iOS (2026-12-30): C++ host services SDK is not written yet.
-- `app.cpp` on watchOS (2026-12-30): C++ host services SDK is not written yet.
-- `app.cpp` on Android (2026-12-30): C++ host services SDK is not written yet.
-- `app.cpp` on Web (2026-12-30): C++ host services SDK is not written yet.
-- `app.cpp` on Linux (2026-12-30): C++ host services SDK is not written yet.
-- `app.cpp` on Windows (2026-12-30): C++ host services SDK is not written yet.
-- `app.zig` on exact test (2026-12-30): Zig host services SDK is not written yet.
-- `app.zig` on macOS (2026-12-30): Zig host services SDK is not written yet.
-- `app.zig` on iOS (2026-12-30): Zig host services SDK is not written yet.
-- `app.zig` on watchOS (2026-12-30): Zig host services SDK is not written yet.
-- `app.zig` on Android (2026-12-30): Zig host services SDK is not written yet.
-- `app.zig` on Web (2026-12-30): Zig host services SDK is not written yet.
-- `app.zig` on Linux (2026-12-30): Zig host services SDK is not written yet.
-- `app.zig` on Windows (2026-12-30): Zig host services SDK is not written yet.
-- `app.lsr` on exact test (2026-12-30): Laser S host services SDK is not written yet.
-- `app.lsr` on macOS (2026-12-30): Laser S host services SDK is not written yet.
-- `app.lsr` on iOS (2026-12-30): Laser S host services SDK is not written yet.
-- `app.lsr` on watchOS (2026-12-30): Laser S host services SDK is not written yet.
-- `app.lsr` on Android (2026-12-30): Laser S host services SDK is not written yet.
-- `app.lsr` on Web (2026-12-30): Laser S host services SDK is not written yet.
-- `app.lsr` on Linux (2026-12-30): Laser S host services SDK is not written yet.
-- `app.blood` on exact test (2026-12-30): Blood host services SDK is not written yet.
-- `app.blood` on macOS (2026-12-30): Blood host services SDK is not written yet.
-- `app.blood` on iOS (2026-12-30): Blood host services SDK is not written yet.
-- `app.blood` on watchOS (2026-12-30): Blood host services SDK is not written yet.
-- `app.blood` on Web (2026-12-30): Blood host services SDK is not written yet.
-- `app.blood` on Linux (2026-12-30): Blood host services SDK is not written yet.
-- `app.blood` on Windows (2026-12-30): Blood host services SDK is not written yet.
+- `app.cpp` on watchOS (2026-12-30): watchOS host services for compiled app code are not wired yet.
+- `app.zig` on watchOS (2026-12-30): watchOS host services for compiled app code are not wired yet.
+- `app.lsr` on watchOS (2026-12-30): watchOS host services for compiled app code are not wired yet.
+- `app.blood` on watchOS (2026-12-30): watchOS host services for compiled app code are not wired yet.
 - `app.swift` on watchOS (2026-12-31): The Swift service program has not been verified on watchOS.
 - `app.aln` on watchOS (2026-12-31): Alien 0.1.1 has no watchOS target; remove app.aln or use app.rs, app.c, app.cpp, app.zig, app.lsr, app.blood, or app.swift on watchOS.
 - `app.aln` on Windows (2026-12-31): Alien 0.1.1 publishes no Windows host compiler binary (its unreleased cross-built alien.exe rejects --lib); remove app.aln on Windows or use another language.
@@ -472,10 +372,10 @@ Native hosts impose no batch size, record count, or kept-table limit of Exact's 
 | TypeScript (`app.ts`) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Refused | Gap (2026-12-30) | Refused | Gap (2026-12-30) | Gap (2026-12-30) |
 | Rust (`app.rs`) | Works | Works | Works | Works | Works | Refused | Works | Works |
 | C (`app.c`) | Works | Works | Works | Works | Works | Refused | Works | Works |
-| C++ (`app.cpp`) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Refused | Gap (2026-12-30) | Gap (2026-12-30) |
-| Zig (`app.zig`) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Refused | Gap (2026-12-30) | Gap (2026-12-30) |
-| Laser S (`app.lsr`) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Refused | Gap (2026-12-30) | Refused |
-| Blood (`app.blood`) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Refused | Refused | Gap (2026-12-30) | Gap (2026-12-30) |
+| C++ (`app.cpp`) | Works | Works | Works | Gap (2026-12-30) | Works | Refused | Works | Works |
+| Zig (`app.zig`) | Works | Works | Works | Gap (2026-12-30) | Works | Refused | Works | Works |
+| Laser S (`app.lsr`) | Works | Works | Works | Gap (2026-12-30) | Works | Refused | Works | Refused |
+| Blood (`app.blood`) | Works | Works | Works | Gap (2026-12-30) | Refused | Refused | Works | Works |
 | Swift (`app.swift`) | Works | Works | Works | Gap (2026-12-31) | Works | Refused | Works | Works |
 | Kotlin (`app.kt`) | Works | Works | Works | Refused | Works | Refused | Works | Works |
 | Alien (`app.aln`) | Works | Works | Works | Gap (2026-12-31) | Works | Refused | Works | Gap (2026-12-31) |
@@ -488,32 +388,10 @@ Native hosts impose no batch size, record count, or kept-table limit of Exact's 
 - `app.ts` on Android (2026-12-30): app.ts uses @exact/background module actions rather than compiled headless background sources.
 - `app.ts` on Linux (2026-12-30): app.ts uses @exact/background module actions rather than compiled headless background sources.
 - `app.ts` on Windows (2026-12-30): app.ts uses @exact/background module actions rather than compiled headless background sources.
-- `app.cpp` on exact test (2026-12-30): C++ host services SDK is not written yet.
-- `app.cpp` on macOS (2026-12-30): C++ host services SDK is not written yet.
-- `app.cpp` on iOS (2026-12-30): C++ host services SDK is not written yet.
-- `app.cpp` on watchOS (2026-12-30): C++ host services SDK is not written yet.
-- `app.cpp` on Android (2026-12-30): C++ host services SDK is not written yet.
-- `app.cpp` on Linux (2026-12-30): C++ host services SDK is not written yet.
-- `app.cpp` on Windows (2026-12-30): C++ host services SDK is not written yet.
-- `app.zig` on exact test (2026-12-30): Zig host services SDK is not written yet.
-- `app.zig` on macOS (2026-12-30): Zig host services SDK is not written yet.
-- `app.zig` on iOS (2026-12-30): Zig host services SDK is not written yet.
-- `app.zig` on watchOS (2026-12-30): Zig host services SDK is not written yet.
-- `app.zig` on Android (2026-12-30): Zig host services SDK is not written yet.
-- `app.zig` on Linux (2026-12-30): Zig host services SDK is not written yet.
-- `app.zig` on Windows (2026-12-30): Zig host services SDK is not written yet.
-- `app.lsr` on exact test (2026-12-30): Laser S host services SDK is not written yet.
-- `app.lsr` on macOS (2026-12-30): Laser S host services SDK is not written yet.
-- `app.lsr` on iOS (2026-12-30): Laser S host services SDK is not written yet.
-- `app.lsr` on watchOS (2026-12-30): Laser S host services SDK is not written yet.
-- `app.lsr` on Android (2026-12-30): Laser S host services SDK is not written yet.
-- `app.lsr` on Linux (2026-12-30): Laser S host services SDK is not written yet.
-- `app.blood` on exact test (2026-12-30): Blood host services SDK is not written yet.
-- `app.blood` on macOS (2026-12-30): Blood host services SDK is not written yet.
-- `app.blood` on iOS (2026-12-30): Blood host services SDK is not written yet.
-- `app.blood` on watchOS (2026-12-30): Blood host services SDK is not written yet.
-- `app.blood` on Linux (2026-12-30): Blood host services SDK is not written yet.
-- `app.blood` on Windows (2026-12-30): Blood host services SDK is not written yet.
+- `app.cpp` on watchOS (2026-12-30): watchOS host services for compiled app code are not wired yet.
+- `app.zig` on watchOS (2026-12-30): watchOS host services for compiled app code are not wired yet.
+- `app.lsr` on watchOS (2026-12-30): watchOS host services for compiled app code are not wired yet.
+- `app.blood` on watchOS (2026-12-30): watchOS host services for compiled app code are not wired yet.
 - `app.swift` on watchOS (2026-12-31): The Swift service program has not been verified on watchOS.
 - `app.aln` on watchOS (2026-12-31): Alien 0.1.1 has no watchOS target; remove app.aln or use app.rs, app.c, app.cpp, app.zig, app.lsr, app.blood, or app.swift on watchOS.
 - `app.aln` on Windows (2026-12-31): Alien 0.1.1 publishes no Windows host compiler binary (its unreleased cross-built alien.exe rejects --lib); remove app.aln on Windows or use another language.
@@ -525,10 +403,10 @@ Native hosts impose no batch size, record count, or kept-table limit of Exact's 
 | TypeScript (`app.ts`) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Refused | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) |
 | Rust (`app.rs`) | Works | Works | Works | Gap (2026-12-30) | Works | Works | Works | Works |
 | C (`app.c`) | Works | Works | Works | Gap (2026-12-30) | Works | Works | Works | Works |
-| C++ (`app.cpp`) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) |
-| Zig (`app.zig`) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) |
-| Laser S (`app.lsr`) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Refused |
-| Blood (`app.blood`) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Refused | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) |
+| C++ (`app.cpp`) | Works | Works | Works | Gap (2026-12-30) | Works | Works | Works | Works |
+| Zig (`app.zig`) | Works | Works | Works | Gap (2026-12-30) | Works | Works | Works | Works |
+| Laser S (`app.lsr`) | Works | Works | Works | Gap (2026-12-30) | Works | Works | Works | Refused |
+| Blood (`app.blood`) | Works | Works | Works | Gap (2026-12-30) | Refused | Works | Works | Works |
 | Swift (`app.swift`) | Works | Works | Works | Gap (2026-12-30) | Works | Works | Works | Works |
 | Kotlin (`app.kt`) | Works | Works | Works | Refused | Works | Works | Works | Works |
 | Alien (`app.aln`) | Works | Works | Works | Gap (2026-12-31) | Works | Works | Works | Gap (2026-12-31) |
@@ -544,36 +422,10 @@ Native hosts impose no batch size, record count, or kept-table limit of Exact's 
 - `app.ts` on Windows (2026-12-30): Ordinary app.ts returns whole HTTP replies outside dataActor.
 - `app.rs` on watchOS (2026-12-30): watchOS tests for streaming HTTP replies are not wired yet.
 - `app.c` on watchOS (2026-12-30): watchOS tests for streaming HTTP replies are not wired yet.
-- `app.cpp` on exact test (2026-12-30): C++ helper for streaming HTTP replies is not written yet; use app.rs or app.c.
-- `app.cpp` on macOS (2026-12-30): C++ helper for streaming HTTP replies is not written yet; use app.rs or app.c.
-- `app.cpp` on iOS (2026-12-30): C++ helper for streaming HTTP replies is not written yet; use app.rs or app.c.
-- `app.cpp` on watchOS (2026-12-30): C++ helper for streaming HTTP replies is not written yet; use app.rs or app.c.
-- `app.cpp` on Android (2026-12-30): C++ helper for streaming HTTP replies is not written yet; use app.rs or app.c.
-- `app.cpp` on Web (2026-12-30): C++ helper for streaming HTTP replies is not written yet; use app.rs or app.c.
-- `app.cpp` on Linux (2026-12-30): C++ helper for streaming HTTP replies is not written yet; use app.rs or app.c.
-- `app.cpp` on Windows (2026-12-30): C++ helper for streaming HTTP replies is not written yet; use app.rs or app.c.
-- `app.zig` on exact test (2026-12-30): Zig helper for streaming HTTP replies is not written yet; use app.rs or app.c.
-- `app.zig` on macOS (2026-12-30): Zig helper for streaming HTTP replies is not written yet; use app.rs or app.c.
-- `app.zig` on iOS (2026-12-30): Zig helper for streaming HTTP replies is not written yet; use app.rs or app.c.
-- `app.zig` on watchOS (2026-12-30): Zig helper for streaming HTTP replies is not written yet; use app.rs or app.c.
-- `app.zig` on Android (2026-12-30): Zig helper for streaming HTTP replies is not written yet; use app.rs or app.c.
-- `app.zig` on Web (2026-12-30): Zig helper for streaming HTTP replies is not written yet; use app.rs or app.c.
-- `app.zig` on Linux (2026-12-30): Zig helper for streaming HTTP replies is not written yet; use app.rs or app.c.
-- `app.zig` on Windows (2026-12-30): Zig helper for streaming HTTP replies is not written yet; use app.rs or app.c.
-- `app.lsr` on exact test (2026-12-30): Laser S helper for streaming HTTP replies is not written yet; use app.rs or app.c.
-- `app.lsr` on macOS (2026-12-30): Laser S helper for streaming HTTP replies is not written yet; use app.rs or app.c.
-- `app.lsr` on iOS (2026-12-30): Laser S helper for streaming HTTP replies is not written yet; use app.rs or app.c.
-- `app.lsr` on watchOS (2026-12-30): Laser S helper for streaming HTTP replies is not written yet; use app.rs or app.c.
-- `app.lsr` on Android (2026-12-30): Laser S helper for streaming HTTP replies is not written yet; use app.rs or app.c.
-- `app.lsr` on Web (2026-12-30): Laser S helper for streaming HTTP replies is not written yet; use app.rs or app.c.
-- `app.lsr` on Linux (2026-12-30): Laser S helper for streaming HTTP replies is not written yet; use app.rs or app.c.
-- `app.blood` on exact test (2026-12-30): Blood helper for streaming HTTP replies is not written yet; use app.rs or app.c.
-- `app.blood` on macOS (2026-12-30): Blood helper for streaming HTTP replies is not written yet; use app.rs or app.c.
-- `app.blood` on iOS (2026-12-30): Blood helper for streaming HTTP replies is not written yet; use app.rs or app.c.
-- `app.blood` on watchOS (2026-12-30): Blood helper for streaming HTTP replies is not written yet; use app.rs or app.c.
-- `app.blood` on Web (2026-12-30): Blood helper for streaming HTTP replies is not written yet; use app.rs or app.c.
-- `app.blood` on Linux (2026-12-30): Blood helper for streaming HTTP replies is not written yet; use app.rs or app.c.
-- `app.blood` on Windows (2026-12-30): Blood helper for streaming HTTP replies is not written yet; use app.rs or app.c.
+- `app.cpp` on watchOS (2026-12-30): watchOS tests for streaming HTTP replies are not wired yet.
+- `app.zig` on watchOS (2026-12-30): watchOS tests for streaming HTTP replies are not wired yet.
+- `app.lsr` on watchOS (2026-12-30): watchOS tests for streaming HTTP replies are not wired yet.
+- `app.blood` on watchOS (2026-12-30): watchOS tests for streaming HTTP replies are not wired yet.
 - `app.swift` on watchOS (2026-12-30): watchOS tests for streaming HTTP replies are not wired yet.
 - `app.aln` on watchOS (2026-12-31): Alien 0.1.1 has no watchOS target; remove app.aln or use app.rs, app.c, app.cpp, app.zig, app.lsr, app.blood, or app.swift on watchOS.
 - `app.aln` on Windows (2026-12-31): Alien 0.1.1 publishes no Windows host compiler binary (its unreleased cross-built alien.exe rejects --lib); remove app.aln on Windows or use another language.
@@ -585,10 +437,10 @@ Native hosts impose no batch size, record count, or kept-table limit of Exact's 
 | TypeScript (`app.ts`) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Refused | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) |
 | Rust (`app.rs`) | Works | Works | Works | Gap (2026-12-30) | Works | Works | Works | Works |
 | C (`app.c`) | Works | Works | Works | Gap (2026-12-30) | Works | Works | Works | Works |
-| C++ (`app.cpp`) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) |
-| Zig (`app.zig`) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) |
-| Laser S (`app.lsr`) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Refused |
-| Blood (`app.blood`) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Refused | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) |
+| C++ (`app.cpp`) | Works | Works | Works | Gap (2026-12-30) | Works | Works | Works | Works |
+| Zig (`app.zig`) | Works | Works | Works | Gap (2026-12-30) | Works | Works | Works | Works |
+| Laser S (`app.lsr`) | Works | Works | Works | Gap (2026-12-30) | Works | Works | Works | Refused |
+| Blood (`app.blood`) | Works | Works | Works | Gap (2026-12-30) | Refused | Works | Works | Works |
 | Swift (`app.swift`) | Works | Works | Works | Gap (2026-12-30) | Works | Works | Works | Works |
 | Kotlin (`app.kt`) | Works | Works | Works | Refused | Works | Works | Works | Works |
 | Alien (`app.aln`) | Works | Works | Works | Gap (2026-12-31) | Works | Works | Works | Gap (2026-12-31) |
@@ -604,36 +456,10 @@ Native hosts impose no batch size, record count, or kept-table limit of Exact's 
 - `app.ts` on Windows (2026-12-30): Ordinary app.ts does not expose streaming request bodies or direct file HTTP transfers.
 - `app.rs` on watchOS (2026-12-30): watchOS tests for streaming uploads and file transfers are not wired yet.
 - `app.c` on watchOS (2026-12-30): watchOS tests for streaming uploads and file transfers are not wired yet.
-- `app.cpp` on exact test (2026-12-30): C++ helper for streaming uploads and file transfers is not written yet; use app.rs or app.c.
-- `app.cpp` on macOS (2026-12-30): C++ helper for streaming uploads and file transfers is not written yet; use app.rs or app.c.
-- `app.cpp` on iOS (2026-12-30): C++ helper for streaming uploads and file transfers is not written yet; use app.rs or app.c.
-- `app.cpp` on watchOS (2026-12-30): C++ helper for streaming uploads and file transfers is not written yet; use app.rs or app.c.
-- `app.cpp` on Android (2026-12-30): C++ helper for streaming uploads and file transfers is not written yet; use app.rs or app.c.
-- `app.cpp` on Web (2026-12-30): C++ helper for streaming uploads and file transfers is not written yet; use app.rs or app.c.
-- `app.cpp` on Linux (2026-12-30): C++ helper for streaming uploads and file transfers is not written yet; use app.rs or app.c.
-- `app.cpp` on Windows (2026-12-30): C++ helper for streaming uploads and file transfers is not written yet; use app.rs or app.c.
-- `app.zig` on exact test (2026-12-30): Zig helper for streaming uploads and file transfers is not written yet; use app.rs or app.c.
-- `app.zig` on macOS (2026-12-30): Zig helper for streaming uploads and file transfers is not written yet; use app.rs or app.c.
-- `app.zig` on iOS (2026-12-30): Zig helper for streaming uploads and file transfers is not written yet; use app.rs or app.c.
-- `app.zig` on watchOS (2026-12-30): Zig helper for streaming uploads and file transfers is not written yet; use app.rs or app.c.
-- `app.zig` on Android (2026-12-30): Zig helper for streaming uploads and file transfers is not written yet; use app.rs or app.c.
-- `app.zig` on Web (2026-12-30): Zig helper for streaming uploads and file transfers is not written yet; use app.rs or app.c.
-- `app.zig` on Linux (2026-12-30): Zig helper for streaming uploads and file transfers is not written yet; use app.rs or app.c.
-- `app.zig` on Windows (2026-12-30): Zig helper for streaming uploads and file transfers is not written yet; use app.rs or app.c.
-- `app.lsr` on exact test (2026-12-30): Laser S helper for streaming uploads and file transfers is not written yet; use app.rs or app.c.
-- `app.lsr` on macOS (2026-12-30): Laser S helper for streaming uploads and file transfers is not written yet; use app.rs or app.c.
-- `app.lsr` on iOS (2026-12-30): Laser S helper for streaming uploads and file transfers is not written yet; use app.rs or app.c.
-- `app.lsr` on watchOS (2026-12-30): Laser S helper for streaming uploads and file transfers is not written yet; use app.rs or app.c.
-- `app.lsr` on Android (2026-12-30): Laser S helper for streaming uploads and file transfers is not written yet; use app.rs or app.c.
-- `app.lsr` on Web (2026-12-30): Laser S helper for streaming uploads and file transfers is not written yet; use app.rs or app.c.
-- `app.lsr` on Linux (2026-12-30): Laser S helper for streaming uploads and file transfers is not written yet; use app.rs or app.c.
-- `app.blood` on exact test (2026-12-30): Blood helper for streaming uploads and file transfers is not written yet; use app.rs or app.c.
-- `app.blood` on macOS (2026-12-30): Blood helper for streaming uploads and file transfers is not written yet; use app.rs or app.c.
-- `app.blood` on iOS (2026-12-30): Blood helper for streaming uploads and file transfers is not written yet; use app.rs or app.c.
-- `app.blood` on watchOS (2026-12-30): Blood helper for streaming uploads and file transfers is not written yet; use app.rs or app.c.
-- `app.blood` on Web (2026-12-30): Blood helper for streaming uploads and file transfers is not written yet; use app.rs or app.c.
-- `app.blood` on Linux (2026-12-30): Blood helper for streaming uploads and file transfers is not written yet; use app.rs or app.c.
-- `app.blood` on Windows (2026-12-30): Blood helper for streaming uploads and file transfers is not written yet; use app.rs or app.c.
+- `app.cpp` on watchOS (2026-12-30): watchOS tests for streaming uploads and file transfers are not wired yet.
+- `app.zig` on watchOS (2026-12-30): watchOS tests for streaming uploads and file transfers are not wired yet.
+- `app.lsr` on watchOS (2026-12-30): watchOS tests for streaming uploads and file transfers are not wired yet.
+- `app.blood` on watchOS (2026-12-30): watchOS tests for streaming uploads and file transfers are not wired yet.
 - `app.swift` on watchOS (2026-12-30): watchOS tests for streaming uploads and file transfers are not wired yet.
 - `app.aln` on watchOS (2026-12-31): Alien 0.1.1 has no watchOS target; remove app.aln or use app.rs, app.c, app.cpp, app.zig, app.lsr, app.blood, or app.swift on watchOS.
 - `app.aln` on Windows (2026-12-31): Alien 0.1.1 publishes no Windows host compiler binary (its unreleased cross-built alien.exe rejects --lib); remove app.aln on Windows or use another language.
@@ -645,10 +471,10 @@ Native hosts impose no batch size, record count, or kept-table limit of Exact's 
 | TypeScript (`app.ts`) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Refused | Gap (2026-12-30) | Refused | Gap (2026-12-30) | Gap (2026-12-30) |
 | Rust (`app.rs`) | Works | Works | Works | Gap (2026-12-30) | Works | Refused | Works | Works |
 | C (`app.c`) | Works | Works | Works | Gap (2026-12-30) | Works | Refused | Works | Works |
-| C++ (`app.cpp`) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Refused | Gap (2026-12-30) | Gap (2026-12-30) |
-| Zig (`app.zig`) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Refused | Gap (2026-12-30) | Gap (2026-12-30) |
-| Laser S (`app.lsr`) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Refused | Gap (2026-12-30) | Refused |
-| Blood (`app.blood`) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Refused | Refused | Gap (2026-12-30) | Gap (2026-12-30) |
+| C++ (`app.cpp`) | Works | Works | Works | Gap (2026-12-30) | Works | Refused | Works | Works |
+| Zig (`app.zig`) | Works | Works | Works | Gap (2026-12-30) | Works | Refused | Works | Works |
+| Laser S (`app.lsr`) | Works | Works | Works | Gap (2026-12-30) | Works | Refused | Works | Refused |
+| Blood (`app.blood`) | Works | Works | Works | Gap (2026-12-30) | Refused | Refused | Works | Works |
 | Swift (`app.swift`) | Works | Works | Works | Gap (2026-12-30) | Works | Refused | Works | Works |
 | Kotlin (`app.kt`) | Works | Works | Works | Refused | Works | Refused | Works | Works |
 | Alien (`app.aln`) | Works | Works | Works | Gap (2026-12-31) | Works | Refused | Works | Gap (2026-12-31) |
@@ -663,32 +489,10 @@ Native hosts impose no batch size, record count, or kept-table limit of Exact's 
 - `app.ts` on Windows (2026-12-30): Ordinary app.ts does not expose background HTTP transfers.
 - `app.rs` on watchOS (2026-12-30): watchOS tests for background HTTP transfers are not wired yet.
 - `app.c` on watchOS (2026-12-30): watchOS tests for background HTTP transfers are not wired yet.
-- `app.cpp` on exact test (2026-12-30): C++ helper for background HTTP transfers is not written yet; use app.rs or app.c.
-- `app.cpp` on macOS (2026-12-30): C++ helper for background HTTP transfers is not written yet; use app.rs or app.c.
-- `app.cpp` on iOS (2026-12-30): C++ helper for background HTTP transfers is not written yet; use app.rs or app.c.
-- `app.cpp` on watchOS (2026-12-30): C++ helper for background HTTP transfers is not written yet; use app.rs or app.c.
-- `app.cpp` on Android (2026-12-30): C++ helper for background HTTP transfers is not written yet; use app.rs or app.c.
-- `app.cpp` on Linux (2026-12-30): C++ helper for background HTTP transfers is not written yet; use app.rs or app.c.
-- `app.cpp` on Windows (2026-12-30): C++ helper for background HTTP transfers is not written yet; use app.rs or app.c.
-- `app.zig` on exact test (2026-12-30): Zig helper for background HTTP transfers is not written yet; use app.rs or app.c.
-- `app.zig` on macOS (2026-12-30): Zig helper for background HTTP transfers is not written yet; use app.rs or app.c.
-- `app.zig` on iOS (2026-12-30): Zig helper for background HTTP transfers is not written yet; use app.rs or app.c.
-- `app.zig` on watchOS (2026-12-30): Zig helper for background HTTP transfers is not written yet; use app.rs or app.c.
-- `app.zig` on Android (2026-12-30): Zig helper for background HTTP transfers is not written yet; use app.rs or app.c.
-- `app.zig` on Linux (2026-12-30): Zig helper for background HTTP transfers is not written yet; use app.rs or app.c.
-- `app.zig` on Windows (2026-12-30): Zig helper for background HTTP transfers is not written yet; use app.rs or app.c.
-- `app.lsr` on exact test (2026-12-30): Laser S helper for background HTTP transfers is not written yet; use app.rs or app.c.
-- `app.lsr` on macOS (2026-12-30): Laser S helper for background HTTP transfers is not written yet; use app.rs or app.c.
-- `app.lsr` on iOS (2026-12-30): Laser S helper for background HTTP transfers is not written yet; use app.rs or app.c.
-- `app.lsr` on watchOS (2026-12-30): Laser S helper for background HTTP transfers is not written yet; use app.rs or app.c.
-- `app.lsr` on Android (2026-12-30): Laser S helper for background HTTP transfers is not written yet; use app.rs or app.c.
-- `app.lsr` on Linux (2026-12-30): Laser S helper for background HTTP transfers is not written yet; use app.rs or app.c.
-- `app.blood` on exact test (2026-12-30): Blood helper for background HTTP transfers is not written yet; use app.rs or app.c.
-- `app.blood` on macOS (2026-12-30): Blood helper for background HTTP transfers is not written yet; use app.rs or app.c.
-- `app.blood` on iOS (2026-12-30): Blood helper for background HTTP transfers is not written yet; use app.rs or app.c.
-- `app.blood` on watchOS (2026-12-30): Blood helper for background HTTP transfers is not written yet; use app.rs or app.c.
-- `app.blood` on Linux (2026-12-30): Blood helper for background HTTP transfers is not written yet; use app.rs or app.c.
-- `app.blood` on Windows (2026-12-30): Blood helper for background HTTP transfers is not written yet; use app.rs or app.c.
+- `app.cpp` on watchOS (2026-12-30): watchOS tests for background HTTP transfers are not wired yet.
+- `app.zig` on watchOS (2026-12-30): watchOS tests for background HTTP transfers are not wired yet.
+- `app.lsr` on watchOS (2026-12-30): watchOS tests for background HTTP transfers are not wired yet.
+- `app.blood` on watchOS (2026-12-30): watchOS tests for background HTTP transfers are not wired yet.
 - `app.swift` on watchOS (2026-12-30): watchOS tests for background HTTP transfers are not wired yet.
 - `app.aln` on watchOS (2026-12-31): Alien 0.1.1 has no watchOS target; remove app.aln or use app.rs, app.c, app.cpp, app.zig, app.lsr, app.blood, or app.swift on watchOS.
 - `app.aln` on Windows (2026-12-31): Alien 0.1.1 publishes no Windows host compiler binary (its unreleased cross-built alien.exe rejects --lib); remove app.aln on Windows or use another language.
@@ -700,10 +504,10 @@ Native hosts impose no batch size, record count, or kept-table limit of Exact's 
 | TypeScript (`app.ts`) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Refused | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) |
 | Rust (`app.rs`) | Works | Works | Works | Gap (2026-12-30) | Works | Works | Works | Works |
 | C (`app.c`) | Works | Works | Works | Gap (2026-12-30) | Works | Works | Works | Works |
-| C++ (`app.cpp`) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) |
-| Zig (`app.zig`) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) |
-| Laser S (`app.lsr`) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Refused |
-| Blood (`app.blood`) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Refused | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) |
+| C++ (`app.cpp`) | Works | Works | Works | Gap (2026-12-30) | Works | Works | Works | Works |
+| Zig (`app.zig`) | Works | Works | Works | Gap (2026-12-30) | Works | Works | Works | Works |
+| Laser S (`app.lsr`) | Works | Works | Works | Gap (2026-12-30) | Works | Works | Works | Refused |
+| Blood (`app.blood`) | Works | Works | Works | Gap (2026-12-30) | Refused | Works | Works | Works |
 | Swift (`app.swift`) | Works | Works | Works | Gap (2026-12-30) | Works | Works | Works | Works |
 | Kotlin (`app.kt`) | Works | Works | Works | Refused | Works | Works | Works | Works |
 | Alien (`app.aln`) | Works | Works | Works | Gap (2026-12-31) | Works | Works | Works | Gap (2026-12-31) |
@@ -719,36 +523,10 @@ Native hosts impose no batch size, record count, or kept-table limit of Exact's 
 - `app.ts` on Windows (2026-12-30): Ordinary app.ts exposes WebSockets only inside dataActor, capped at 8 sockets and 1 MiB messages.
 - `app.rs` on watchOS (2026-12-30): watchOS tests for WebSockets are not wired yet.
 - `app.c` on watchOS (2026-12-30): watchOS tests for WebSockets are not wired yet.
-- `app.cpp` on exact test (2026-12-30): C++ helper for WebSockets is not written yet; use app.rs or app.c.
-- `app.cpp` on macOS (2026-12-30): C++ helper for WebSockets is not written yet; use app.rs or app.c.
-- `app.cpp` on iOS (2026-12-30): C++ helper for WebSockets is not written yet; use app.rs or app.c.
-- `app.cpp` on watchOS (2026-12-30): C++ helper for WebSockets is not written yet; use app.rs or app.c.
-- `app.cpp` on Android (2026-12-30): C++ helper for WebSockets is not written yet; use app.rs or app.c.
-- `app.cpp` on Web (2026-12-30): C++ helper for WebSockets is not written yet; use app.rs or app.c.
-- `app.cpp` on Linux (2026-12-30): C++ helper for WebSockets is not written yet; use app.rs or app.c.
-- `app.cpp` on Windows (2026-12-30): C++ helper for WebSockets is not written yet; use app.rs or app.c.
-- `app.zig` on exact test (2026-12-30): Zig helper for WebSockets is not written yet; use app.rs or app.c.
-- `app.zig` on macOS (2026-12-30): Zig helper for WebSockets is not written yet; use app.rs or app.c.
-- `app.zig` on iOS (2026-12-30): Zig helper for WebSockets is not written yet; use app.rs or app.c.
-- `app.zig` on watchOS (2026-12-30): Zig helper for WebSockets is not written yet; use app.rs or app.c.
-- `app.zig` on Android (2026-12-30): Zig helper for WebSockets is not written yet; use app.rs or app.c.
-- `app.zig` on Web (2026-12-30): Zig helper for WebSockets is not written yet; use app.rs or app.c.
-- `app.zig` on Linux (2026-12-30): Zig helper for WebSockets is not written yet; use app.rs or app.c.
-- `app.zig` on Windows (2026-12-30): Zig helper for WebSockets is not written yet; use app.rs or app.c.
-- `app.lsr` on exact test (2026-12-30): Laser S helper for WebSockets is not written yet; use app.rs or app.c.
-- `app.lsr` on macOS (2026-12-30): Laser S helper for WebSockets is not written yet; use app.rs or app.c.
-- `app.lsr` on iOS (2026-12-30): Laser S helper for WebSockets is not written yet; use app.rs or app.c.
-- `app.lsr` on watchOS (2026-12-30): Laser S helper for WebSockets is not written yet; use app.rs or app.c.
-- `app.lsr` on Android (2026-12-30): Laser S helper for WebSockets is not written yet; use app.rs or app.c.
-- `app.lsr` on Web (2026-12-30): Laser S helper for WebSockets is not written yet; use app.rs or app.c.
-- `app.lsr` on Linux (2026-12-30): Laser S helper for WebSockets is not written yet; use app.rs or app.c.
-- `app.blood` on exact test (2026-12-30): Blood helper for WebSockets is not written yet; use app.rs or app.c.
-- `app.blood` on macOS (2026-12-30): Blood helper for WebSockets is not written yet; use app.rs or app.c.
-- `app.blood` on iOS (2026-12-30): Blood helper for WebSockets is not written yet; use app.rs or app.c.
-- `app.blood` on watchOS (2026-12-30): Blood helper for WebSockets is not written yet; use app.rs or app.c.
-- `app.blood` on Web (2026-12-30): Blood helper for WebSockets is not written yet; use app.rs or app.c.
-- `app.blood` on Linux (2026-12-30): Blood helper for WebSockets is not written yet; use app.rs or app.c.
-- `app.blood` on Windows (2026-12-30): Blood helper for WebSockets is not written yet; use app.rs or app.c.
+- `app.cpp` on watchOS (2026-12-30): watchOS tests for WebSockets are not wired yet.
+- `app.zig` on watchOS (2026-12-30): watchOS tests for WebSockets are not wired yet.
+- `app.lsr` on watchOS (2026-12-30): watchOS tests for WebSockets are not wired yet.
+- `app.blood` on watchOS (2026-12-30): watchOS tests for WebSockets are not wired yet.
 - `app.swift` on watchOS (2026-12-30): watchOS tests for WebSockets are not wired yet.
 - `app.aln` on watchOS (2026-12-31): Alien 0.1.1 has no watchOS target; remove app.aln or use app.rs, app.c, app.cpp, app.zig, app.lsr, app.blood, or app.swift on watchOS.
 - `app.aln` on Windows (2026-12-31): Alien 0.1.1 publishes no Windows host compiler binary (its unreleased cross-built alien.exe rejects --lib); remove app.aln on Windows or use another language.
@@ -760,10 +538,10 @@ Native hosts impose no batch size, record count, or kept-table limit of Exact's 
 | TypeScript (`app.ts`) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Refused | Gap (2026-12-30) | Refused | Gap (2026-12-30) | Gap (2026-12-30) |
 | Rust (`app.rs`) | Works | Works | Works | Gap (2026-12-30) | Works | Refused | Works | Works |
 | C (`app.c`) | Works | Works | Works | Gap (2026-12-30) | Works | Refused | Works | Works |
-| C++ (`app.cpp`) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Refused | Gap (2026-12-30) | Gap (2026-12-30) |
-| Zig (`app.zig`) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Refused | Gap (2026-12-30) | Gap (2026-12-30) |
-| Laser S (`app.lsr`) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Refused | Gap (2026-12-30) | Refused |
-| Blood (`app.blood`) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Refused | Refused | Gap (2026-12-30) | Gap (2026-12-30) |
+| C++ (`app.cpp`) | Works | Works | Works | Gap (2026-12-30) | Works | Refused | Works | Works |
+| Zig (`app.zig`) | Works | Works | Works | Gap (2026-12-30) | Works | Refused | Works | Works |
+| Laser S (`app.lsr`) | Works | Works | Works | Gap (2026-12-30) | Works | Refused | Works | Refused |
+| Blood (`app.blood`) | Works | Works | Works | Gap (2026-12-30) | Refused | Refused | Works | Works |
 | Swift (`app.swift`) | Works | Works | Works | Gap (2026-12-30) | Works | Refused | Works | Works |
 | Kotlin (`app.kt`) | Works | Works | Works | Refused | Works | Refused | Works | Works |
 | Alien (`app.aln`) | Works | Works | Works | Gap (2026-12-31) | Works | Refused | Works | Gap (2026-12-31) |
@@ -778,32 +556,10 @@ Native hosts impose no batch size, record count, or kept-table limit of Exact's 
 - `app.ts` on Windows (2026-12-30): app.ts has no raw TCP or UDP socket API.
 - `app.rs` on watchOS (2026-12-30): watchOS tests for raw TCP and UDP sockets are not wired yet.
 - `app.c` on watchOS (2026-12-30): watchOS tests for raw TCP and UDP sockets are not wired yet.
-- `app.cpp` on exact test (2026-12-30): C++ helper for raw TCP and UDP sockets is not written yet; use app.rs or app.c.
-- `app.cpp` on macOS (2026-12-30): C++ helper for raw TCP and UDP sockets is not written yet; use app.rs or app.c.
-- `app.cpp` on iOS (2026-12-30): C++ helper for raw TCP and UDP sockets is not written yet; use app.rs or app.c.
-- `app.cpp` on watchOS (2026-12-30): C++ helper for raw TCP and UDP sockets is not written yet; use app.rs or app.c.
-- `app.cpp` on Android (2026-12-30): C++ helper for raw TCP and UDP sockets is not written yet; use app.rs or app.c.
-- `app.cpp` on Linux (2026-12-30): C++ helper for raw TCP and UDP sockets is not written yet; use app.rs or app.c.
-- `app.cpp` on Windows (2026-12-30): C++ helper for raw TCP and UDP sockets is not written yet; use app.rs or app.c.
-- `app.zig` on exact test (2026-12-30): Zig helper for raw TCP and UDP sockets is not written yet; use app.rs or app.c.
-- `app.zig` on macOS (2026-12-30): Zig helper for raw TCP and UDP sockets is not written yet; use app.rs or app.c.
-- `app.zig` on iOS (2026-12-30): Zig helper for raw TCP and UDP sockets is not written yet; use app.rs or app.c.
-- `app.zig` on watchOS (2026-12-30): Zig helper for raw TCP and UDP sockets is not written yet; use app.rs or app.c.
-- `app.zig` on Android (2026-12-30): Zig helper for raw TCP and UDP sockets is not written yet; use app.rs or app.c.
-- `app.zig` on Linux (2026-12-30): Zig helper for raw TCP and UDP sockets is not written yet; use app.rs or app.c.
-- `app.zig` on Windows (2026-12-30): Zig helper for raw TCP and UDP sockets is not written yet; use app.rs or app.c.
-- `app.lsr` on exact test (2026-12-30): Laser S helper for raw TCP and UDP sockets is not written yet; use app.rs or app.c.
-- `app.lsr` on macOS (2026-12-30): Laser S helper for raw TCP and UDP sockets is not written yet; use app.rs or app.c.
-- `app.lsr` on iOS (2026-12-30): Laser S helper for raw TCP and UDP sockets is not written yet; use app.rs or app.c.
-- `app.lsr` on watchOS (2026-12-30): Laser S helper for raw TCP and UDP sockets is not written yet; use app.rs or app.c.
-- `app.lsr` on Android (2026-12-30): Laser S helper for raw TCP and UDP sockets is not written yet; use app.rs or app.c.
-- `app.lsr` on Linux (2026-12-30): Laser S helper for raw TCP and UDP sockets is not written yet; use app.rs or app.c.
-- `app.blood` on exact test (2026-12-30): Blood helper for raw TCP and UDP sockets is not written yet; use app.rs or app.c.
-- `app.blood` on macOS (2026-12-30): Blood helper for raw TCP and UDP sockets is not written yet; use app.rs or app.c.
-- `app.blood` on iOS (2026-12-30): Blood helper for raw TCP and UDP sockets is not written yet; use app.rs or app.c.
-- `app.blood` on watchOS (2026-12-30): Blood helper for raw TCP and UDP sockets is not written yet; use app.rs or app.c.
-- `app.blood` on Linux (2026-12-30): Blood helper for raw TCP and UDP sockets is not written yet; use app.rs or app.c.
-- `app.blood` on Windows (2026-12-30): Blood helper for raw TCP and UDP sockets is not written yet; use app.rs or app.c.
+- `app.cpp` on watchOS (2026-12-30): watchOS tests for raw TCP and UDP sockets are not wired yet.
+- `app.zig` on watchOS (2026-12-30): watchOS tests for raw TCP and UDP sockets are not wired yet.
+- `app.lsr` on watchOS (2026-12-30): watchOS tests for raw TCP and UDP sockets are not wired yet.
+- `app.blood` on watchOS (2026-12-30): watchOS tests for raw TCP and UDP sockets are not wired yet.
 - `app.swift` on watchOS (2026-12-30): watchOS tests for raw TCP and UDP sockets are not wired yet.
 - `app.aln` on watchOS (2026-12-31): Alien 0.1.1 has no watchOS target; remove app.aln or use app.rs, app.c, app.cpp, app.zig, app.lsr, app.blood, or app.swift on watchOS.
 - `app.aln` on Windows (2026-12-31): Alien 0.1.1 publishes no Windows host compiler binary (its unreleased cross-built alien.exe rejects --lib); remove app.aln on Windows or use another language.
@@ -979,10 +735,10 @@ Native hosts impose no batch size, record count, or kept-table limit of Exact's 
 | TypeScript (`app.ts`) | Works | Works | Works | Refused | Works | Works | Works | Works |
 | Rust (`app.rs`) | Works | Works | Works | Gap (2026-12-31) | Works | Works | Works | Works |
 | C (`app.c`) | Works | Works | Works | Gap (2026-12-31) | Works | Works | Works | Works |
-| C++ (`app.cpp`) | Gap (2026-12-31) | Gap (2026-12-31) | Gap (2026-12-31) | Gap (2026-12-31) | Gap (2026-12-31) | Gap (2026-12-31) | Gap (2026-12-31) | Gap (2026-12-31) |
-| Zig (`app.zig`) | Gap (2026-12-31) | Gap (2026-12-31) | Gap (2026-12-31) | Gap (2026-12-31) | Gap (2026-12-31) | Gap (2026-12-31) | Gap (2026-12-31) | Gap (2026-12-31) |
-| Laser S (`app.lsr`) | Gap (2026-12-31) | Gap (2026-12-31) | Gap (2026-12-31) | Gap (2026-12-31) | Gap (2026-12-31) | Gap (2026-12-31) | Gap (2026-12-31) | Refused |
-| Blood (`app.blood`) | Gap (2026-12-31) | Gap (2026-12-31) | Gap (2026-12-31) | Gap (2026-12-31) | Refused | Gap (2026-12-31) | Gap (2026-12-31) | Gap (2026-12-31) |
+| C++ (`app.cpp`) | Works | Works | Works | Gap (2026-12-31) | Works | Works | Works | Works |
+| Zig (`app.zig`) | Works | Works | Works | Gap (2026-12-31) | Works | Works | Works | Works |
+| Laser S (`app.lsr`) | Works | Works | Works | Gap (2026-12-31) | Works | Works | Works | Refused |
+| Blood (`app.blood`) | Works | Works | Works | Gap (2026-12-31) | Refused | Works | Works | Works |
 | Swift (`app.swift`) | Works | Works | Works | Gap (2026-12-31) | Works | Works | Works | Works |
 | Kotlin (`app.kt`) | Works | Works | Works | Refused | Works | Works | Works | Works |
 | Alien (`app.aln`) | Works | Works | Works | Gap (2026-12-31) | Works | Works | Works | Gap (2026-12-31) |
@@ -991,36 +747,10 @@ Native hosts impose no batch size, record count, or kept-table limit of Exact's 
 
 - `app.rs` on watchOS (2026-12-31): watchOS device package dispatch for compiled app code is not wired yet.
 - `app.c` on watchOS (2026-12-31): watchOS device package dispatch for compiled app code is not wired yet.
-- `app.cpp` on exact test (2026-12-31): C++ device package bindings are owned by the C++ language lane.
-- `app.cpp` on macOS (2026-12-31): C++ device package bindings are owned by the C++ language lane.
-- `app.cpp` on iOS (2026-12-31): C++ device package bindings are owned by the C++ language lane.
-- `app.cpp` on watchOS (2026-12-31): C++ device package bindings are owned by the C++ language lane.
-- `app.cpp` on Android (2026-12-31): C++ device package bindings are owned by the C++ language lane.
-- `app.cpp` on Web (2026-12-31): C++ device package bindings are owned by the C++ language lane.
-- `app.cpp` on Linux (2026-12-31): C++ device package bindings are owned by the C++ language lane.
-- `app.cpp` on Windows (2026-12-31): C++ device package bindings are owned by the C++ language lane.
-- `app.zig` on exact test (2026-12-31): Zig device package bindings are owned by the Zig language lane.
-- `app.zig` on macOS (2026-12-31): Zig device package bindings are owned by the Zig language lane.
-- `app.zig` on iOS (2026-12-31): Zig device package bindings are owned by the Zig language lane.
-- `app.zig` on watchOS (2026-12-31): Zig device package bindings are owned by the Zig language lane.
-- `app.zig` on Android (2026-12-31): Zig device package bindings are owned by the Zig language lane.
-- `app.zig` on Web (2026-12-31): Zig device package bindings are owned by the Zig language lane.
-- `app.zig` on Linux (2026-12-31): Zig device package bindings are owned by the Zig language lane.
-- `app.zig` on Windows (2026-12-31): Zig device package bindings are owned by the Zig language lane.
-- `app.lsr` on exact test (2026-12-31): Laser S device package bindings are owned by the Laser S language lane.
-- `app.lsr` on macOS (2026-12-31): Laser S device package bindings are owned by the Laser S language lane.
-- `app.lsr` on iOS (2026-12-31): Laser S device package bindings are owned by the Laser S language lane.
-- `app.lsr` on watchOS (2026-12-31): Laser S device package bindings are owned by the Laser S language lane.
-- `app.lsr` on Android (2026-12-31): Laser S device package bindings are owned by the Laser S language lane.
-- `app.lsr` on Web (2026-12-31): Laser S device package bindings are owned by the Laser S language lane.
-- `app.lsr` on Linux (2026-12-31): Laser S device package bindings are owned by the Laser S language lane.
-- `app.blood` on exact test (2026-12-31): Blood device package bindings are owned by the Blood language lane.
-- `app.blood` on macOS (2026-12-31): Blood device package bindings are owned by the Blood language lane.
-- `app.blood` on iOS (2026-12-31): Blood device package bindings are owned by the Blood language lane.
-- `app.blood` on watchOS (2026-12-31): Blood device package bindings are owned by the Blood language lane.
-- `app.blood` on Web (2026-12-31): Blood device package bindings are owned by the Blood language lane.
-- `app.blood` on Linux (2026-12-31): Blood device package bindings are owned by the Blood language lane.
-- `app.blood` on Windows (2026-12-31): Blood device package bindings are owned by the Blood language lane.
+- `app.cpp` on watchOS (2026-12-31): watchOS device package dispatch for compiled app code is not wired yet.
+- `app.zig` on watchOS (2026-12-31): watchOS device package dispatch for compiled app code is not wired yet.
+- `app.lsr` on watchOS (2026-12-31): watchOS device package dispatch for compiled app code is not wired yet.
+- `app.blood` on watchOS (2026-12-31): watchOS device package dispatch for compiled app code is not wired yet.
 - `app.swift` on watchOS (2026-12-31): watchOS device package dispatch for compiled app code is not wired yet.
 - `app.aln` on watchOS (2026-12-31): Alien 0.1.1 has no watchOS target; remove app.aln or use app.rs, app.c, app.cpp, app.zig, app.lsr, app.blood, or app.swift on watchOS.
 - `app.aln` on Windows (2026-12-31): Alien 0.1.1 publishes no Windows host compiler binary (its unreleased cross-built alien.exe rejects --lib); remove app.aln on Windows or use another language.
@@ -1032,10 +762,10 @@ Native hosts impose no batch size, record count, or kept-table limit of Exact's 
 | TypeScript (`app.ts`) | Refused | Refused | Refused | Refused | Refused | Refused | Refused | Refused |
 | Rust (`app.rs`) | Works | Works | Works | Gap (2026-12-31) | Works | Refused | Works | Works |
 | C (`app.c`) | Works | Works | Works | Gap (2026-12-31) | Works | Refused | Works | Works |
-| C++ (`app.cpp`) | Gap (2026-12-31) | Gap (2026-12-31) | Gap (2026-12-31) | Gap (2026-12-31) | Gap (2026-12-31) | Refused | Gap (2026-12-31) | Gap (2026-12-31) |
-| Zig (`app.zig`) | Gap (2026-12-31) | Gap (2026-12-31) | Gap (2026-12-31) | Gap (2026-12-31) | Gap (2026-12-31) | Refused | Gap (2026-12-31) | Gap (2026-12-31) |
-| Laser S (`app.lsr`) | Gap (2026-12-31) | Gap (2026-12-31) | Gap (2026-12-31) | Gap (2026-12-31) | Gap (2026-12-31) | Refused | Gap (2026-12-31) | Refused |
-| Blood (`app.blood`) | Gap (2026-12-31) | Gap (2026-12-31) | Gap (2026-12-31) | Gap (2026-12-31) | Refused | Refused | Gap (2026-12-31) | Gap (2026-12-31) |
+| C++ (`app.cpp`) | Works | Works | Works | Gap (2026-12-31) | Works | Refused | Works | Works |
+| Zig (`app.zig`) | Works | Works | Works | Gap (2026-12-31) | Works | Refused | Works | Works |
+| Laser S (`app.lsr`) | Works | Works | Works | Gap (2026-12-31) | Works | Refused | Works | Refused |
+| Blood (`app.blood`) | Works | Works | Works | Gap (2026-12-31) | Refused | Refused | Works | Works |
 | Swift (`app.swift`) | Works | Works | Works | Gap (2026-12-31) | Works | Refused | Works | Works |
 | Kotlin (`app.kt`) | Works | Works | Works | Refused | Works | Refused | Works | Works |
 | Alien (`app.aln`) | Works | Works | Works | Gap (2026-12-31) | Works | Refused | Works | Gap (2026-12-31) |
@@ -1044,32 +774,10 @@ Native hosts impose no batch size, record count, or kept-table limit of Exact's 
 
 - `app.rs` on watchOS (2026-12-31): watchOS platform handles for compiled app code are not wired yet.
 - `app.c` on watchOS (2026-12-31): watchOS platform handles for compiled app code are not wired yet.
-- `app.cpp` on exact test (2026-12-31): C++ platform handle wrapper is owned by the C++ language lane.
-- `app.cpp` on macOS (2026-12-31): C++ platform handle wrapper is owned by the C++ language lane.
-- `app.cpp` on iOS (2026-12-31): C++ platform handle wrapper is owned by the C++ language lane.
-- `app.cpp` on watchOS (2026-12-31): C++ platform handle wrapper is owned by the C++ language lane.
-- `app.cpp` on Android (2026-12-31): C++ platform handle wrapper is owned by the C++ language lane.
-- `app.cpp` on Linux (2026-12-31): C++ platform handle wrapper is owned by the C++ language lane.
-- `app.cpp` on Windows (2026-12-31): C++ platform handle wrapper is owned by the C++ language lane.
-- `app.zig` on exact test (2026-12-31): Zig platform handle wrapper is owned by the Zig language lane.
-- `app.zig` on macOS (2026-12-31): Zig platform handle wrapper is owned by the Zig language lane.
-- `app.zig` on iOS (2026-12-31): Zig platform handle wrapper is owned by the Zig language lane.
-- `app.zig` on watchOS (2026-12-31): Zig platform handle wrapper is owned by the Zig language lane.
-- `app.zig` on Android (2026-12-31): Zig platform handle wrapper is owned by the Zig language lane.
-- `app.zig` on Linux (2026-12-31): Zig platform handle wrapper is owned by the Zig language lane.
-- `app.zig` on Windows (2026-12-31): Zig platform handle wrapper is owned by the Zig language lane.
-- `app.lsr` on exact test (2026-12-31): Laser S platform handle wrapper is owned by the Laser S language lane.
-- `app.lsr` on macOS (2026-12-31): Laser S platform handle wrapper is owned by the Laser S language lane.
-- `app.lsr` on iOS (2026-12-31): Laser S platform handle wrapper is owned by the Laser S language lane.
-- `app.lsr` on watchOS (2026-12-31): Laser S platform handle wrapper is owned by the Laser S language lane.
-- `app.lsr` on Android (2026-12-31): Laser S platform handle wrapper is owned by the Laser S language lane.
-- `app.lsr` on Linux (2026-12-31): Laser S platform handle wrapper is owned by the Laser S language lane.
-- `app.blood` on exact test (2026-12-31): Blood platform handle wrapper is owned by the Blood language lane.
-- `app.blood` on macOS (2026-12-31): Blood platform handle wrapper is owned by the Blood language lane.
-- `app.blood` on iOS (2026-12-31): Blood platform handle wrapper is owned by the Blood language lane.
-- `app.blood` on watchOS (2026-12-31): Blood platform handle wrapper is owned by the Blood language lane.
-- `app.blood` on Linux (2026-12-31): Blood platform handle wrapper is owned by the Blood language lane.
-- `app.blood` on Windows (2026-12-31): Blood platform handle wrapper is owned by the Blood language lane.
+- `app.cpp` on watchOS (2026-12-31): watchOS platform handles for compiled app code are not wired yet.
+- `app.zig` on watchOS (2026-12-31): watchOS platform handles for compiled app code are not wired yet.
+- `app.lsr` on watchOS (2026-12-31): watchOS platform handles for compiled app code are not wired yet.
+- `app.blood` on watchOS (2026-12-31): watchOS platform handles for compiled app code are not wired yet.
 - `app.swift` on watchOS (2026-12-31): watchOS platform handles for compiled app code are not wired yet.
 - `app.aln` on watchOS (2026-12-31): Alien 0.1.1 has no watchOS target; remove app.aln or use app.rs, app.c, app.cpp, app.zig, app.lsr, app.blood, or app.swift on watchOS.
 - `app.aln` on Windows (2026-12-31): Alien 0.1.1 publishes no Windows host compiler binary (its unreleased cross-built alien.exe rejects --lib); remove app.aln on Windows or use another language.
@@ -1081,10 +789,10 @@ Native hosts impose no batch size, record count, or kept-table limit of Exact's 
 | TypeScript (`app.ts`) | Gap (2026-12-31) | Gap (2026-12-31) | Gap (2026-12-31) | Refused | Gap (2026-12-31) | Gap (2026-12-31) | Gap (2026-12-31) | Gap (2026-12-31) |
 | Rust (`app.rs`) | Works | Works | Works | Gap (2026-12-31) | Works | Works | Works | Works |
 | C (`app.c`) | Works | Works | Works | Gap (2026-12-31) | Works | Works | Works | Works |
-| C++ (`app.cpp`) | Gap (2026-12-31) | Gap (2026-12-31) | Gap (2026-12-31) | Gap (2026-12-31) | Gap (2026-12-31) | Gap (2026-12-31) | Gap (2026-12-31) | Gap (2026-12-31) |
-| Zig (`app.zig`) | Gap (2026-12-31) | Gap (2026-12-31) | Gap (2026-12-31) | Gap (2026-12-31) | Gap (2026-12-31) | Gap (2026-12-31) | Gap (2026-12-31) | Gap (2026-12-31) |
-| Laser S (`app.lsr`) | Gap (2026-12-31) | Gap (2026-12-31) | Gap (2026-12-31) | Gap (2026-12-31) | Gap (2026-12-31) | Gap (2026-12-31) | Gap (2026-12-31) | Refused |
-| Blood (`app.blood`) | Gap (2026-12-31) | Gap (2026-12-31) | Gap (2026-12-31) | Gap (2026-12-31) | Refused | Gap (2026-12-31) | Gap (2026-12-31) | Gap (2026-12-31) |
+| C++ (`app.cpp`) | Works | Works | Works | Gap (2026-12-31) | Works | Works | Works | Works |
+| Zig (`app.zig`) | Works | Works | Works | Gap (2026-12-31) | Works | Works | Works | Works |
+| Laser S (`app.lsr`) | Works | Works | Works | Gap (2026-12-31) | Works | Works | Works | Refused |
+| Blood (`app.blood`) | Works | Works | Works | Gap (2026-12-31) | Refused | Works | Works | Works |
 | Swift (`app.swift`) | Works | Works | Works | Gap (2026-12-31) | Works | Works | Works | Works |
 | Kotlin (`app.kt`) | Works | Works | Works | Refused | Works | Works | Works | Works |
 | Alien (`app.aln`) | Works | Works | Works | Gap (2026-12-31) | Works | Works | Works | Gap (2026-12-31) |
@@ -1100,36 +808,10 @@ Native hosts impose no batch size, record count, or kept-table limit of Exact's 
 - `app.ts` on Windows (2026-12-31): Ordinary app.ts without dataActor answers one-shot resources rather than Stream<T> pushes.
 - `app.rs` on watchOS (2026-12-31): watchOS compiled streams are not wired yet.
 - `app.c` on watchOS (2026-12-31): watchOS compiled streams are not wired yet.
-- `app.cpp` on exact test (2026-12-31): C++ streams SDK is owned by the C++ language lane.
-- `app.cpp` on macOS (2026-12-31): C++ streams SDK is owned by the C++ language lane.
-- `app.cpp` on iOS (2026-12-31): C++ streams SDK is owned by the C++ language lane.
-- `app.cpp` on watchOS (2026-12-31): C++ streams SDK is owned by the C++ language lane.
-- `app.cpp` on Android (2026-12-31): C++ streams SDK is owned by the C++ language lane.
-- `app.cpp` on Web (2026-12-31): C++ streams SDK is owned by the C++ language lane.
-- `app.cpp` on Linux (2026-12-31): C++ streams SDK is owned by the C++ language lane.
-- `app.cpp` on Windows (2026-12-31): C++ streams SDK is owned by the C++ language lane.
-- `app.zig` on exact test (2026-12-31): Zig streams SDK is owned by the Zig language lane.
-- `app.zig` on macOS (2026-12-31): Zig streams SDK is owned by the Zig language lane.
-- `app.zig` on iOS (2026-12-31): Zig streams SDK is owned by the Zig language lane.
-- `app.zig` on watchOS (2026-12-31): Zig streams SDK is owned by the Zig language lane.
-- `app.zig` on Android (2026-12-31): Zig streams SDK is owned by the Zig language lane.
-- `app.zig` on Web (2026-12-31): Zig streams SDK is owned by the Zig language lane.
-- `app.zig` on Linux (2026-12-31): Zig streams SDK is owned by the Zig language lane.
-- `app.zig` on Windows (2026-12-31): Zig streams SDK is owned by the Zig language lane.
-- `app.lsr` on exact test (2026-12-31): Laser S streams SDK is owned by the Laser S language lane.
-- `app.lsr` on macOS (2026-12-31): Laser S streams SDK is owned by the Laser S language lane.
-- `app.lsr` on iOS (2026-12-31): Laser S streams SDK is owned by the Laser S language lane.
-- `app.lsr` on watchOS (2026-12-31): Laser S streams SDK is owned by the Laser S language lane.
-- `app.lsr` on Android (2026-12-31): Laser S streams SDK is owned by the Laser S language lane.
-- `app.lsr` on Web (2026-12-31): Laser S streams SDK is owned by the Laser S language lane.
-- `app.lsr` on Linux (2026-12-31): Laser S streams SDK is owned by the Laser S language lane.
-- `app.blood` on exact test (2026-12-31): Blood streams SDK is owned by the Blood language lane.
-- `app.blood` on macOS (2026-12-31): Blood streams SDK is owned by the Blood language lane.
-- `app.blood` on iOS (2026-12-31): Blood streams SDK is owned by the Blood language lane.
-- `app.blood` on watchOS (2026-12-31): Blood streams SDK is owned by the Blood language lane.
-- `app.blood` on Web (2026-12-31): Blood streams SDK is owned by the Blood language lane.
-- `app.blood` on Linux (2026-12-31): Blood streams SDK is owned by the Blood language lane.
-- `app.blood` on Windows (2026-12-31): Blood streams SDK is owned by the Blood language lane.
+- `app.cpp` on watchOS (2026-12-31): watchOS compiled streams are not wired yet.
+- `app.zig` on watchOS (2026-12-31): watchOS compiled streams are not wired yet.
+- `app.lsr` on watchOS (2026-12-31): watchOS compiled streams are not wired yet.
+- `app.blood` on watchOS (2026-12-31): watchOS compiled streams are not wired yet.
 - `app.swift` on watchOS (2026-12-31): watchOS compiled streams are not wired yet.
 - `app.aln` on watchOS (2026-12-31): Alien 0.1.1 has no watchOS target; remove app.aln or use app.rs, app.c, app.cpp, app.zig, app.lsr, app.blood, or app.swift on watchOS.
 - `app.aln` on Windows (2026-12-31): Alien 0.1.1 publishes no Windows host compiler binary (its unreleased cross-built alien.exe rejects --lib); remove app.aln on Windows or use another language.
@@ -1141,10 +823,10 @@ Native hosts impose no batch size, record count, or kept-table limit of Exact's 
 | TypeScript (`app.ts`) | Gap (2026-12-31) | Gap (2026-12-31) | Gap (2026-12-31) | Refused | Gap (2026-12-31) | Gap (2026-12-31) | Gap (2026-12-31) | Gap (2026-12-31) |
 | Rust (`app.rs`) | Works | Works | Works | Gap (2026-12-31) | Works | Works | Works | Works |
 | C (`app.c`) | Works | Works | Works | Gap (2026-12-31) | Works | Works | Works | Works |
-| C++ (`app.cpp`) | Gap (2026-12-31) | Gap (2026-12-31) | Gap (2026-12-31) | Gap (2026-12-31) | Gap (2026-12-31) | Gap (2026-12-31) | Gap (2026-12-31) | Gap (2026-12-31) |
-| Zig (`app.zig`) | Gap (2026-12-31) | Gap (2026-12-31) | Gap (2026-12-31) | Gap (2026-12-31) | Gap (2026-12-31) | Gap (2026-12-31) | Gap (2026-12-31) | Gap (2026-12-31) |
-| Laser S (`app.lsr`) | Gap (2026-12-31) | Gap (2026-12-31) | Gap (2026-12-31) | Gap (2026-12-31) | Gap (2026-12-31) | Gap (2026-12-31) | Gap (2026-12-31) | Refused |
-| Blood (`app.blood`) | Gap (2026-12-31) | Gap (2026-12-31) | Gap (2026-12-31) | Gap (2026-12-31) | Refused | Gap (2026-12-31) | Gap (2026-12-31) | Gap (2026-12-31) |
+| C++ (`app.cpp`) | Works | Works | Works | Gap (2026-12-31) | Works | Works | Works | Works |
+| Zig (`app.zig`) | Works | Works | Works | Gap (2026-12-31) | Works | Works | Works | Works |
+| Laser S (`app.lsr`) | Works | Works | Works | Gap (2026-12-31) | Works | Works | Works | Refused |
+| Blood (`app.blood`) | Works | Works | Works | Gap (2026-12-31) | Refused | Works | Works | Works |
 | Swift (`app.swift`) | Works | Works | Works | Gap (2026-12-31) | Works | Works | Works | Works |
 | Kotlin (`app.kt`) | Works | Works | Works | Refused | Works | Works | Works | Works |
 | Alien (`app.aln`) | Works | Works | Works | Gap (2026-12-31) | Works | Works | Works | Gap (2026-12-31) |
@@ -1160,36 +842,10 @@ Native hosts impose no batch size, record count, or kept-table limit of Exact's 
 - `app.ts` on Windows (2026-12-31): app.ts relies on Contract mutation refreshes rather than an imperative refresh() push.
 - `app.rs` on watchOS (2026-12-31): watchOS resource refresh for compiled app code is not wired yet.
 - `app.c` on watchOS (2026-12-31): watchOS resource refresh for compiled app code is not wired yet.
-- `app.cpp` on exact test (2026-12-31): C++ refresh SDK is owned by the C++ language lane.
-- `app.cpp` on macOS (2026-12-31): C++ refresh SDK is owned by the C++ language lane.
-- `app.cpp` on iOS (2026-12-31): C++ refresh SDK is owned by the C++ language lane.
-- `app.cpp` on watchOS (2026-12-31): C++ refresh SDK is owned by the C++ language lane.
-- `app.cpp` on Android (2026-12-31): C++ refresh SDK is owned by the C++ language lane.
-- `app.cpp` on Web (2026-12-31): C++ refresh SDK is owned by the C++ language lane.
-- `app.cpp` on Linux (2026-12-31): C++ refresh SDK is owned by the C++ language lane.
-- `app.cpp` on Windows (2026-12-31): C++ refresh SDK is owned by the C++ language lane.
-- `app.zig` on exact test (2026-12-31): Zig refresh SDK is owned by the Zig language lane.
-- `app.zig` on macOS (2026-12-31): Zig refresh SDK is owned by the Zig language lane.
-- `app.zig` on iOS (2026-12-31): Zig refresh SDK is owned by the Zig language lane.
-- `app.zig` on watchOS (2026-12-31): Zig refresh SDK is owned by the Zig language lane.
-- `app.zig` on Android (2026-12-31): Zig refresh SDK is owned by the Zig language lane.
-- `app.zig` on Web (2026-12-31): Zig refresh SDK is owned by the Zig language lane.
-- `app.zig` on Linux (2026-12-31): Zig refresh SDK is owned by the Zig language lane.
-- `app.zig` on Windows (2026-12-31): Zig refresh SDK is owned by the Zig language lane.
-- `app.lsr` on exact test (2026-12-31): Laser S refresh SDK is owned by the Laser S language lane.
-- `app.lsr` on macOS (2026-12-31): Laser S refresh SDK is owned by the Laser S language lane.
-- `app.lsr` on iOS (2026-12-31): Laser S refresh SDK is owned by the Laser S language lane.
-- `app.lsr` on watchOS (2026-12-31): Laser S refresh SDK is owned by the Laser S language lane.
-- `app.lsr` on Android (2026-12-31): Laser S refresh SDK is owned by the Laser S language lane.
-- `app.lsr` on Web (2026-12-31): Laser S refresh SDK is owned by the Laser S language lane.
-- `app.lsr` on Linux (2026-12-31): Laser S refresh SDK is owned by the Laser S language lane.
-- `app.blood` on exact test (2026-12-31): Blood refresh SDK is owned by the Blood language lane.
-- `app.blood` on macOS (2026-12-31): Blood refresh SDK is owned by the Blood language lane.
-- `app.blood` on iOS (2026-12-31): Blood refresh SDK is owned by the Blood language lane.
-- `app.blood` on watchOS (2026-12-31): Blood refresh SDK is owned by the Blood language lane.
-- `app.blood` on Web (2026-12-31): Blood refresh SDK is owned by the Blood language lane.
-- `app.blood` on Linux (2026-12-31): Blood refresh SDK is owned by the Blood language lane.
-- `app.blood` on Windows (2026-12-31): Blood refresh SDK is owned by the Blood language lane.
+- `app.cpp` on watchOS (2026-12-31): watchOS resource refresh for compiled app code is not wired yet.
+- `app.zig` on watchOS (2026-12-31): watchOS resource refresh for compiled app code is not wired yet.
+- `app.lsr` on watchOS (2026-12-31): watchOS resource refresh for compiled app code is not wired yet.
+- `app.blood` on watchOS (2026-12-31): watchOS resource refresh for compiled app code is not wired yet.
 - `app.swift` on watchOS (2026-12-31): watchOS resource refresh for compiled app code is not wired yet.
 - `app.aln` on watchOS (2026-12-31): Alien 0.1.1 has no watchOS target; remove app.aln or use app.rs, app.c, app.cpp, app.zig, app.lsr, app.blood, or app.swift on watchOS.
 - `app.aln` on Windows (2026-12-31): Alien 0.1.1 publishes no Windows host compiler binary (its unreleased cross-built alien.exe rejects --lib); remove app.aln on Windows or use another language.

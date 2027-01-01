@@ -23,6 +23,8 @@ use lists::*;
 use menus::{hint, Menus, MENU};
 use styles::{ANY, ONLY, UNFRAMED, VALUES};
 
+const REFRESH: &str = "This Windows program cannot handle `refresh` or `refreshing`. Build the app with `exact build windows` to link `pull-refresh`.";
+
 /// The smallest prebuilt program that covers a plan (LLP 1271.000 D1).
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
 pub enum Runner {
@@ -30,6 +32,9 @@ pub enum Runner {
     Standard,
     #[cfg(feature = "picture-cache")]
     PictureCache,
+    /// Everything in `Standard`, and the player of declared sounds (LLP 1096 D13).
+    #[cfg(feature = "sounds")]
+    Sounds,
     #[cfg(feature = "app-code")]
     AppCode,
     #[cfg(feature = "app-code")]
@@ -51,7 +56,8 @@ pub enum Runner {
 }
 
 impl Runner {
-    /// What `exact setup` asks for. `PictureCache` is installed only for the apps that name it.
+    /// What `exact setup` asks for. `PictureCache` and `Sounds` are installed only for the apps
+    /// that need them.
     pub const GENERAL: [Self; 6 + cfg!(feature = "video") as usize] = [
         Self::Plain,
         Self::Standard,
@@ -69,6 +75,8 @@ impl Runner {
             Self::Standard => "standard",
             #[cfg(feature = "picture-cache")]
             Self::PictureCache => "picture-cache",
+            #[cfg(feature = "sounds")]
+            Self::Sounds => "sounds",
             #[cfg(feature = "app-code")]
             Self::AppCode => "app-code",
             #[cfg(feature = "app-code")]
@@ -516,7 +524,9 @@ impl Report<'_> {
                             || exact_core_plan::backdrops::only_block(self.plan, node)
                             || exact_core_plan::presentation::only_fits_document(
                                 self.plan, node,
-                            )) => {}
+                            )
+                            || exact_core_plan::presentation::only_hint_size(self.plan, node)
+                                .is_some()) => {}
                 false => self.binding(kind, &binding, site),
             }
         }
@@ -557,6 +567,7 @@ impl Report<'_> {
                 }
                 Some(PropId::Decorations | PropId::DecorationStyles) => (),
                 Some(PropId::ButtonStyle) if on == NodeType::Control && b.direct_text(self.plan) == Some("bordered-prominent") => (),
+                Some(PropId::Refreshing) if cfg!(feature = "pull-refresh") => (),
                 Some(prop) if PROPS.contains(&prop) => (),
                 // A slider marks its suggestions. A text field cannot offer any.
                 Some(PropId::List) if on == NodeType::Control => (),
@@ -579,6 +590,7 @@ impl Report<'_> {
                                 .expect("a repair")
                                 .into()
                         }
+                        None if prop == PropId::Refreshing => REFRESH.into(),
                         None if prop == PropId::SmartInsertDelete => {
                             "Only iOS and macOS turn off the spaces around a pasted word. Omit `-exact-smart-insert-delete` from the Windows entry.".into()
                         }
@@ -725,6 +737,10 @@ pub fn admit(plan: &Plan, app: &App) -> Result<Runner, Vec<Refusal>> {
         report.node(NodesId(index as u32), &node, &leaf);
     }
     for (index, handler) in plan.handlers.iter().enumerate() {
+        #[cfg(feature = "pull-refresh")]
+        if handler.event == EventKind::Refresh {
+            continue;
+        }
         if !EVENTS.contains(&handler.event) {
             let owner = plan
                 .nodes
@@ -789,6 +805,8 @@ pub fn admit(plan: &Plan, app: &App) -> Result<Runner, Vec<Refusal>> {
                     "Windows does not support `toggle` on a row with swipe actions. Only iOS, Android and macOS report it. Use explicit action buttons.".into()
                 } else if handler.event == EventKind::Capture {
                     "On Windows put `capture` on a `canvas` with a Rust `surface` listed in app.json.".into()
+                } else if handler.event == EventKind::Refresh {
+                    REFRESH.into()
                 } else if handler.event == EventKind::Keyup {
                     "Windows does not deliver `keyup` yet. Use `keydown`.".into()
                 } else if handler.event == EventKind::Keycapture {
@@ -819,6 +837,7 @@ pub fn admit(plan: &Plan, app: &App) -> Result<Runner, Vec<Refusal>> {
     // Its keys leave out most characters that a person types.
     let keys = plan.handlers.iter().any(|h| h.event == EventKind::Key);
     let mut outside = keys;
+    outside |= cfg!(feature = "pull-refresh") && exact_core_link::plan_uses_refresh(plan);
     outside |= bindings.any(|b| commands.iter().any(|prop| b.is_prop(*prop)));
     outside |= plan.bindings.iter().any(|b| {
         let href = b.kind == BindingKind::Prop && b.id == PropId::Href as u16;
@@ -913,6 +932,7 @@ pub fn admit(plan: &Plan, app: &App) -> Result<Runner, Vec<Refusal>> {
                 None,
             );
         } else if !COMMANDS.contains(&(name, arity))
+            && !(cfg!(feature = "sounds") && exact_plan::SOUND_COMMANDS.contains(&name))
             && !(surfaces && matches!((name, arity), ("postMessage", 2) | ("captureScreenshot", 3)))
         {
             #[cfg(feature = "video")]
@@ -1165,6 +1185,8 @@ pub fn admit(plan: &Plan, app: &App) -> Result<Runner, Vec<Refusal>> {
         let tables = DESKTOP.native.unwrap().with_windows_display(true);
         #[cfg(feature = "share")]
         let tables = tables.with_share_panel();
+        #[cfg(feature = "sounds")]
+        let tables = tables.with_sounds();
         tables
     };
     let native = match app.uniform {
@@ -1226,6 +1248,8 @@ pub fn admit(plan: &Plan, app: &App) -> Result<Runner, Vec<Refusal>> {
         Ok(()) if calls && app.script => Ok(Runner::Script),
         #[cfg(feature = "picture-cache")]
         Ok(()) if app.picture_cache.is_some() => Ok(Runner::PictureCache),
+        #[cfg(feature = "sounds")]
+        Ok(()) if exact_core_plan::sounds_required(plan) => Ok(Runner::Sounds),
         Ok(()) => Ok(Runner::Standard),
         Err(message) => {
             let mut found = Vec::new();

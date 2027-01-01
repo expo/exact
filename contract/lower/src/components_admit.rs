@@ -281,8 +281,7 @@ fn use_contexts<'a>(
                     || at.header && around.readouts.contains(name.as_str())
                     || at.scroller && scrollers.contains(name.as_str())
                     || at.windowed && around.scrolled.has_window(name)
-                    || (at.in_text || at.windowed || at.tab)
-                        && around.pictures.contains(name.as_str());
+                    || (at.in_text || at.windowed) && around.pictures.contains(name.as_str());
                 let sized_scroll = strict
                     && around.scrolled.in_sized_box(name)
                     && around.children_may_scroll(children);
@@ -345,13 +344,8 @@ fn use_contexts<'a>(
                     .clone()
                     .any(|a| matches!(a.value, Expr::Bool(true, _)));
                 at.in_text = around.runs && crate::tags::paragraph(tag);
-                at.tab = attrs.iter().any(|a| match &a.value {
-                    // Only a search tab has this attribute, and its `role` can list fallbacks.
-                    _ if a.name == "tabPlacement" => true,
-                    Expr::Str(role, _) => a.name == "role" && role == "tab",
-                    _ => a.name == "role",
-                });
-                at.bad |= strict && crate::attrs::sizing::sets_size(tag, attrs, styles)
+                at.bad |= strict
+                    && crate::components_frames::sets_inherited_style(tag, attrs, styles)
                     || BAD_TAGS.contains(&tag.as_str())
                     || bad_button
                     || (styled_list && !virtual_cell)
@@ -404,8 +398,6 @@ struct Place {
     /// Inside a virtualized list with the platform's rows.
     cell: bool,
     windowed: bool,
-    /// The nearest element is a tab, or its role is not known here.
-    tab: bool,
     /// Where a button is a box.
     boxed: bool,
     dialog: bool,
@@ -437,8 +429,8 @@ struct Around<'a> {
     /// The native header counts a status readout as a bar item.
     readouts: BTreeSet<&'a str>,
     /// Those that can put an `image` where their call stands. In a paragraph the plan takes only a
-    /// `text` from a shared body. A host finds the pictures to fetch ahead of a windowed list, and
-    /// the icon that makes a tab bar native, only as nodes of the row or tab itself.
+    /// `text` from a shared body. A host finds the pictures to fetch ahead of a windowed list only
+    /// as nodes of the row itself.
     pictures: BTreeSet<&'a str>,
 }
 
@@ -608,8 +600,8 @@ pub(crate) fn prepare_with_expanded_tier(
         return None;
     }
     let mut use_counts = BTreeMap::<&str, usize>::new();
-    for instance in expanded.instances.iter().skip(1) {
-        *use_counts.entry(&instance.component).or_default() += 1;
+    for (at, instance) in expanded.instances.iter().enumerate().skip(1) {
+        *use_counts.entry(&instance.component).or_default() += expanded.times(at);
     }
     let keyed = if allow_frames {
         let (counts, targets) = crate::components_frames::reachable_component_uses(file);
@@ -1405,11 +1397,13 @@ pub(crate) fn prepare_with_expanded_tier(
                 continue;
             }
         }
-        let full = &expanded.root;
+        let places = |instances: &[u32]| -> usize {
+            (instances.iter().map(|&at| expanded.times(at as usize))).sum()
+        };
         let same = errors.is_empty()
             && (allow_frames
-                || (ex.root.states.len() == full.states.len()
-                    && ex.root.actions.len() == full.actions.len()));
+                || (ex.root.states.len() == places(&expanded.state_instances)
+                    && ex.root.actions.len() == places(&expanded.action_instances)));
         if !same || defs.is_empty() {
             if let Some(cs) = census.as_deref_mut() {
                 cs.reject_all_unset("expansion-mismatch-fallback");

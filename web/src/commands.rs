@@ -37,6 +37,7 @@ pub(crate) struct Selection {
     close_dialog: bool,
     defer_dialog: bool,
     field_dialog: bool,
+    window_focus: bool,
     pub(crate) focus: bool,
     select_text: bool,
     /// The app moves the focus itself, with `focus` or `selectText`.
@@ -75,6 +76,9 @@ pub(crate) struct Selection {
     pub(crate) field_command: Cell<bool>,
     pub(crate) block_moves: Cell<bool>,
     pub(crate) outbound: bool,
+    /// `openURL(url, target="_self")`, and whether an element hears how it ended.
+    pub(crate) open_here: bool,
+    pub(crate) open_here_answer: bool,
     pub(crate) show_file: bool,
     /// A mutation takes the outcome of a `share`.
     share_send: bool,
@@ -503,6 +507,7 @@ pub(crate) fn selected<'a>(plan: &'a Plan) -> &'a Selection {
                     seen.copy_commands |= crate::modules::copies(plan, name);
                     seen.browser = true;
                 }
+                "focus" if instruction.args[1] == 0 => seen.window_focus = true,
                 "scrollBy" if instruction.args[1] == 2 => {
                     seen.browser = true;
                     seen.scrolls = true;
@@ -522,6 +527,9 @@ pub(crate) fn selected<'a>(plan: &'a Plan) -> &'a Selection {
                     seen.media_seek |= name == "fastSeek";
                     seen.focus |= matches!(name, "requestPictureInPicture" | "fastSeek");
                     seen.outbound |= matches!(name, "openURL" | "share");
+                    let here = name == exact_plan::OPEN_HERE;
+                    seen.open_here |= here;
+                    seen.open_here_answer |= here && instruction.args[1] == 2;
                     seen.show_file |= name == "showFile";
                     seen.copy_text |= name == "copyText" && plan.facts.modules.copies;
                     seen.fields |= matches!(name, "format" | "setRangeText");
@@ -576,8 +584,9 @@ pub(crate) fn selected<'a>(plan: &'a Plan) -> &'a Selection {
             || seen.popover
             || seen.element_command
             || seen.motion_end
+            || seen.open_here_answer
             || seen.fields;
-        seen.browser |= seen.focus;
+        seen.browser |= seen.focus || seen.window_focus;
         if seen.dialog {
             // Defer when one handler can both navigate and open a dialog.
             // A separate navigation button must preserve dialog rollback.
@@ -682,6 +691,7 @@ pub(crate) fn needs_activation(plan: &Plan, name: &str) -> bool {
             | "setLocale"
             | "setRootFontSize"
             | exact_plan::FORGET
+            | exact_plan::OPEN_HERE
             | "haptic"
             | "motion"
             | "showModal"
@@ -868,6 +878,7 @@ impl Selection {
 
     fn ordered(&self) -> bool {
         self.focus
+            || self.window_focus
             || self.scrolls_window
             || self.blur
             || self.clear_selection
@@ -875,6 +886,7 @@ impl Selection {
             || self.page_fullscreen
             || self.exit_fullscreen
             || self.outbound
+            || self.open_here
             || self.show_file
             || self.copy_text
             || self.event_commands
@@ -1067,6 +1079,7 @@ pub(crate) fn wire(
                 || selection.picture
                 || selection.media_seek
                 || selection.element_command
+                || selection.open_here_answer
                 || selection.request_fullscreen
                 || selection.range
                 || selection.fields,
@@ -1084,6 +1097,9 @@ pub(crate) fn wire(
                 .replace("REFERENCE_RULES", &idref::mounted_rules(plan));
             let references = select_template(&references, "covered", covers);
             let references = select_template(&references, "copies", copied);
+            // The style of a row names the id of its definition.
+            let drawings = crate::svg_refs::rows(plan);
+            let references = select_template(&references, "drawings", drawings);
             let names = idref::field::names(plan);
             let references = select_template(&references, "form", names.is_some());
             script.push_str(&references.replace("FIELD_NAMES", &names.unwrap_or_default()));
@@ -1277,7 +1293,7 @@ pub(crate) fn wire(
         }
         let mut turn = select_template(include_str!("focus-turn.js"), "module", data_module);
         if selection.locale {
-            crate::texts::publish(plan, &mut turn)?;
+            crate::texts::publish(plan, data_module, &mut turn)?;
         }
         let turn = select_template(&turn, "loop", selection.sound_loops);
         let kept = activated && scrolls_placed(plan);

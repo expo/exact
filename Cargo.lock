@@ -2435,6 +2435,7 @@ dependencies = [
  "exact-layout",
  "exact-location",
  "exact-markdown",
+ "exact-motion",
  "exact-num",
  "exact-plan",
  "exact-plan-analysis",
@@ -3071,6 +3072,7 @@ dependencies = [
  "ibex-seam",
  "ibex-value",
  "ibex-vm",
+ "jni",
  "libc",
  "serde",
  "serde_json",
@@ -3355,6 +3357,7 @@ dependencies = [
  "exact-plan",
  "exact-slab",
  "libc",
+ "libloading",
  "oxc_allocator",
  "oxc_parser",
  "oxc_span",
@@ -3428,6 +3431,7 @@ dependencies = [
  "exact-slab",
  "libc",
  "libloading",
+ "serde_json",
 ]
 
 [[package]]
@@ -5248,6 +5252,7 @@ dependencies = [
  "exact-plan",
  "exact-scene",
  "exact-schema",
+ "exact-sounds",
  "exact-toolchain-api",
  "exact-uniform",
  "exact-uniform-windows",

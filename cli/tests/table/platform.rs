@@ -296,14 +296,7 @@ fn every_host_supplies_the_keys_of_toolbars_and_grids() {
     for (role, body) in [("toolbar", toolbar), ("grid", grid)] {
         for host in HOSTS.into_iter().chain(["linux", "windows"]) {
             let out = run_app(&format!("exact check {host}"), &app(names, &body));
-            // UIKit presents a toolbar only in a native bar.
-            let refused = (host, role) == ("ios", "toolbar");
-            assert_eq!(
-                out.exit_code,
-                i32::from(refused),
-                "{host} {role}: {:?}",
-                out.findings
-            );
+            assert_eq!(out.exit_code, 0, "{host} {role}: {:?}", out.findings);
             let warned = finding(&out, "[lower-role-keys]");
             assert!(warned.is_none(), "{host} {role}: {warned:?}");
         }
@@ -606,6 +599,27 @@ fn publish(source: &str) -> Result<BTreeMap<OsString, Vec<u8>>, String> {
         (path.file_name().unwrap().to_owned(), bytes)
     });
     Ok(files.collect())
+}
+
+#[test]
+fn a_named_platform_guard_excludes_only_unreachable_fixed_rows() {
+    let source = app(
+        "  state busy = false\n  derive native = busy && page.platform != \"web\"\n",
+        r#"if native:
+  list virtualized=true height=400 estimated-item-height=40:
+    for i in range(20) key=i:
+      column height=40:
+        text `${i}` position="fixed" top=0
+else:
+  text "Web results""#,
+    );
+    publish(&source).unwrap();
+    let reachable = source.replace("!=", "==");
+    let refusal = publish(&reachable).unwrap_err();
+    assert!(
+        refusal.contains("A virtualized row moves with its window"),
+        "{refusal}"
+    );
 }
 
 #[test]

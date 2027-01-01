@@ -354,7 +354,8 @@ pub(super) fn window(
         return Err(format!("To use {uses} on Linux, omit app.ibc and rust.module.package. Use app.ts for application calls.").into());
     }
     let actor = super::actor::sources(root, plan)?;
-    if actor.is_empty() && !contract::kept_secret_names(root).is_empty() {
+    let compiled_store = !script && app_code.is_some_and(|code| code.services.secrets);
+    if !compiled_store && actor.is_empty() && !contract::kept_secret_names(root).is_empty() {
         return Err(format!("To use {uses} on Linux, omit kept secrets, or name the sources that use them in `dataActor` in app.json.").into());
     }
     let module = script
@@ -1143,6 +1144,9 @@ fn linked(sources: &Sources, app: &api::App, plan: &Plan) -> (String, String) {
     if api::context_presenter(plan) || menus {
         features.push_str(r#"", "context-menus"#);
     }
+    if api::popover_actions(plan) {
+        features.push_str(r#"", "popover-commands"#);
+    }
     if api::status_item(plan) {
         features.push_str(r#"", "tray"#);
     }
@@ -1154,6 +1158,9 @@ fn linked(sources: &Sources, app: &api::App, plan: &Plan) -> (String, String) {
     }
     if !app.streams.is_empty() {
         features.push_str(r#"", "event-streams"#);
+    }
+    if exact_core_link::plan_uses_refresh(plan) {
+        features.push_str(r#"", "gtk-refresh"#);
     }
     let turns = exact_core_plan::plan_reads_orientation(plan);
     let videos = api::videos::used(plan);

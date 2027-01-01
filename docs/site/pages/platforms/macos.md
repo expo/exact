@@ -188,7 +188,11 @@ In a standalone app with [`restore` state](../data.md#keep-a-value-with-its-wind
 - The main window and each unnamed window, such as one opened with `openWindow` or `window="new"`, can return with their own position, size and restored values. An app with a local `collection` can restore its one window.
 - If **Close windows when quitting an application** is on in System Settings, a normal quit leaves no windows to reopen.
 
-A [named window](../windows.md#window-size-and-relaunch), such as Settings, always waits for the app to open it again. It remembers its position and size even without `restore`.
+After a normal quit, a [named window](../windows.md#window-size-and-relaunch), such as Settings, waits for the app to open it again. It remembers its position and size even without `restore`.
+
+For a [signed update](../../../@main/toolchain/guides/app.md#sign-a-mac-update), a standalone app can call `relaunch()` when `exactDelivery()` reports `staged`. You can cancel while reviewing unsaved documents or when the app asks to quit. The current release keeps running and the update stays ready.
+
+On approval, the app restores open windows with their positions, sizes, stacking order, focus and compatible saved state. Minimized windows stay minimized. The restart leaves full-screen mode off. Named windows other than Settings lose the address used to open them.
 
 Opening files from Finder starts a standalone Mac app with one window per file. To use the same reader as your library, set the [`file_handlers` action](../../../@main/contract/reference/APP-JSON.md#macos-document-type) to the reader route, set `launch_handler.client_mode` to `navigate-new` and grant `fs.read doc:/`. A Swift provider with `requires fs.read` can call `try await self.context.readLaunchFile(context, offset: 0, count: 4096)` for the first 4 KiB of a read-only snapshot. A window opened from the library gets `nil`.
 
@@ -373,7 +377,7 @@ component App:
 - The default set in **Customize Toolbar** shows the toolbar that dragging it leaves on the current page, with its Back button, header actions and search. Those stay in place. A person can move or remove only the buttons of this row.
 - Windows that show this row share the arrangement. Each window supplies its own titles, disabled buttons and actions.
 
-The other hosts refuse `"window"`, and iOS also refuses `role="toolbar"` on this row. With the two choices above, every other host draws the row in the page.
+Only macOS accepts `toolbarPlacement="window"`. The example uses `role="group"` on other hosts because iOS refuses a toolbar with an empty placement. For [one Tab stop and arrow keys](../controls.md#toolbars-and-grids) on iPad, use `role="toolbar"` and omit `toolbarPlacement`.
 
 To give a viewer more room in full screen, set `host.macos.window.autoHideToolbar` to `true` in `app.json`. Enter full screen with the green button or `requestFullscreen()`. Move the pointer to the menu bar to reveal the same commands in the order you chose. Leaving full screen restores the toolbar’s previous visibility. A toolbar you hid stays hidden.
 

@@ -282,7 +282,7 @@ fn bench_linux_background(bg_built: &BuiltSuiteApp) {
 }
 
 #[test]
-fn linux_five_services_rust_c_and_benchmarks() {
+fn linux_five_services_and_benchmarks() {
     let release = cfg!(not(debug_assertions));
     let mode = if release { "release" } else { "debug" };
     println!("[LINUX_SERVICES] mode={mode}");
@@ -447,7 +447,8 @@ fn linux_five_services_rust_c_and_benchmarks() {
             &other_secrets
         };
         verify_secrets_roundtrip(secrets, linux_tpm::probe_tpm().is_ok(), || {
-            assert_eq!(dir_contains_bytes(xdg_root.path(), b"after-reload"), None);
+            // A compiler keeps the program's own text in the cache folder.
+            assert_eq!(dir_contains_bytes(&data_home, b"after-reload"), None);
         });
         verify_files_row(
             &build_suite_row("files", lang, BuildHost::Linux, release),

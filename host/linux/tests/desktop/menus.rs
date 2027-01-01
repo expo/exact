@@ -107,6 +107,8 @@ fn seeded_unsupported_menu_placement_refused_on_reload() {
             r#"(ticks == 0 ? "top" : "bottom")"#,
         ),
         ("popover=\"auto\"", "popover=\"manual\""),
+        // The `popover-commands` feature admits it.
+        #[cfg(not(feature = "popover-commands"))]
         (
             "popovertargetaction=\"hide\"",
             "popovertargetaction=\"show\"",
@@ -573,6 +575,7 @@ const PANEL: &str = r#"component App:
         button "Monday" press=pick("Monday") testId="monday"
 "#;
 
+#[cfg(feature = "shortcut-menu")]
 #[test]
 fn a_panel_opens_at_its_box_and_closes_by_its_kind() {
     for (kind, stays) in [("auto", false), ("manual", true)] {
@@ -655,6 +658,8 @@ fn a_panel_is_admitted_where_a_window_shows_one() {
             "popover=\"auto\"",
             "popover=\"auto\" role=(day == \"none\" ? \"menu\" : \"dialog\")",
         ),
+        // The `popover-commands` feature admits it.
+        #[cfg(not(feature = "popover-commands"))]
         (
             "popovertargetaction=\"hide\"",
             "popovertargetaction=\"show\"",

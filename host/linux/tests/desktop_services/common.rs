@@ -53,18 +53,27 @@ fn cross_built_kotlin() -> Option<PathBuf> {
 }
 
 pub fn suite_languages() -> Vec<Language> {
-    let mut langs = vec![Language::Rust, Language::C];
-    if cfg!(target_os = "linux") && exact_library_build::test_compiler(Language::Alien) {
-        langs.push(Language::Alien);
-    }
-    if exact_library_build::test_compiler(Language::Swift) {
-        langs.push(Language::Swift);
-    }
+    use Language as L;
+    let langs = [
+        L::Rust,
+        L::C,
+        L::Cpp,
+        L::Zig,
+        L::Laser,
+        L::Blood,
+        L::Alien,
+        L::Swift,
+    ];
+    let mut langs: Vec<_> = langs
+        .into_iter()
+        .filter(|l| cfg!(target_os = "linux") || !matches!(l, L::Laser | L::Alien))
+        .filter(|&l| exact_library_build::test_compiler(l))
+        .collect();
     if cross_built_kotlin().is_some() {
-        langs.push(Language::Kotlin);
+        langs.push(L::Kotlin);
     } else {
         match exact_library_build::check_kotlin_native_tools(&[]) {
-            Ok(()) => langs.push(Language::Kotlin),
+            Ok(()) => langs.push(L::Kotlin),
             Err(why) if std::env::var("EXACT_REQUIRE_ALL_LANGS").as_deref() == Ok("1") => {
                 panic!("{why}")
             }

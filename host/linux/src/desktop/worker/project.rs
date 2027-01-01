@@ -78,6 +78,29 @@ pub(super) struct Pictures<'a> {
     pub images: &'a [exact_core_engine::ImageNodeRow],
 }
 
+impl Control {
+    /// Where the content of a box at `left` starts. Leftward content starts at its right end.
+    pub fn content_left(&self, left: i32) -> i32 {
+        match &self.port {
+            Some(port) if port.leftward => left - (port.extent.0 - self.rect.w).max(0),
+            _ => left,
+        }
+    }
+
+    /// A box that takes a press itself, such as an `option` that the app builds from texts.
+    pub fn pressed_box(&self) -> bool {
+        self.kind == Kind::Box && self.meta.has_press
+    }
+}
+
+/// What takes a press on a text: nothing around it, a box with a `press`, or a button.
+#[derive(Clone, Copy, PartialEq, PartialOrd)]
+enum Within {
+    Page,
+    Box,
+    Button,
+}
+
 /// Whether a canvas has a widget of its own.
 const CANVASES: bool = cfg!(any(feature = "canvas-trial", feature = "surfaces"));
 
@@ -281,8 +304,11 @@ pub(super) fn project<const MOTION: bool>(
             .node(node)
             .cloned()
             .unwrap_or_else(exact_core_engine::TerminalNodeMeta::plain);
-        if matches!(kind, Kind::Button | Kind::Pressable) {
+        let button = matches!(kind, Kind::Button | Kind::Pressable);
+        if button || kind == Kind::Box && meta.has_press {
             meta.retain_focus = companion.retains_focus(scene, node);
+        }
+        if button {
             meta.opacity = item.node.drawn_opacity(meta.opacity, meta.disabled_styled);
         }
         if let Some(fixed) = fixed(node) {
@@ -524,7 +550,13 @@ pub(super) fn project<const MOTION: bool>(
             Inner::read(host, item.node, background)
         } else if kind == Kind::Field {
             companion.insets.get(&node).map(|&text| {
+                // The page paints the border below the widget, which has to keep a large hint off it.
+                let clip = text::hint_size(&meta).and_then(|_| {
+                    let (p, _) = scene.row::<exact_scene::Paint>(node)?;
+                    Some([p.top, p.right, p.bottom, p.left].map(|edge| edge.ceil() as i32))
+                });
                 Box::new(Inner {
+                    clip,
                     text,
                     ..Default::default()
                 })
@@ -736,10 +768,11 @@ pub(super) fn project<const MOTION: bool>(
                 // Only a sideways `scroll` opens at its end. The engine names no axis for one
                 // that nothing reads.
                 let across = host.engine.reports_scroll_x(node) || opens && list.is_none();
+                let leftward = flags & flag::LAYOUTRTL != 0;
                 port = Some(Port {
                     extent,
                     hide_bars: flags & flag::SCROLLBARHIDDEN != 0,
-                    leftward: flags & flag::LAYOUTRTL != 0,
+                    leftward,
                     quiet: if observed && host.engine.scroll_moves_observers(node) {
                         None
                     } else {
@@ -750,6 +783,8 @@ pub(super) fn project<const MOTION: bool>(
                         opens,
                         follows: list.is_some_and(|list| list.end_slack > 0.),
                         contains: host.engine.contains_scroll(node),
+                        #[cfg(feature = "gtk-refresh")]
+                        pull: host.engine.pull_state(node),
                         page: if across { rect.w } else { rect.h },
                     },
                     joins_press: host.joins_press,
@@ -763,6 +798,7 @@ pub(super) fn project<const MOTION: bool>(
                                 &item.children,
                                 host.engine.port_rows(node),
                                 across,
+                                across && leftward,
                             )?,
                             shift: host.engine.display_list_shift(node)?,
                         }))
@@ -790,6 +826,7 @@ pub(super) fn project<const MOTION: bool>(
                     && !owners.contains(&node)
                     && meta.tab_index.is_none()
                     && !meta.has_hover
+                    && !meta.has_press
                     && !layers::hears_pointer(&meta)
                     && !layers::asks_context(&meta)
                     && around.is_none()
@@ -808,6 +845,9 @@ pub(super) fn project<const MOTION: bool>(
                     return false;
                 }
                 group = true;
+                if meta.has_press && name.is_empty() {
+                    name = paint::label(scene, node);
+                }
                 String::new()
             }
             _ => {
@@ -830,7 +870,7 @@ pub(super) fn project<const MOTION: bool>(
         }
         let mut ancestor = scene.parent(node).filter(|_| !root && !pane_root);
         let mut parent = None;
-        let mut in_button = false;
+        let mut inside = Within::Page;
         let mut hidden = authored.state & state::HIDDEN != 0;
         if let Some(icon) = &graphic {
             if name.is_empty() {
@@ -861,7 +901,7 @@ pub(super) fn project<const MOTION: bool>(
             if let Some(&(owner, origin, concealed, within)) = groups.get(&id) {
                 hidden |= concealed;
                 if !above_card {
-                    in_button = within;
+                    inside = within;
                     parent = Some(owner);
                     offset = Some(origin);
                 }
@@ -876,7 +916,11 @@ pub(super) fn project<const MOTION: bool>(
             ancestor = scene.parent(id);
         }
         if group {
-            let within = in_button || kind == Kind::Pressable;
+            let within = match kind {
+                Kind::Pressable => Within::Button,
+                Kind::Box if meta.has_press && inside == Within::Page => Within::Box,
+                _ => inside,
+            };
             groups.insert(node, (target, rect, hidden, within));
             // Shift the port while keeping children relative to its original origin.
             if let Some((_, amount)) = host.nav.expand.iter().find(|(id, _)| *id == node) {
@@ -885,11 +929,15 @@ pub(super) fn project<const MOTION: bool>(
             }
         }
         // The text of a button cannot be selected and has no links, so a press on it reaches the
-        // button.
-        if in_button && kind == Kind::Text {
-            meta.pointer_ignored = true;
-            if let Some(inner) = &mut inner {
-                inner.parts.links.clear();
+        // button. In a box with a press, a text with links keeps them.
+        if kind == Kind::Text {
+            let links = inner.as_ref().is_some_and(|i| !i.parts.links.is_empty());
+            let own = links || meta.has_press || meta.href.is_some();
+            if inside == Within::Button || inside == Within::Box && !own {
+                meta.pointer_ignored = true;
+                if let Some(inner) = &mut inner {
+                    inner.parts.links.clear();
+                }
             }
         }
         if let Some(origin) = offset {
@@ -949,6 +997,14 @@ pub(super) fn project<const MOTION: bool>(
                 _ => None,
             }
         };
+        let enabled = resolved
+            && (!host.inert(node) || group && host.nav.holds_modal(scene, companion, node))
+            && flags & flag::DISABLED == 0
+            && (routed || meta.href.as_deref().is_none_or(api::web_link) || meta.has_press);
+        #[cfg(feature = "gtk-refresh")]
+        if let Some(port) = &mut port {
+            port.end.pull.pulls &= enabled;
+        }
         controls.push(Control {
             palette,
             around,
@@ -1034,10 +1090,7 @@ pub(super) fn project<const MOTION: bool>(
             multiline,
             state: authored.state,
             value: authored.value,
-            enabled: resolved
-                && (!host.inert(node) || group && host.nav.holds_modal(scene, companion, node))
-                && flags & flag::DISABLED == 0
-                && (routed || meta.href.as_deref().is_none_or(api::web_link) || meta.has_press),
+            enabled,
             group,
             passive,
             modal: in_dialog,
@@ -1052,7 +1105,10 @@ pub(super) fn project<const MOTION: bool>(
                 let plan = host.engine.plan();
                 motion::Motion::read(*m, plan, scene, companion, node, skip, zero)
             }) {
-                Some(Ok(motion)) => Some(motion.place(scene, companion, node)),
+                Some(Ok(motion)) => {
+                    let address = || host.engine.exit_address(node, item.node.generation);
+                    Some(motion.place(scene, companion, node, address))
+                }
                 Some(Err(why)) => {
                     unread.get_or_insert(why);
                     None

@@ -102,6 +102,9 @@ pub(crate) fn compile_path_warned_inline(
     warned: Option<&mut Vec<CompileError>>,
 ) -> Result<(Plan, Option<SourceMap>), Vec<CompileError>> {
     let mut cx = CompileCx::empty();
+    if matches!(capture, CaptureSites::Publication { .. }) {
+        cx.page_target = Some("web".into());
+    }
     compile_path_lowered(
         &mut cx,
         path,
@@ -160,6 +163,9 @@ fn compile_path_lowered(
     let (loaded, mut sources) =
         sources::load_partial_with_sources(cx, path, src, &app_root, &mut refused);
     if let PathMode::Check(checked) = &mut mode {
+        if let Some(edits) = &mut cx.signatures {
+            edits.capture(&sources);
+        }
         checked.texts.extend(
             sources
                 .paths()
@@ -321,10 +327,18 @@ pub(crate) fn compile_publication_in(
     }
     let mut published = refused.join(compiled)?;
     // A web build turns the bodies into script, where this storage saves nothing.
-    if let LoweredPlan::Ordinary(plan) = &mut published.0 {
-        if target.is_some_and(|target| target != "web") {
-            plan.share_code_shapes();
-        }
+    if target.is_some_and(|target| target != "web") {
+        published.0 = match published.0 {
+            LoweredPlan::Ordinary(mut plan) => {
+                plan.share_code_shapes();
+                LoweredPlan::Ordinary(plan)
+            }
+            LoweredPlan::Collection(plan, envelope) => {
+                let shared = plan.share_code_shapes(envelope);
+                let (plan, envelope) = shared.map_err(|e| vec![loaded::envelope_error(path, e)])?;
+                LoweredPlan::Collection(plan, envelope)
+            }
+        };
     }
     Ok(published)
 }
@@ -687,19 +701,19 @@ fn compile_file_as_shared<'a>(
                     contract_lower::tags::style,
                     strings,
                 )
-            } else if let Some(out) = holes_out {
+            } else {
                 let (res, holes) = contract_types::check_all_with_holes(
                     file,
                     mapped,
                     contract_lower::tags::style,
                     strings,
                 );
-                for (sp, info) in holes {
-                    out.insert((sp.source_id, sp.line, sp.col, sp.end_col), info);
+                if let Some(out) = holes_out {
+                    for (sp, info) in holes {
+                        out.insert((sp.source_id, sp.line, sp.col, sp.end_col), info);
+                    }
                 }
                 res
-            } else {
-                contract_types::check_all(file, mapped, contract_lower::tags::style, strings)
             };
             let fresh = fresh_result.map_err(|all| {
                 // Reused types where checking again refuses: stale.
@@ -721,11 +735,17 @@ fn compile_file_as_shared<'a>(
             fresh
         }
     };
+    if let Some(edits) = &mut cx.signatures {
+        edits.annotations =
+            contract_lower::action_annotations(file, &checked.types, &checked.expanded);
+    }
     if let Some(selected) = &mut cx.selected {
         declare_inferred_types(selected, &checked);
         if let Some(ready) = cx.selected_ready.take() {
-            // Nothing receives it when no thread could start.
-            let _ = ready.send(selected.clone());
+            // Dropping the sender ends that thread's wait. Nothing receives when it could not start.
+            if selected::fits_beside(&checked.expanded) {
+                let _ = ready.send(selected.clone());
+            }
         }
     }
     if !port {
@@ -784,8 +804,14 @@ fn compile_file_as_shared<'a>(
                 routes::check_reserved_paths(file, table, &checked.expanded.root)
                     .map_err(CompileError::from)?;
             }
+            // The design server keeps the checked view for its next compile.
+            let program: contract_lower::Program<'_, '_> = if cx.retention.is_some() {
+                (&checked).into()
+            } else {
+                (&mut checked).into()
+            };
             contract_lower::lower_admitted_with_options(
-                &checked,
+                program,
                 (asset_root, manifest),
                 capture,
                 profile,

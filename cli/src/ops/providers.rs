@@ -33,8 +33,11 @@ pub(super) struct Stage {
     pub custom_sidebar: bool,
     /// Link the share panel of Windows.
     pub share: bool,
+    pub pull_refresh: bool,
     /// Link the store of `host.windows.pictureCache`.
     pub keeps_pictures: bool,
+    /// Link the player of declared sounds.
+    pub sounds: bool,
     pub provider_images: bool,
     /// A packaged picture that requires a decoder in a compiled Windows library.
     pub decoder_for: Option<String>,
@@ -176,6 +179,9 @@ pub fn package() -> Result<Package, String> {{
         }
         if self.share {
             digest.update(b"share");
+        }
+        if self.pull_refresh {
+            digest.update(b"pull-refresh");
         }
         for (path, data) in &self.files {
             digest.update(Sha256::digest(path.as_bytes()));

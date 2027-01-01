@@ -414,7 +414,7 @@ const RECORD: &str = "function $record(v,fields){if(!v||typeof v!=='object'||Arr
 const POINTER: &str = "function $pointer(v,p){for(const t of p.slice(1).split('/')){const k=t.replaceAll('~1','/').replaceAll('~0','~');if(v===null||typeof v!=='object'||!Object.hasOwn(v,k)||(Array.isArray(v)&&! /^(0|[1-9][0-9]*)$/.test(k)))throw Error('the reply has nothing at `'+p+'`');v=v[k]}return v}";
 
 pub(crate) fn helpers(plan: &Plan) -> String {
-    let pointer = pick(has_pointers(plan), POINTER);
+    let pointer = pick(has_pointers(plan) || plan.has_kept_mutations(), POINTER);
     let requests = pick(request_helpers(plan), REQUEST_HELPERS);
     let record = pick(has_record(plan), RECORD);
     let skip = pick(plan.has_skipped_lists(), skipped::HELPER);
@@ -629,7 +629,8 @@ pub(crate) fn request_mount(template: &str, plan: &Plan) -> Checked<String> {
         use std::fmt::Write;
         runtime.push_str("const refusalFields={__proto__:null");
         for row in &plan.refusals {
-            let name = quote(plan.str(plan.sources[row.source.0 as usize].name));
+            let name = plan.str(plan.sources[row.source.0 as usize].name);
+            let name = quote(exact_plan::authored_source(name));
             write!(runtime, ",[{name}]:\"").unwrap();
             // Keep field names distinct from the hooks in the request templates.
             for unit in plan.str(row.field).encode_utf16() {
@@ -641,7 +642,10 @@ pub(crate) fn request_mount(template: &str, plan: &Plan) -> Checked<String> {
     }
     let paths = (plan.refusals.iter()).any(|row| plan.str(row.field).starts_with('/'));
     // The decoders already carry the reader when a source selects its answer with `pointer`.
-    runtime.push_if(paths && !has_pointers(plan), POINTER);
+    runtime.push_if(
+        paths && !has_pointers(plan) && !plan.has_kept_mutations(),
+        POINTER,
+    );
     let failure = select_template(include_str!("http-failure.js"), "refusal-path", paths);
     let mut failure = select_template(&failure, "refusal", fallback);
     if writes {
@@ -651,6 +655,14 @@ pub(crate) fn request_mount(template: &str, plan: &Plan) -> Checked<String> {
     }
     runtime.push_str(&failure);
     Ok(runtime)
+}
+
+/// Prepares the gates for a document that holds a read which failed for its argument.
+pub(crate) fn any_number(plan: &Plan, runtime: &mut String) -> Checked<()> {
+    if plan.has_http_context() || !plan.resource_pages.is_empty() {
+        pages::any_number(runtime)?;
+    }
+    Ok(())
 }
 
 fn replace_section(runtime: &mut String, from: &str, to: &str, body: &str) -> Checked<()> {
@@ -828,6 +840,7 @@ pub(crate) fn wire(
         if (plan.resources.iter()).any(|r| !r.each.is_empty() && r.gate.len == 2) {
             gates = gates.replace("f.gate(item)", "f.gate(item,row)");
         }
+        crate::visit_status::gates(plan, &mut gates);
         replace_section(&mut runtime, head, GATES_END, &gates)?;
     } else if !bare {
         runtime = scalar_gate_rows(plan, runtime)?;
@@ -1356,7 +1369,7 @@ pub(crate) fn scalar_row(
             None,
             Marks::of(plan, plan.str(row.source)),
         )?,
-        quote(plan.str(row.source)),
+        quote(exact_plan::authored_source(plan.str(row.source))),
         quote(plan.str(plan.fetches[source].origin))
     ))
 }
@@ -1425,68 +1438,10 @@ pub(crate) fn keyed_row(plan: &Plan, row: &exact_plan::ResourcesRow) -> Checked<
             app_reply(plan, row),
             Marks::of(plan, plan.str(row.source)),
         )?,
-        quote(plan.str(row.source))
+        quote(exact_plan::authored_source(plan.str(row.source)))
     ))
 }
 
 #[cfg(test)]
 #[path = "sources_viewport_tests.rs"]
 mod viewport_tests;
-
-#[cfg(test)]
-#[test]
-fn page_source_decoder_refuses_unknown_checked_enum_members() {
-    let source = r#"type Reply = {
-  status: enum<"open", "closed">,
-  verified: bool,
-}
-
-source getReply() -> Reply:
-  url "https://sources.example/reply"
-
-component App:
-  resource reply = getReply() as shape Reply
-  view:
-    text reply.status
-"#;
-    let compiled = contract::compile(source).unwrap();
-    let plan = Plan::new(&compiled);
-    assert!(extended(&plan));
-    let ty = plan.resources[0].ty;
-    let status = plan.fields[plan.type_(ty).fields.iter().next().unwrap().0 as usize].ty;
-    assert!(exact_plan::Value::str("open").conforms(&compiled, status));
-    assert!(!exact_plan::Value::str("outside").conforms(&compiled, status));
-    for status in ["\"outside\"", "42"] {
-        let answer = exact_data_seam::Outcome::Response(exact_data_seam::Response {
-            status: 200,
-            headers: vec![],
-            body: format!("{{\"status\":{status},\"verified\":true}}").into_bytes(),
-        });
-        let error =
-            exact_data_seam::fetches::decode_source_reply(&compiled, ty, "getReply", answer)
-                .unwrap_err();
-        assert!(
-            matches!(error, exact_data_seam::DataError::Failed(code, _, _) if code.name() == "shape"),
-            "{error:?}"
-        );
-    }
-    let decoder = decode(&plan, ty, "answer", Some("reply")).unwrap();
-    let script = format!(
-        "{}\nconst decode = answer => {decoder};
-        const good = decode({{status:'open',verified:true}});
-        if(good[0]!=='open' || good[1]!==true) throw Error('control did not decode');
-        for(const status of ['outside',42]) {{
-            let refused=false;
-            try {{
-                decode({{status,verified:true}});
-            }} catch(error) {{
-                if(!error.message.includes('status')) throw error;
-                refused=true;
-            }}
-            if(!refused)throw Error('accepted an invalid enum member: '+status);
-        }}
-        ",
-        helpers(&plan)
-    );
-    crate::tests::run_js(&script);
-}

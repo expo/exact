@@ -57,6 +57,8 @@ Building most apps copies one of these programs and compiles nothing in C++ or R
 - An app that uses a native module, such as one that [calls Win32](#call-win32) or pastes a picture with [`readImage`](../../../@main/modules/PACKAGES.md#paste-a-picture).
 - An app with a [GPU canvas](../../../@main/contract/reference/docs/recipes/gpu-module.md), which also needs the `spirv-val` tool that its recipe names.
 - An app that [keeps pictures between launches](#keep-pictures-that-need-a-token) with `pictureCache` and also has code of its own, a declared stream, an `iframe` or a video.
+- An app that declares [`refresh` or `refreshing`](../interactions.md#pull-to-refresh) on a `scroll` or `list`.
+- An app that [plays short sounds](#play-short-sounds) and also has code of its own, a declared stream, an `iframe` or a video.
 - An app that sets `"renderer": "uniform"` in `app.json` to [draw with Exact's renderer](../../../@main/contract/reference/APP-JSON.md#draw-the-app-with-exacts-renderer).
 
 They need Rust and the C++ build tools from the list above. An app that has an `app.ts` or a `video` also needs the `clang-cl` setting above. The build reads the source of the Windows host, so keep the clone that you installed `exact` from.
@@ -79,7 +81,7 @@ The build writes a folder, `target/exact-windows/build/<app.name>/`, with the ap
 
 Add `--release` to also write a zip of the folder. The build checks the program and its native libraries for Visual C++ runtime DLLs that the app would need on another computer. If it names an installed `exact-windows-*` program, [reinstall that program](#install-the-tools) with the static runtime flag. The program is not signed, so Windows can warn people who download it. There is no installer or automatic update yet.
 
-For an app with a Rust surface, live Rust queries, a native module or the uniform renderer, give `--out` an unused file name ending in `.exe` to share just the program. For example, from the meter app’s folder run
+For an app with a Rust surface, live Rust queries, a native module, declared sounds, pull to refresh or the uniform renderer, give `--out` an unused file name ending in `.exe` to share just the program. For example, from the meter app’s folder run
 
 ```powershell
 exact build windows --release --out Meter.exe
@@ -271,7 +273,7 @@ component App:
 
 A second call with another `source` moves the open panel there. Without a `source` or a `position-anchor`, the panel opens in the middle of the window. `togglePopover` opens a closed panel and closes an open one. These commands also open a menu with `role="menu"`, but not the menu of an icon in the notification area.
 
-`toggle` runs when the panel opens and when it closes, also after Escape or a press outside. It does not run when the panel moves. iOS, Android and Linux refuse `toggle` on a popover, and Windows refuses it on a `dialog`. If focus is inside the panel when it closes, it returns to what had it before the panel opened.
+`toggle` runs when the panel opens and when it closes, also after Escape or a press outside. It does not run when the panel moves. iOS and Android refuse `toggle` on a popover, and Windows refuses it on a `dialog`. If focus is inside the panel when it closes, it returns to what had it before the panel opened.
 
 ## Add a menu bar
 
@@ -716,8 +718,8 @@ $to.Dispose(); $copy.Dispose()
 | Area | Runs | Refused by the check |
 | --- | --- | --- |
 | Text | Headings, paragraphs with mixed styles, inline links, `press` and `hover`, lists, `sans-serif`, `serif` and `monospace`, [bundled fonts](../styles.md#bundled-fonts), spacing, underline, line limits, [`truncationchange`](../styles.md#offer-the-full-text-when-a-label-is-cut) and `text-transform` | A `font-family` that starts with a font the app does not bundle |
-| Layout | Columns, rows, grids, `scroll`, long lists with `reachstart` and `reachend`, sticky headers, scroll snapping with [`scroll-snap-stop`](../interactions.md#rest-on-a-card-or-a-page), and the events [`scroll`, `scrollend`](../interactions.md#scrolling) and [`scrollsnapchange`](../interactions.md#know-which-card-a-scroll-rests-on) | A scrolling `overflow` that changes with state |
-| Fields | Text, search, email, telephone, URL, number and password fields and `textarea` with optional `rows`, [`markup="markdown"` and a formatting toolbar](../controls.md#show-a-long-value-on-several-lines), and [`paste`](../contract-grammar.md#clipboard) with plain and formatted text | `field-sizing="content"` in a `textarea`, `markup` on `text`, and date and time inputs |
+| Layout | Columns, rows, grids, `scroll`, long lists with `reachstart` and `reachend`, sticky headers, scroll snapping with [`scroll-snap-stop`](../interactions.md#rest-on-a-card-or-a-page), and the events [`scroll`, `scrollend`](../interactions.md#scrolling), [`scrollsnapchange`](../interactions.md#know-which-card-a-scroll-rests-on) and [`refresh`](../interactions.md#pull-to-refresh), which F5 sends too | A scrolling `overflow` that changes with state |
+| Fields | Text, search, email, telephone, URL, number and password fields and `textarea` with optional `rows`, [a hint with its own colour and size](../styles.md#parts), [`markup="markdown"` and a formatting toolbar](../controls.md#show-a-long-value-on-several-lines), and [`paste`](../contract-grammar.md#clipboard) with plain and formatted text | `field-sizing="content"` in a `textarea`, `markup` on `text`, and date and time inputs |
 | Files | `input type="file"` with `accept`, `multiple` and `webkitdirectory`, and [`showPicker`](../controls.md#which-control-each-host-draws) with the `id` of a file input, a `color` input or a `select` | `showPicker` with the `id` of a `color` input or a `select` with a literal `display="none"` |
 | Controls | Buttons, checkboxes, radio buttons, switches, sliders, `select`, `input type="color"`, progress bars, and `details` with a `summary`, `open` and `toggle` | `details` missing `open` or `toggle` |
 | Pointer | `press` (use `stopPropagation()` to keep a press or key from reaching an enclosing control), [`hover` with a boolean and an optional `PointerEvent` or `HoverEvent`](../interactions.md#place-a-card-beside-the-hovered-element), and [`pointerdown`, `pointermove`, `pointerup` and `pointercancel`](../interactions.md#track-one-hold) from the mouse, [`contextmenu`](../interactions.md#open-a-menu-at-the-pointer), and [`pan`, `panrelease` and `pancancel`](../interactions.md#drag-a-divider) with a literal `touch-action` | `wheel`, `gesture`, `-exact-pan-start`, `dblclick`, `longpress` and the swipes |
@@ -756,7 +758,7 @@ component App:
 
 A change in the middle of a transition turns around from what the window shows. Write `transition` and `animation` as a literal or a choice of literals. With Animation effects off in the system's settings, the window shows the end at once. A window at rest draws no frames.
 
-Give a message `-exact-exit-animation` to fade it out. Its picture, including icons and images, stays over its siblings. The message leaves the layout and the accessibility tree at once and takes no more input. Press Toggle again during the fade and a new message appears while the old one finishes fading. Hiding the container or closing its dialog ends the fade. In a popover, put the exit on a message inside it. Windows draws the popover itself in a separate layer and refuses an exit on it.
+Give a message `-exact-exit-animation` to fade it out. Its picture, including icons and images, stays over its siblings. The message leaves the layout and the accessibility tree at once and takes no more input. Press Toggle again during the fade and the message [fades back in from there](../motion.md#bring-an-element-back-during-its-exit). Hiding the container or closing its dialog ends the fade. In a popover, put the exit on a message inside it. Windows draws the popover itself in a separate layer and refuses an exit on it.
 
 ```contract
 keyframes leave:
@@ -896,6 +898,41 @@ export function cover(token: string): string {
 ```
 
 Show the returned path in an `image`. Here `7` identifies the account. Give each account and picture version its own path, since changing a file under the same name does not update a visible picture. When the token changes, keep showing the same path. Each call downloads the file again. Remove the picture from the page on sign-out. The file stays on disk.
+
+## Play short sounds
+
+An app plays its [declared sounds](../contract-grammar.md#theme-font-sound-and-other-resources) in its window. With `at=`, two sounds keep their distance to the sample:
+
+```contract
+sound "assets/kick.wav"
+sound "assets/snare.wav"
+
+component App:
+  action hit:
+    playSound("assets/kick.wav", group="drums")
+  action bar:
+    playSound("assets/kick.wav", at=performanceNow() + 100)
+    playSound("assets/snare.wav", at=performanceNow() + 600)
+  view:
+    column padding=16 gap=12:
+      button "Kick" press=hit
+      button "One bar" press=bar
+```
+
+Install the ready-made program with the player from the clone. `exact setup` does not ask for it. An app without a sound gets a program without the player.
+
+```powershell
+$env:CARGO_ENCODED_RUSTFLAGS = "-Ctarget-feature=+crt-static"
+cargo install --locked --path host/windows/app --bin exact-windows-sounds --features sounds
+```
+
+An app with code of its own, a native module, a declared stream, an `iframe` or a video compiles a program with the player, as [Install the tools](#install-the-tools) describes.
+
+- `exact build windows` puts the WAV files into `app.exact`, or into the program itself when `--out` names an `.exe`. Together they can have at most 64 MiB.
+- The output holds about 40 ms of sound, so a press is heard a little more than 40 ms after it. To play on a beat, set `at` further ahead than that.
+- Sounds play on the default output of Windows, at the volume that the person set for the app. When the default changes or is unplugged, they go on at the new one.
+- The first sound opens the output, which closes 5 seconds after the last one. Without an output the sound is lost, and the next press looks for one again.
+- A minimized or hidden window goes on playing. Closing the window ends its sounds.
 
 ## Play part of a video
 

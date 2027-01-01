@@ -95,7 +95,7 @@ mod reads;
 mod shaped;
 #[cfg(any(feature = "pointing", all(target_os = "linux", feature = "desktop")))]
 mod snap;
-#[cfg(feature = "sounds")]
+#[cfg(feature = "sound-turns")]
 mod sounds;
 #[cfg(any(
     feature = "app-surfaces",
@@ -103,6 +103,8 @@ mod sounds;
 ))]
 #[path = "desktop/surface/thread.rs"]
 pub mod surface_worker;
+#[cfg(any(feature = "pull-refresh", feature = "gtk-refresh"))]
+mod travel;
 #[cfg(feature = "loopback")]
 pub use reads::Loopback;
 #[cfg(feature = "loopback-stream")]

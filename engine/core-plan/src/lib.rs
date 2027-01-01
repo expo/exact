@@ -20,6 +20,8 @@ mod catalog;
 pub mod clipboard_identity;
 pub mod native_tables;
 #[cfg(not(exact_core_no_std))]
+pub mod picture_cache;
+#[cfg(not(exact_core_no_std))]
 pub mod presentation;
 pub mod remote;
 #[cfg(not(exact_core_no_std))]
@@ -109,10 +111,13 @@ pub const MAC_WINDOW_CONTROLS: [&str; 3] = [
     "setWindowIgnoreMouseEvents",
 ];
 
+pub const MAC_RELAUNCH: &str = "relaunch";
+
 /// Commands whose host is an AppKit window. Bare focus is shared with other hosts.
 pub fn appkit_command(name: &str) -> bool {
     MAC_WINDOW_CONTROLS.contains(&name)
         || (MAC_BEFORE_UNLOAD && name == "cancelClose")
+        || (cfg!(any(not(exact_core_product), exact_mac_relaunch)) && name == MAC_RELAUNCH)
         || matches!(
             name,
             "hideWindow" | "exitFullscreen" | "requestFullscreen.window" | PAGE_ZOOM_COMMAND

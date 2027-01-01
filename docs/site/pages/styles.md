@@ -322,9 +322,64 @@ component App:
         text label
 ```
 
-Each child is one version. Write the widest first, and put the parts of one version in a `row` or `column`. A version fits when its natural width, the width at which nothing in it wraps, is at most the width that the box has inside its padding. A text that may wrap therefore counts with its longest line. A percentage in the width, margin or padding of a version adds nothing to its natural width.
+Each child is one version. Put your preferred version first. With `"horizontal"`, a version fits when its natural width, including margins, is at most the width inside the box's padding. Text counts with its longest unwrapped line. A percentage in the width, margin or padding of a version adds nothing to its natural width.
 
-- The choice is part of layout. It is made again when the box, a text, a font or the reader's text size changes, and no frame shows two versions. A version is never chosen by its height.
+Use `-exact-view-that-fits="horizontal-group"` inside sibling buttons to change their contents together. Put one such view directly inside each button. Marked views with the same grandparent share a choice. A button hidden with `display="none"` takes no part. A second row makes a separate group.
+
+```contract
+component App:
+  state status = ""
+  action save:
+    status = "Saved"
+  action send:
+    status = "Sent"
+  view:
+    column:
+      row gap=8:
+        button appearance="none" flex=1 min-width=0 padding=4 press=save aria-label="Save draft" aria-keyshortcuts="F3":
+          view -exact-view-that-fits="horizontal-group":
+            row gap=8:
+              text "↓"
+              text "Save draft"
+            row gap=2:
+              text "↓"
+              text "Save"
+        button appearance="none" flex=1 min-width=0 padding=4 press=send aria-label="Send now" aria-keyshortcuts="F2":
+          view -exact-view-that-fits="horizontal-group":
+            row gap=8:
+              text "↑"
+              text "Send now"
+            row gap=2:
+              text "↑"
+              text "Send"
+      text status
+```
+
+Each button offers its content width after padding. If either first row needs more room, both buttons show their second rows. Widen the pair and both first rows return as soon as they fit. Focus, shortcuts and press handlers stay on the buttons. On the web, enable shortcuts with `"web_shortcuts": {}` in `app.json`.
+
+With more than two versions, the group tries each position in order until every view fits. A view that reaches its last child keeps that fallback for all later positions.
+
+Use `-exact-view-that-fits="vertical"` to choose by height. In this panel the button keeps its place and its focus. The picture appears only when the message fits below it.
+
+```contract
+component App:
+  state message = "We need your permission to continue. Check the settings on this device."
+  action next:
+    message = "Thanks for checking."
+  view:
+    column height=240:
+      view -exact-view-that-fits="vertical" flex=1 min-height=0:
+        column gap=8:
+          image "symbol:star" alt="" width=64 height=64
+          text message
+        scroll:
+          text message
+      button "Continue" press=next
+```
+
+The box gets the space left after the button. Exact wraps each version at the available width and compares its height, including margins, with the height inside the box's padding. A `scroll` directly inside a vertical box fills that space unless you give the scroll a height or maximum height. Give the box a height or use `flex=1 min-height=0` in a column with a height limit. Without a height constraint the box can grow with its first version.
+
+- The choice is part of layout. It is made again when the box, a text, a font or the reader's text size changes, and no frame shows two versions.
 - Only the version on screen is drawn, takes presses and focus, and is read by a screen reader. If the focus is in a version that goes away, it is lost.
 - All versions stay mounted, so a counter, a typed text or a request in one keeps its state while another is on screen. This differs from `if`, which starts anew. Keep state that two versions share in the component around them.
 - The box is as wide as an empty `view` would be: in a column or a `view` it fills the line. Where a box takes its width from its contents, as in a `row`, that is the width of the first version. It gets narrower if there is less room, and it never follows the choice.
@@ -357,6 +412,19 @@ A text that wraps shrinks until three things hold:
 - No word is wider than the box, unless `overflow-wrap` lets a word break.
 
 A text that is still too large at the limit is cut off there. The `text` elements inside a paragraph shrink by the same share as the paragraph. iOS, macOS and Linux refuse `markup` and images in it. The size follows the words, the box and the reader's text size.
+
+To scroll through the rest, give the `scroll` a height and the text the same `min-height` in points. A positive minimum in points gives `text-fit` a target. The text can grow past it. Leave off `height`, `max-height` and `line-clamp` on the text.
+
+```contract
+component App:
+  state panel = 96
+  state words = "A long flashcard sentence that wraps across lines and should shrink to fit\nLast line"
+  view:
+    scroll height=panel:
+      text words white-space="pre-wrap" font-size=24 min-height=panel flex-shrink=0 text-fit="shrink 75%" user-select="text"
+```
+
+Here the text shrinks from 24 to 18 points. If the lines still need more than 96 points, `flex-shrink=0` keeps the paragraph at its full height so you can scroll to the last line. Widen the window and the same paragraph fits again at a larger size.
 
 The host measures a text that wraps 15 to 35 times to find its size, and again only when one of these changes. In a virtualized list, that happens for the rows near the screen.
 
@@ -807,7 +875,7 @@ A part block styles a piece of an element that has no element of its own. Write 
 
 | Part | On | Rows |
 | --- | --- | --- |
-| `::placeholder` | A text field, not `input type="color"` | `color`, and `font-size` on the web, iOS, macOS and Android inputs |
+| `::placeholder` | A text field, not `input type="color"` | `color`, and `font-size` on the web, iOS, macOS, Linux, Windows and Android |
 | `::selection` | Text | `color`, `background-color` |
 | `::slider-track`, `::slider-fill` | `input type="range"` | `background-color`, and the track's `height` |
 | `::slider-thumb` | `input type="range"` | `width`, `background-color`, `box-shadow`, and a `transition` of `box-shadow`. `:hover::slider-thumb` and `:active::slider-thumb` take `box-shadow`. |
@@ -836,7 +904,7 @@ A placeholder colour can follow state, such as `color=(invalid ? "#bc002d" : "#6
 
 This app passes `exact check` on the web, iOS, Android and macOS. Linux refuses `::selection`.
 
-Give a search hint a fixed size while the entered text follows the reader’s body size. Here the hint stays at 16 points on iOS and macOS, 16dp on Android and 16px on the web. Clear the field to see the hint again. Omit the size to use the editor’s font size.
+Give a search hint a fixed size while the entered text follows the reader’s body size. Here the hint stays at 16 points on iOS and macOS, 16dp on Android and 16px on Linux and the web. Clear the field to see the hint again. Omit the size to use the editor’s font size.
 
 ```contract
 component App:
@@ -849,7 +917,22 @@ component App:
         font-size=16
 ```
 
-On iOS and macOS, use a whole number from 1 to 127 on a text input or a textarea. A one-line hint shares the entered text’s baseline. A textarea hint starts at the top of the text area and wraps at its own size. Leave out the hint size in a system search bar or a field with `field-sizing="content"`. Android accepts the same range on single-line text inputs.
+On iOS, macOS and Linux, use a whole number from 1 to 127 on a text input or a textarea. A one-line hint shares the entered text’s baseline. A textarea hint starts at the top of the text area and wraps at its own size. Leave out the hint size in a system search bar or a field with `field-sizing="content"`.
+
+On Android, use the same range on text inputs and textareas with fixed bounds. Leave out the hint size on growing textareas and vertical inputs because the field measures its content in the editor’s font. Here the hint stays at 16dp when the reader changes the body size.
+
+```contract
+component App:
+  state query = ""
+  action change(value: string):
+    query = value
+  view:
+    textarea value=query input=change height=96 placeholder="Search by title or author" aria-label="Search" font="-exact-body":
+      ::placeholder:
+        font-size=16
+```
+
+Windows accepts the same range on text inputs, password inputs and textareas, and places the hint as on iOS and macOS. A one-line hint is cut at the padding of the field, so make the field taller if the hint is much larger than the text. The hint above is 16px on Windows, and the system’s text size enlarges it together with the entered text and the rest of the page.
 
 On the web, set `font-size` in `::placeholder` on an `input` or `textarea`, directly or in a shared `style`. A relative size such as `"0.875rem"` or a text style such as `"-exact-footnote"` lets the hint scale too.
 
@@ -875,14 +958,14 @@ component App:
       button "Toggle hint size" press=toggle
 ```
 
-| Part | Web | iOS | macOS | Android | Linux |
-| --- | --- | --- | --- | --- | --- |
-| `::placeholder` | Colour and size | Colour and fixed size | Colour and fixed size | Colour and fixed input size | Colour |
-| `::selection` | Yes | Not yet | Not yet | Not yet | Refused |
-| `::slider-*` | Yes | Not yet | Not yet | All but `box-shadow` and `transition` | Refused |
-| `::backdrop` | Yes | Painted panels | Panel previews | Yes | The colour |
-| `::color-swatch` | Yes | Not yet | Not yet | Not yet | Refused |
-| `::view-transition-new`, `::view-transition-old` | One client stack | Yes | At once | Yes | At once |
+| Part | Web | iOS | macOS | Android | Linux | Windows |
+| --- | --- | --- | --- | --- | --- | --- |
+| `::placeholder` | Colour and size | Colour and fixed size | Colour and fixed size | Colour and fixed size | Colour and fixed size | Colour and fixed size |
+| `::selection` | Yes | Not yet | Not yet | Not yet | Refused | Refused |
+| `::slider-*` | Yes | Not yet | Not yet | All but `box-shadow` and `transition` | Refused | Refused |
+| `::backdrop` | Yes | Painted panels | Panel previews | Yes | The colour | Yes |
+| `::color-swatch` | Yes | Not yet | Not yet | Not yet | Refused | Refused |
+| `::view-transition-new`, `::view-transition-old` | One client stack | Yes | At once | Yes | At once | At once |
 
 "Not yet" means that `exact check` accepts the part, but the host does not draw it. A terminal app draws a hint in its `::placeholder` colour, or the nearest one that the terminal has.
 
@@ -1132,7 +1215,7 @@ On every host except Windows, each sample keeps its width and baseline while sta
 
 ### Keep a button as wide as its longest title
 
-Name the titles a button can show in `-exact-sizing-titles`. It takes a list of one-line strings, written or computed.
+Name the titles a native button can show in `-exact-sizing-titles`. It takes a list of one-line strings, written or computed.
 
 ```text
 button (revealed ? "Hide" : "Reveal character") press=toggle
@@ -1140,6 +1223,30 @@ button (revealed ? "Hide" : "Reveal character") press=toggle
 ```
 
 The button is as wide as the longest of these titles and its own, in its current font, style and control size. On iOS, macOS, Android and Windows its height comes from the tallest. On the web, every space in a named title counts. An authored `width` wins. On the web, iOS, macOS, Android and Windows, `text-align` places the shown title. VoiceOver, copy and Find read only the shown title. The button must show one `text`, itself or in an `if`. It can show one symbol beside the text, and the width holds the symbol and the `gap` you write once. The symbol has to stay the same: write the `image` outside every `if`, with one literal source. A Linux button already has one size for every title, and iOS sizes a button in a native bar itself. See the [exercise row](../../@main/contract/reference/docs/recipes/content-design.md#keep-the-next-button-in-place). If the button can take all the remaining space in a full-width row, use `flex=1 min-width=0`.
+
+For a custom button whose labels use different weights, put both labels in the same grid cell. Each contributes its width in its own font. Changing opacity keeps both in layout, so Next stays in place when playback starts or stops.
+
+```contract
+component App:
+  state playing = false
+  state french = false
+  derive play = french ? "Lire" : "Play"
+  derive pause = french ? "Mettre en pause" : "Pause"
+  action toggle:
+    playing = !playing
+  action translate:
+    french = !french
+  view:
+    row align-items="center":
+      button "Previous" disabled=true
+      button appearance="none" display="grid" padding=8 press=toggle aria-label=(playing ? pause : play):
+        text play grid-row=1 grid-column=1 text-align="center" opacity=(playing ? 0 : 1) aria-hidden=true
+        text pause grid-row=1 grid-column=1 text-align="center" font-weight=700 opacity=(playing ? 1 : 0) aria-hidden=true
+      button "Next" disabled=true
+      button "Translate" press=translate
+```
+
+Press Translate to size the cell for the French labels. The button has one hit target. Its `aria-label` names the current action, and `aria-hidden=true` keeps both text nodes out of the accessibility tree.
 
 ## Icons and symbols
 
@@ -1366,7 +1473,29 @@ component App:
       button "Buy a ticket"
 ```
 
-In a column, the distance depends on the two boxes that meet. It follows the size of the text next to it, also when the reader changes the text size:
+Use the same attributes in a shared view or style. On the web, Android, Linux and Windows, the compiler gives `-exact-system` the fixed values `gap=8` and `padding=16`. The gap also applies between wrapped rows. You can use the word on either axis with `row-gap` or `column-gap`.
+
+Set `-exact-default-gap="-exact-system"` on a container to give it and its descendants system spacing wherever a `row` or `column` omits the gap. This includes stacks inside components and adds no padding. A `button`, `link` or `summary` can also set the default for stacks inside it.
+
+```contract
+component App:
+  view:
+    column -exact-default-gap="-exact-system":
+      Heading()
+      row gap=0:
+        text "First"
+        text "Second"
+
+component Heading:
+  view:
+    column:
+      text "Account" font="-exact-headline"
+      text "Visible to other members" font="-exact-caption1"
+```
+
+Here the title and caption get system spacing. The two labels in the row touch. A `gap`, `row-gap` or `column-gap` on a stack, including one from a class, overrides the default for that stack alone. To stop the default for a whole subtree, set `-exact-default-gap=0` on its container. Controls keep their internal spacing. If a stack’s role can be `radiogroup` or `tablist`, the compiler leaves its gap alone even when the role is conditional.
+
+On iOS and macOS, the distance in a column depends on the two boxes that meet. It follows the size of the text next to it, also when the reader changes the text size:
 
 | Above | Below | iPhone, default text size | Mac, Retina display |
 | --- | --- | --- | --- |
@@ -1384,7 +1513,6 @@ Exact has these numbers in a table, read from iOS 27.0 and macOS 27.2. They chan
 - A nested `column` or `row` shows its neighbors what it contains, as SwiftUI's stacks do. A `column` shows its first box above and its last box below. A `row` of only text counts as its largest text. A `row` with text beside another box stands from a box as its text does, and from text as a box does. A stack counts as a box too when it has a height, wraps, grows in its column or has nothing in it. With padding or a border it counts as one on that side.
 - The distance adds to the margins of the two boxes. A box with `display="none"` or `position="absolute"` takes none.
 - A flex row (`row` or `view display="flex"`) leaves 8 points between wrapped lines, and a flex column must stay on one line to use the system gap. Write it in the attribute or in a style. The compiler does not check it in a state or a `derive`.
-- On any other host, `exact check` refuses both values. Use the design tokens there: `gap="space.sm" padding="space.md"`.
 
 To give two buttons equal widths, reserve half the 8-point gap in each button's `flex-basis`. Set `min-width="max-content"` so that each button needs room for its whole title.
 

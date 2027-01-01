@@ -70,7 +70,52 @@ A keyed read can use a declared HTTP source or a pure TypeScript export. Members
 
 To copy plain text from a button press, call `copyText(value)` and declare the `clipboard.write` grant in `app.json`. On account pages the same grant also allows `writeText` and `writeHtml` from the [clipboard package](../modules/PACKAGES.md#exactclipboard). In Contract, `writeText` has no reply. Send `writeHtml` to a string mutation to check whether the browser allowed the copy. When the login changes, Exact drops queued writes and ignores late answers. It cannot undo a write already handed to the browser.
 
-Use `openURL(url)` to open a new tab or `share(title=, text=, url=)` to ask the browser to share a link. Both need an active user gesture. URLs must use HTTP or HTTPS, or start with a single `/`. The web host rejects credentials in URLs and completion handlers for `openURL`.
+Use `openURL(url)` to open a new tab or `share(title=, text=, url=)` to ask the browser to share a link. Both need an active user gesture. An address passes if it starts with `http://` or `https://`, or with a single `/` for a page of the same origin. It can hold no user name or password, and no space, tab, line break, other control character or backslash. So `javascript:`, `data:`, `mailto:`, `//host` and `checkout` are refused, and the console says so without the address. On the web, `openURL(url, id)` needs `target="_self"`.
+
+### Open a hosted checkout in this tab
+
+`openURL(url, target="_self")` opens the address in the current tab. It opens no window, so it needs no active gesture and can follow the answer to a request.
+
+```contract
+type Checkout = { url: string }
+api store:
+  url "https://api.example.com"
+  source checkout() -> Checkout:
+    post "/checkout"
+
+component App:
+  state blocked = false
+  mutation order as shape Checkout then follow
+  action start:
+    blocked = false
+    send order = store.checkout()
+  action cancel:
+    order = none
+  action follow:
+    match order:
+      case some(v)
+        openURL(v.url, "pay", target="_self")
+      case none
+        cancel()
+  action opened(result: string):
+    blocked = result == "failed"
+  view:
+    column id="pay" change=opened:
+      button "Continue" press=start
+      button "Cancel" press=cancel
+      if pending(order):
+        text "Preparing checkout"
+      if failed(order) || blocked:
+        text "Could not open checkout"
+```
+
+- `follow` does not run for a request that `cancel` ended, for one that a second Continue replaced, or after the component that declares `order` has left the screen. In an app with routes, declare the mutation in a component that only the checkout page shows.
+- The address passes the same checks as for a new tab. Any `https://` host passes, so let your server choose the address.
+- An address of your own site loads from the server, also where the app has a route for it. To move inside the app, set its router, as in `nav = push(nav, "/cart")`.
+- With an `id`, which must name one element on the page, that element's `change` receives `"failed"` if the address is refused and `"opened"` if the browser took it. `"opened"` does not say that the page loaded or that anybody paid.
+- Every other host opens the address as `openURL` without `target` does. Only iOS and macOS answer an `id` there, so leave it out in an app that you share with Android, Windows or Linux.
+- `target` takes `"_self"` or `"_blank"`, written out. `"_blank"` is the default.
+- A build with `--embed` or `--fragment` refuses `target="_self"`, because the page around the app is not the app's own and can hold unsaved work.
 
 ### Trusted browser sources
 
@@ -233,6 +278,21 @@ Set `fn.pure = true` on a source method only if it computes its result from its 
 Methods take positional arguments and may return promises. Contract checks the reply shape. An ordinary read may also return a `ReadableStream` of replies. Its reader stays live until the stream ends, the request changes, its gate closes or the page retires. Implement `cancel()` to release the underlying connection. `current(read)` stays true while refreshing the same arguments, including changes to trailing `with` values.
 
 A committed reply can feed a new read, even when the two reads change roles after navigation. Exact checks each key again before dispatch. Include the team or grant in the request key and check `current(read)` and the grant in the reply before using private data. Keep each chain of requests finite. A cycle through pending flags, page gates or derives still fails the order check. See [the stream and file tests](tests/app-data-browser.test.mjs).
+
+#### Download a lazy import early
+
+A helper behind `await import("./src/editor")` is downloaded when a source first calls it. If people are likely to need it soon after the page opens, name it in `app.json`:
+
+```json
+{
+  "modules": ["app-sources"],
+  "web_module_preload": ["./src/editor"]
+}
+```
+
+Once the page has loaded and is idle, or at most two seconds later, the browser downloads that file and the files it imports statically, at low priority. They run at the `import()`, as before. Write the import as `app.ts` does. If another file has the `import()`, give the path from the directory of `app.ts`. The build refuses a name that no `import()` has.
+
+Name only what most visits use, because the page downloads these files even if nobody needs them. With the browser's data saver on, the page downloads them at the `import()`. The setting needs lazy imports in files of their own. The build refuses it with account operations, `dataActor` or the `vision` package, which keep `app.ts` in one file, and with a `modules/web` entry.
 
 ### Read how a share ended
 
@@ -570,7 +630,7 @@ A button takes one row field as its action argument. Its label, `aria-expanded` 
 
 A client-routed page can read a transcript from a serving source, even with no buttons or editor. Use a resource gate to wait for startup. An event stream needs an app without routes, or one whose pages are [documents of their own](AUTHORING.md#when-a-page-ships-script). There, each page that shows what the stream changes opens its own connection. Snapshots and fragments exclude both the live reader and event streams.
 
-The publisher includes the shared Rust reader only for a changing binding. In a release of an app with `client_shell` or several routes, the pages load it from one file, `/assets/reader.<hash>.wasm`, when the page first shows a changing text, a Markdown field or a field with `atoms`. The browser fetches it once if the host lets it keep `/assets/`. Until it arrives, the text shows its source. A policy with `connect-src` or `default-src` must allow `'self'`. The bundled server uses the recorded script digests and `'wasm-unsafe-eval'` on this page. On an external host use its recorded `reader_policies` header. If the reader is unavailable the original text stays visible. The reader formats up to 64 KiB of UTF-8, where a curly quote or a dash takes three bytes. In a longer text, the lines after the last one that fits show their source. A link or an image in the part that fits keeps the whole text literal, `##` and `**` included, and a development page says so in the console. To format a text with links, set [`data-markdown-links="true"`](#links-tables-and-previews) on it. Use typed runs for feeds.
+The publisher includes the shared Rust reader only for a changing binding. In a release of an app with `client_shell` or several routes, the pages load it from one file, `/assets/reader.<hash>.wasm`, when the page first shows a changing text, a Markdown field or a field with `atoms`. The browser fetches it once if the host lets it keep `/assets/`. Until it arrives, the text shows its source. If the request fails, the page asks again when the browser is back online, when another such text or field appears, and after pauses that double from two seconds to an hour. A page that another covers asks only when it is shown. A policy with `connect-src` or `default-src` must allow `'self'`. The bundled server uses the recorded script digests and `'wasm-unsafe-eval'` on this page. On an external host use its recorded `reader_policies` header. If the browser refuses to run the reader, the source stays visible. The reader formats up to 64 KiB of UTF-8, where a curly quote or a dash takes three bytes. In a longer text, the lines after the last one that fits show their source. A link or an image in the part that fits keeps the whole text literal, `##` and `**` included, and a development page says so in the console. To format a text with links, set [`data-markdown-links="true"`](#links-tables-and-previews) on it. Use typed runs for feeds.
 
 ### Quote across a Markdown preview
 
@@ -626,7 +686,7 @@ If the text or its faces change in the page, set `"web_live_markdown": true` as 
 
 ## Edit plain text with mentions
 
-Declare a prefix and supply a face keyed by the full source token. In a Markdown `text` or a `textarea`, a token can start a line or follow whitespace. It needs no space after it. Here the page shows `Hi` followed by the pill `Ada`. In `Hi @ada.`, the period stays outside the pill. A face for the whole token wins, so you can also name a file such as `@src/lib.rs`.
+Declare a prefix and supply a face keyed by the full source token. In a Markdown `text` or a `textarea`, a token can start a line or follow whitespace. It needs no space after it. Here the page shows `Hi` followed by the pill `Ada`. In `Hi @ada.` and `请找 @ada，谢谢`, the punctuation [stays outside the pill](../docs/site/pages/contract-grammar.md#atoms). The longest face wins, so you can also name a file such as `@src/lib.rs`.
 
 ```contract
 atom mention prefix="@" role="none"

@@ -549,10 +549,44 @@ pub(crate) fn record_source(
             .or_insert((params, result));
         return Ok(());
     }
-    let Some((have_params, have_result)) = ct.sources.get(source) else {
-        ct.sources.insert(source.to_string(), (params, result));
-        return Ok(());
+    let used = (params, result);
+    // The optional copy of a source and the source are one to the author.
+    let other = contract_syntax::other_copy(source);
+    if let Some(have) = ct.sources.get(&other) {
+        unified(
+            contract_syntax::copied_source(source).unwrap_or(source),
+            &as_declared(&other, have),
+            &as_declared(source, &used),
+            span,
+        )?;
+    }
+    let used = match ct.sources.get(source) {
+        Some(have) => unified(source, have, &used, span)?,
+        None => used,
     };
+    ct.sources.insert(source.to_string(), used);
+    Ok(())
+}
+
+/// A source's parameters and its answer.
+type Signature = (Vec<Ty>, Ty);
+
+/// The signature that the author declares for `source`, which can be an optional copy.
+fn as_declared(source: &str, (params, result): &Signature) -> Signature {
+    let result = match result {
+        Ty::Option(answer) if contract_syntax::copied_source(source).is_some() => answer,
+        _ => result,
+    };
+    (params.clone(), result.clone())
+}
+
+/// What two uses of `source` agree on.
+fn unified(
+    source: &str,
+    (have_params, have_result): &Signature,
+    (params, result): &Signature,
+    span: Span,
+) -> Result<Signature, TypeError> {
     if have_params.len() != params.len() {
         return err(
             "type-source-signature",
@@ -565,7 +599,7 @@ pub(crate) fn record_source(
         );
     }
     let mut unified = Vec::with_capacity(params.len());
-    for (i, (a, b)) in have_params.iter().zip(&params).enumerate() {
+    for (i, (a, b)) in have_params.iter().zip(params).enumerate() {
         match a.unify(b) {
             Some(u) => unified.push(u),
             None => {
@@ -577,7 +611,7 @@ pub(crate) fn record_source(
             }
         }
     }
-    let result = match have_result.unify(&result) {
+    let result = match have_result.unify(result) {
         Some(u) => u,
         None => {
             return err(
@@ -587,8 +621,7 @@ pub(crate) fn record_source(
             )
         }
     };
-    ct.sources.insert(source.to_string(), (unified, result));
-    Ok(())
+    Ok((unified, result))
 }
 
 /// A checked component file and the exact expansion its types describe.
@@ -843,6 +876,7 @@ pub fn check_declarations(
     geometry::declare_grapheme(file, &mut shapes);
     decorations::declare(&mut shapes);
     text_ranges::declare(file, &mut shapes);
+    checks::models::declare(file, &mut shapes);
     failure::declare(&mut shapes);
     for s in &file.shapes {
         if shapes.map.contains_key(&s.name) {
@@ -974,7 +1008,7 @@ pub fn check_declarations(
 /// Check a file: shared declarations, then every component. The first
 /// refusal, as [`check_all`] orders them.
 pub fn check(file: &File, style_attr: fn(&str) -> bool) -> Result<Checked<'_>, TypeError> {
-    check_with_sites(file, (false, true, true), style_attr, None)
+    check_with_sites(file, (false, true, Copies::Calls), style_attr, None)
         .0
         .map_err(|mut all| all.swap_remove(0))
 }
@@ -988,7 +1022,7 @@ pub fn check_all(
     style_attr: fn(&str) -> bool,
     strings: Option<Arc<strings::Strings>>,
 ) -> Result<Checked<'_>, Vec<TypeError>> {
-    check_with_sites(file, (mapped, true, true), style_attr, strings).0
+    check_with_sites(file, (mapped, true, Copies::Calls), style_attr, strings).0
 }
 
 /// Like [`check_all`], forcing full syntactic expansion of all components (used by explicit
@@ -999,11 +1033,13 @@ pub fn check_all_expanded(
     style_attr: fn(&str) -> bool,
     strings: Option<Arc<strings::Strings>>,
 ) -> Result<Checked<'_>, Vec<TypeError>> {
-    check_with_sites(file, (mapped, true, false), style_attr, strings).0
+    check_with_sites(file, (mapped, true, Copies::All), style_attr, strings).0
 }
 
-/// Like [`check_all`], also returning the typed [`HoleInfo`] map collected directly by the
-/// hole pass so callers (`contract check`, `exact check`) never re-parse diagnostic prose.
+/// [`check_all`] for a compile. Places that draw the same fill can share its nodes, which
+/// lowering expands again where it needs each place ([`contract_syntax::Expanded::repeats`]).
+/// Also returns the typed [`HoleInfo`] map collected directly by the hole pass so callers
+/// (`contract check`, `exact check`) never re-parse diagnostic prose.
 pub fn check_all_with_holes(
     file: &File,
     mapped: bool,
@@ -1013,7 +1049,7 @@ pub fn check_all_with_holes(
     Result<Checked<'_>, Vec<TypeError>>,
     BTreeMap<Span, HoleInfo>,
 ) {
-    check_with_sites(file, (mapped, true, true), style_attr, strings)
+    check_with_sites(file, (mapped, true, Copies::Places), style_attr, strings)
 }
 
 /// Check with declaration provenance and ownership identities, omitting caller spans.
@@ -1022,12 +1058,23 @@ pub fn check_all_for_verification(
     style_attr: fn(&str) -> bool,
     strings: Option<Arc<strings::Strings>>,
 ) -> Result<Checked<'_>, Vec<TypeError>> {
-    check_with_sites(file, (true, false, false), style_attr, strings).0
+    check_with_sites(file, (true, false, Copies::All), style_attr, strings).0
+}
+
+/// Which copies the checked expansion leaves out.
+#[derive(Clone, Copy, PartialEq)]
+enum Copies {
+    /// None: each call and each place has its own nodes.
+    All,
+    /// Those of closed components ([`closed::select_unexpanded`]).
+    Calls,
+    /// Also those of a fill that several places draw.
+    Places,
 }
 
 fn check_with_sites(
     file: &File,
-    (capture_sites, capture_callers, allow_unexpanded): (bool, bool, bool),
+    (capture_sites, capture_callers, copies): (bool, bool, Copies),
     style_attr: fn(&str) -> bool,
     strings: Option<Arc<strings::Strings>>,
 ) -> (
@@ -1112,7 +1159,7 @@ fn check_with_sites(
     // Classify strictly closed-interface components that can stay unexpanded during frontend
     // checking (`LLP 1243.002` D4 / Wave 4), preventing O(2^D) slot blowup and O(U * |C|)
     // expansion cost before lowering.
-    let unexpanded = if allow_unexpanded && sink.errors.is_empty() {
+    let unexpanded = if copies != Copies::All && sink.errors.is_empty() {
         closed::select_unexpanded(&called, &types)
     } else {
         std::collections::BTreeSet::new()
@@ -1132,8 +1179,15 @@ fn check_with_sites(
             ),
         ]
     });
-    let (mut expanded, refused) = if !unexpanded.is_empty() {
-        contract_syntax::inline::expand_checked_selective(&called, capture_callers, &unexpanded)
+    let (mut expanded, refused) = if copies != Copies::All {
+        // A collection tells apart the places that read it.
+        let repeats = copies == Copies::Places && types.shapes.collections.is_none();
+        contract_syntax::inline::expand_checked_selective(
+            &called,
+            capture_callers,
+            &unexpanded,
+            repeats,
+        )
     } else if capture_callers {
         contract_syntax::expand_checked(&called, capture_sites)
     } else {
@@ -1142,7 +1196,7 @@ fn check_with_sites(
     for e in refused {
         sink.push(TypeError::new(e.id, e.message, e.span));
     }
-    // The checks would visit every copy, and some walk the fills again without a limit.
+    // The checks would visit every copy.
     if contract_syntax::inline::Refusal::names(&sink.errors, contract_syntax::inline::COPIES) {
         return (Err(sink.errors), sink.holes);
     }
@@ -1193,5 +1247,7 @@ fn check_with_sites(
     }
 }
 
+#[cfg(test)]
+mod repeats_tests;
 #[cfg(test)]
 mod scope_tests;

@@ -17,8 +17,9 @@ pub(super) use crate::host::motion_ends::Ended;
 #[cfg(feature = "app-code")]
 pub(super) use frame::schedule_stream_frame;
 pub(super) use frame::Frame;
+pub(super) use input::End;
+use input::Visits;
 pub(super) use input::{watch_parent, Action, Around, Interactions, Jump, Port, Receipt, Target};
-use input::{End, Visits};
 #[cfg(test)]
 use project::reserve_list;
 use project::{project, stops, Pictures};
@@ -30,16 +31,6 @@ impl Control {
             .as_deref()
             .and_then(|data| data.split_once('\0'))
             .ok_or_else(|| "invalid Linux view payload".into())
-    }
-}
-
-impl Control {
-    /// Where the content of a box at `left` starts. Leftward content starts at its right end.
-    pub fn content_left(&self, left: i32) -> i32 {
-        match &self.port {
-            Some(port) if port.leftward => left - (port.extent.0 - self.rect.w).max(0),
-            _ => left,
-        }
     }
 }
 
@@ -134,7 +125,7 @@ pub(super) struct Control {
 #[derive(Clone, PartialEq, Default)]
 pub(super) struct Inner {
     pub parts: inline::Parts,
-    /// Set when the box clips what it contains.
+    /// The border of a box that clips what it contains, or of a field that clips its hint.
     pub clip: Option<[i32; 4]>,
     /// The padding and border around the box's own text.
     pub text: [f32; 4],
@@ -277,13 +268,15 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
         let mut sizes = sizes::Sizes::default();
         let mut around_exits = std::collections::HashSet::new();
         let mut drawn_lines = None;
+        #[cfg(feature = "gtk-refresh")]
+        let mut pulls = refresh::Pulls::default();
         let mut resume_input = false;
         let mut queued = std::collections::VecDeque::new();
         let mut downs = keydown::Downs::default();
         #[cfg(feature = "reader")]
         let mut asks = Vec::new();
         #[cfg(feature = "sounds")]
-        let mut player = sound::Player::new(speaker.clone(), origin);
+        let mut player = sound::player(speaker.clone(), origin);
         #[cfg(feature = "videos")]
         let mut seeks = Vec::new();
         #[cfg(feature = "videos")]
@@ -404,7 +397,7 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
                     // Ends what plays. The next screen numbers its voices from one again.
                     #[cfg(feature = "sounds")]
                     {
-                        player = sound::Player::new(speaker.clone(), origin);
+                        player = sound::player(speaker.clone(), origin);
                     }
                     // A retired screen may never paint. Its receipts and input cannot
                     // advance another engine, even if the scene starts at the same ids.
@@ -518,6 +511,10 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
                     shown = None;
                     watch = Default::default();
                     sizes = Default::default();
+                    #[cfg(feature = "gtk-refresh")]
+                    {
+                        pulls = Default::default();
+                    }
                     previous = None;
                     live = LiveRegions::default();
                     hold = None;
@@ -604,6 +601,8 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
                 hold = None;
                 receipt.hold = None;
             }
+            #[cfg(feature = "gtk-refresh")]
+            pulls.look(&surface, &mut changed);
             #[cfg(feature = "transfers")]
             if can_stage && !changed && ground.is_none() && !host.stale() {
                 changed = transfers.lifts_changed(surface.engine);
@@ -1233,15 +1232,16 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
                 }
                 continue;
             }
+            let enabled = |t: Target| {
+                let node = surface.view.snapshot.item(t.node)?.node;
+                (live(t) && node.flags & flag::DISABLED == 0).then_some(node)
+            };
             let shown = |t: Target| {
-                let n = surface.view.snapshot.item(t.node)?.node;
-                if !live(t)
-                    || n.flags & flag::DISABLED != 0
-                    || !surface.presented?.controls.iter().any(|c| c.node == t.node)
-                {
+                let node = enabled(t)?;
+                if !surface.presented?.controls.iter().any(|c| c.node == t.node) {
                     return None;
                 }
-                Kind::of(n.kind)
+                Kind::of(node.kind)
             };
             #[cfg(feature = "commands")]
             if let Action::Files(job) = action {
@@ -1373,7 +1373,7 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
                     continue;
                 }
                 Action::Press(t) | Action::Click(t, ..)
-                    if matches!(shown(*t), Some(Kind::Button | Kind::Pressable)) =>
+                    if input::takes_press(&surface, *t, shown(*t)) =>
                 {
                     if input::intercept_press(&surface, *t, host, &open_web) {
                         continue;
@@ -1432,6 +1432,8 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
                 }
                 #[cfg(all(feature = "canvas-trial", exact_canvas_draw))]
                 Action::FieldKey(t, ..) if shown(*t) == Some(Kind::Field) => {}
+                #[cfg(feature = "gtk-refresh")]
+                Action::Refresh(t) if enabled(*t).is_some() => {}
                 Action::RefreshField(t) if live(*t) => {
                     changed = true;
                     continue;

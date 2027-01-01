@@ -544,6 +544,11 @@ impl<C: crate::Calls, H: Http> Backend for Host<C, H> {
                 self.engine.terminal_resize(t.node)?;
                 self.settle()
             }
+            #[cfg(feature = "gtk-refresh")]
+            Action::Refresh(t) => {
+                self.engine.terminal_refresh(t.node)?;
+                self.settle()
+            }
             Action::Truncation(t) => {
                 self.engine.terminal_truncation(t.node)?;
                 self.settle()
@@ -551,6 +556,8 @@ impl<C: crate::Calls, H: Http> Backend for Host<C, H> {
             Action::Back(_) => self.key(Key::Back).map(|_| ()),
             Action::Dismiss(_, _, depth) => {
                 self.dismiss_menu(depth);
+                #[cfg(feature = "popover-commands")]
+                self.settle_popovers()?;
                 Ok(())
             }
             #[cfg(feature = "context-menus")]

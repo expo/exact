@@ -33,6 +33,8 @@ pub(super) fn style(style: StyleId) -> bool {
             | ColumnGap
             | GridTemplateColumns
             | GridTemplateRows
+            | GridColumn
+            | GridRow
             | AspectRatio
             | Display
             | SafeArea
@@ -219,6 +221,7 @@ pub(super) fn property(prop: PropId) -> bool {
             | ListRows
             | ListItemKey
             | ReachMargin
+            | Refreshing
             | IntersectMargin
     )
 }

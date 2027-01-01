@@ -89,10 +89,20 @@ pub const ORIENTATION: &str = "+orientation";
 
 pub const ORIENTATION_REPAIR: &str = "This presenter was built without `orientationType` and `orientationAngle`. Install it again with the `orientation` Cargo feature.";
 
+/// Ends the protocol of a presenter that links pull to refresh.
+pub const REFRESH: &str = "+refresh";
+
+pub const REFRESH_REPAIR: &str = "This presenter was built without `refresh` and `refreshing`. Install it again with the `gtk-refresh` Cargo feature.";
+
 /// Ends the protocol of a presenter that links context menus.
 pub const CONTEXT: &str = "+context";
 
 pub const CONTEXT_REPAIR: &str = "This presenter was built without context menus and popover panels. Install it again with the `context-menus` Cargo feature.";
+
+/// Ends the protocol of a presenter that opens and closes popovers from actions.
+pub const POPOVERS: &str = "+popovers";
+
+pub const POPOVERS_REPAIR: &str = "This presenter was built without `showPopover`, `hidePopover`, `togglePopover`, `toggle` and a `popovertargetaction` other than `\"hide\"`. Install it again with the `popover-commands` Cargo feature.";
 
 /// Ends the protocol of a presenter that links the pane of an `aside`.
 pub const SIDEBAR: &str = "+sidebar";
@@ -314,6 +324,9 @@ pub(super) fn package_protocol(app: &App, plan: &Plan) -> String {
     if super::panels(plan) {
         protocol.push_str("-panels");
     }
+    if popover_actions(plan) {
+        protocol.push_str("-popovers");
+    }
     if super::motion::used(plan) {
         protocol.push_str("-moves");
     }
@@ -388,7 +401,19 @@ pub fn context_menus(plan: &Plan) -> bool {
 
 /// Whether an app needs a presenter with the `context-menus` feature, which also shows panels.
 pub fn context_presenter(plan: &Plan) -> bool {
-    context_menus(plan) || super::panels(plan)
+    context_menus(plan) || super::panels(plan) || popover_actions(plan)
+}
+
+/// Whether an app needs a presenter with the `popover-commands` feature. A build without it
+/// refuses the commands and `toggle` by its links.
+pub fn popover_actions(plan: &Plan) -> bool {
+    #[cfg(feature = "popover-commands")]
+    return super::popovers::used(plan);
+    #[cfg(not(feature = "popover-commands"))]
+    {
+        let _ = plan;
+        false
+    }
 }
 
 /// Whether this build admits menus in a window that shows a collection.

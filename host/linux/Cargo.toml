@@ -231,6 +231,8 @@ full-screen = ["exact-core-engine/full-screen"]
 text-cuts = ["exact-core-engine/text-cuts"]
 # `scrollend` and `scrollsnapchange` once a scroller of a window that paints itself comes to rest.
 scroll-rests = ["pointing", "exact-core-engine/scroll-rests"]
+# `refresh` and `refreshing` in a window that paints itself (LLP 1271.005 D16).
+pull-refresh = ["scroll-rests", "toggles", "exact-core-engine/pull-refresh"]
 # `pointerdown`, `pointermove` and `pointerup` in a window that paints itself (LLP 1271.005 D12).
 windows-cursor = ["pointer-events", "exact-core-engine/windows-cursor"]
 pointer-events = ["pointing", "slider", "exact-core-engine/pointer-events"]
@@ -249,11 +251,17 @@ shortcut-menu = ["exact-core-engine/shortcut-menu"]
 # `contextmenu`, `contextPopover` and popover panels in a GTK window.
 context-menus = ["desktop", "shortcut-menu", "exact-engine-origin?/context-input", "exact-linux-api/context-menus"]
 status-item = []
+# `showPopover`, `hidePopover` and `togglePopover` in an action, and `toggle` on a popover.
+popover-actions = []
+# The same in a GTK window, with `popovertargetaction="show"`.
+popover-commands = ["context-menus", "popover-actions", "exact-core-engine/popover-show", "exact-linux-api/popover-commands"]
 # A status item in the panel of the desktop (LLP 1231.000 D15). It adds no dependency, so
 # the lock files of the provider SDK stay as they are.
 tray = ["desktop", "status-item", "kept-window", "exact-linux-api/tray"]
 # `orientationType` and `orientationAngle` of `exactViewport()`.
 orientation = ["desktop", "dep:x11rb"]
+# `refresh` and `refreshing` in a GTK window.
+gtk-refresh = ["desktop", "exact-core-engine/pull-refresh", "exact-linux-api/pull-refresh"]
 desktop-audio = ["exact-core-engine/desktop-audio"]
 desktop-video = ["desktop-audio"]
 video-feed = ["desktop-video", "artwork", "exact-core-engine/gtk-video"]
@@ -351,8 +359,10 @@ reader = ["desktop", "web-links", "exact-linux-api/reader", "exact-core-engine/d
 surfaces = ["desktop", "exact-linux-api/surfaces"]
 # The videos of the app's own files and of web addresses, which GStreamer decodes (LLP 1042).
 videos = ["desktop", "exact-core-engine/gtk-video", "exact-engine-origin?/gtk-video", "exact-linux-api/videos", "dep:gstreamer", "dep:gstreamer-app", "dep:gstreamer-video"]
+# What each turn asks of a player of declared sounds, for a host that brings its own (LLP 1096 D13).
+sound-turns = ["dep:exact-sounds"]
 # The declared sounds of the app, which GStreamer plays (LLP 1096 D12).
-sounds = ["desktop", "exact-linux-api/sounds", "dep:exact-sounds", "dep:gstreamer", "dep:gstreamer-app"]
+sounds = ["desktop", "exact-linux-api/sounds", "sound-turns", "exact-sounds/player", "dep:gstreamer", "dep:gstreamer-app"]
 guest-trial = ["reader", "dep:getrandom", "exact-linux-api/bundled-page"]
 page-activities = ["vulkan-canvas", "guest-trial", "exact-linux-api/page-activities"]
 world-trial = ["desktop", "motion-answer"]

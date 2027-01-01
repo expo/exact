@@ -480,7 +480,10 @@ pub(super) struct SwiftHooks {
     pub press_activation: bool,
     pub custom_controls: bool,
     pub control_focus: bool,
+    pub control_events: bool,
     pub grid_keys: bool,
+    pub choice_keys: bool,
+    pub toolbar_keys: bool,
     pub key_target: bool,
     pub press_pointer: bool,
     pub key_caps: bool,
@@ -508,6 +511,7 @@ pub(super) struct SwiftHooks {
     pub pointer_titles: bool,
     pub access_options: bool,
     pub list_rotors: bool,
+    pub combobox: bool,
     pub glass_unions: bool,
     pub window_rotors: bool,
     pub accessibility_actions: bool,
@@ -524,6 +528,7 @@ pub(super) struct SwiftHooks {
     /// Buttons join the menu of selected text.
     pub selection_actions: bool,
     pub keyboard_actions: bool,
+    pub scan_text: bool,
     pub field_decorations: bool,
     /// A field with a `paste` handler. `paste_html` also reads the HTML of the paste.
     pub paste: bool,
@@ -547,6 +552,8 @@ pub(super) struct SwiftHooks {
     pub selected_labels: bool,
     pub vertical_input: bool,
     pub growing_textarea: bool,
+    /// Only a content-sized editor animates a change in its height.
+    pub resize_textarea: bool,
     pub markdown: bool,
     pub native_hints: bool,
     pub vectors: bool,
@@ -676,6 +683,7 @@ pub(super) struct SwiftHooks {
     pub accessibility: bool,
     pub colour_scopes: bool,
     pub row_recycle: bool,
+    pub tab_lists: bool,
     pub moving_mounts: bool,
     pub ordered_materials: bool,
     pub recycled_glass_groups: bool,
@@ -1270,7 +1278,7 @@ struct HistoryPop {
             plain,
         ));
         out.push_str(&frame_layer_hook(
-            self.viewport || self.growing_textarea,
+            self.viewport || self.resize_textarea,
             transforms,
         ));
         self.emit_feature_hooks(out);

@@ -264,8 +264,8 @@ than the beta still needs that reason answered.
   pending owner ratification, for the session client port. It covers one
   actor in standalone iOS development apps and standalone macOS apps. The owner
   waiver of 2026-12-23 lets 1 to 32 sources share that actor, and
-  `exact test` runs it. The owner also released the Android session worker
-  for development. APK builds still refuse `dataActor`.
+  `exact test` runs it. Under the same waiver the owner released retained
+  sources with grant-scoped HTTP in standalone Android APKs built from source.
   In macOS account apps and iOS account development builds, the owner
   released per-window actors with shared in-memory state, grant-scoped requests with `exact:http`
   and incremental reads with `exact:fetch`, timers,
@@ -293,10 +293,9 @@ than the beta still needs that reason answered.
   Linux too, in development and release builds, with secrets in the desktop
   keyring. The owner also released computed keys in app and package code
   and deferred browser reads in confined native builds under the waiver
-  of 2026-12-23 (LLP 1192 D3). This includes confined actors on iOS, macOS and Linux and in `exact test` (LLP 1192.001 D2).
-  Android actors remain closed.
+  of 2026-12-23 (LLP 1192 D3). This includes confined actors on Android, iOS, macOS and Linux and in `exact test` (LLP 1192.001 D2).
   Under that waiver the owner also released streaming source results.
-  Actor resources can return async iterators on the web, on Linux, in standalone iOS
+  Actor resources can return async iterators on the web, on Linux, in standalone Android APKs, standalone iOS
   development apps, standalone macOS apps and `exact test` (LLP 1209.001 D1).
   Other new globals, durable state and heap migration remain deferred.
 
@@ -443,8 +442,10 @@ than the beta still needs that reason answered.
   iOS and macOS providers that borrow a read-only URL for one async
   operation and release a picked file passed to the call. This includes
   Finder drops on macOS. A macOS provider can also read a finished voice
-  note again until the session ends. General temporary writes stay
-  unavailable on macOS.
+  note again until the session ends. Under the same waiver the owner
+  released macOS providers that write their own files with the app’s
+  unscoped `fs.write` grant. Removing session files with `removeFile`
+  stays unavailable on macOS.
 
 - **Video recording on Android, iOS, macOS and the web** (LLP 1172.008.000 §3.5). The owner waiver of
   2026-12-23 covers `startVideoRecording` and `stopVideoRecording` in an
@@ -720,7 +721,8 @@ than the beta still needs that reason answered.
   in hardware-measured vertical slices (`1a` -> `1b` -> `1c` -> `2` -> `3`), keeping `apple/swift/`
   ratchets and iOS `apps/hello` bytes at `+0 B` (`P9`). The owner waiver of
   2026-12-23 releases `exact push macos` for signed updates of direct Mac releases.
-  Under the same waiver the owner released an ideal content size for Window → Zoom.
+  The same waiver releases `relaunch()` for a staged update in a standalone Mac app
+  and an ideal content size for Window → Zoom.
 - **App-owned native views and modules (`LLP 1024`) and Web `<video>` / `<audio>` playback (`LLP 1042`)**
   (owner waiver 2026-12-11): enables app-owned custom hyphenated elements declared in `app.json`
   `"modules"` backed by `modules/web/index.js` on Web and `modules/apple/*.swift` on iOS/Apple

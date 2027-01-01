@@ -30,7 +30,7 @@ Keep the box free of video, canvas, embedded frames and custom views. A copy can
 
 Both styles establish a containing block for absolutely positioned descendants. Exact draws a default button with a layout transition or a color-changing exit. Passing either style through a prop expands the shared component for each use.
 
-On the web, define an SVG `filter id="raised"` inside `defs` and apply it with `filter="url(#raised)"`. A fixed filter needs no script. To move a shadow, bind its offset to numeric state with `feOffset dy=shift`. A horizontal path has a bounding box of zero height. Use `filterUnits="userSpaceOnUse"` and give the filter a region that covers the stroke, such as `x=0 y=0 width=160 height=80` for a `viewBox="0 0 160 80"` drawing.
+On the web, define an SVG `filter id="raised"` inside `defs` and apply it with `filter="url(#raised)"`. A fixed filter needs no script. To move a shadow, bind its offset to numeric state with `feOffset dy=shift`. A horizontal path has a bounding box of zero height. Use `filterUnits="userSpaceOnUse"` and give the filter a region that covers the stroke, such as `x=0 y=0 width=160 height=80` for a `viewBox="0 0 160 80"` drawing. Each copy of a component and each row of a `for` can define its own `filter`, gradient, `mask` or `clipPath` under one literal id.
 
 ## Text, dates, images and lists
 
@@ -277,7 +277,7 @@ Use a Contract `keyframes` declaration and the `animation` shorthand on a standa
 | `-exact-animation-trigger` | Refused by the CSS projector (starting an animation when a virtualized row first appears requires tracking its visibility) |
 | `zoom` | Refused by the CSS projector (zoom needs a web preview size and zoom projection) |
 | `-exact-press-haptic` | Requests vibration on primary pointer-down on an enabled control when the browser supports it |
-| `-exact-view-that-fits` | Shows the first child that fits the width of the box |
+| `-exact-view-that-fits` | Shows the first child that fits the width (`horizontal`), the height after wrapping (`vertical`) or each sibling control’s available width together (`horizontal-group`) |
 | `-exact-animation-start-time` | Starts the element’s animations at a time of `performanceNow()` |
 | `line-clamp` | `-webkit-line-clamp` |
 | `animation-delay`, `animation-direction`, `animation-duration`, `animation-fill-mode`, `animation-iteration-count`, `animation-name`, `animation-play-state`, `animation-timing-function` | `animation` |

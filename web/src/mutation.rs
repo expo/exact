@@ -287,6 +287,8 @@ pub(crate) fn script(
     let tabpanel = crate::output::plan_has_tabpanel(plan);
     let panes =
         crate::routes::joined(plan) && (tabpanel || crate::resource::outlet_key(plan).is_some());
+    let picture_refresh =
+        plan.facts.kept_pictures.is_some() && crate::routes::requests::refreshable(plan);
     if routed {
         let split_active = crate::routes::split::active(plan, census);
         let cover = crate::output::covering_script_if(
@@ -327,7 +329,15 @@ pub(crate) fn script(
                 kept_windows: kept_windows.unwrap_or_default(),
                 hydrate: has_kept,
             };
-            crate::routes::session(plan, options)
+            let mut session = crate::routes::session(plan, options)?;
+            if picture_refresh && !deferred_local && !crate::tx_opt::no_resources(plan, development)
+            {
+                session.after(
+                    "function routeGates(){",
+                    "pictureGates(runRouteGates)}function runRouteGates(){",
+                )?;
+            }
+            Ok::<_, String>(session)
         };
         let full_session = build_session(local, false)?;
         let session = if defer_nav {
@@ -372,7 +382,10 @@ pub(crate) fn script(
     let initial = js.len();
     for (i, id) in reached.iter().enumerate() {
         census.record(format!("slot {id}"), "script");
-        let init = crate::resource::sources::initial(plan, *id, census);
+        let mut init = crate::resource::sources::initial(plan, *id, census);
+        if crate::texts::writes(plan).any(|slot| slot == *id) {
+            init = crate::texts::first(plan, census, init);
+        }
         if !persisted_slots.is_empty() && adoption_inputs.defaults.contains(id) {
             write!(published, "s{i}={init};").unwrap();
         }
@@ -580,6 +593,7 @@ pub(crate) fn script(
         models: commands.model_send,
         timeouts: plan.has_timeouts(),
         pictures: plan.has_pictures(),
+        kept: plan.facts.kept_pictures.is_some(),
         split_reads: &split_reads,
     };
     if transport.mutations {
@@ -628,11 +642,23 @@ pub(crate) fn script(
             delivery,
             [bare, draft, preparation_failures, has_kept],
         );
-        if paths.as_ref().is_some_and(|paths| paths.cache) {
-            // Reentry suspends the outer table until the nested turn accepts or refuses.
-            template.after("function turn(body){", "const p=paths;try{paths={};")?;
-            template.after("return verdict;/*}delivery*/", "}finally{paths=p}")?;
-        }
+        let cached_paths = paths.as_ref().is_some_and(|paths| paths.cache);
+        template.patch(
+            "/*paths.turn-enter*/",
+            if cached_paths {
+                "const p=paths;try{paths={};"
+            } else {
+                ""
+            },
+        )?;
+        template.patch(
+            "/*paths.turn-leave*/",
+            if cached_paths {
+                "}finally{paths=p}"
+            } else {
+                ""
+            },
+        )?;
         let template = crate::admission::auth::reply_fields(plan, &template)?;
         let template = reply_recovery(&template, reply_source, reply_cause)?;
         let template = crate::resource::request_mount(&template, plan)?;
@@ -652,13 +678,18 @@ pub(crate) fn script(
         if transport.pictures {
             let pictures = crate::control_emission::select_template(
                 include_str!("pictures.js"),
-                "decoder",
-                crate::image_decoder::selected(plan),
+                "kept",
+                transport.kept,
             );
+            let decoder = crate::image_decoder::selected(plan);
+            let pictures = crate::control_emission::select_template(&pictures, "decoder", decoder);
             let embed = census.embed.is_some();
             let pictures = crate::control_emission::select_template(&pictures, "embed", embed);
             template.before("function release(){", &pictures)?;
             template.after("function release(){", "dropPictures();")?;
+            if let Some(kept) = &plan.facts.kept_pictures {
+                kept.link(plan, &mut template)?;
+            }
         }
         let mut runtime = transaction_with_requests(
             &template,
@@ -691,6 +722,7 @@ pub(crate) fn script(
         }
         crate::admission::auth::runtime(plan, census.web_auth.as_ref(), data_module, runtime)?
     };
+    kept::writes(plan, &mut head)?;
     let runtime = crate::bindings::cache_turn(plan, &runtime, instances, data_module)?;
     let shaped = plan
         .view_nodes()
@@ -733,6 +765,7 @@ pub(crate) fn script(
                 guards,
                 crate::request_answers::enabled(plan, census),
             ],
+            &crate::texts::redrawn(plan, census.data_regions),
         )
     });
     if plan.facts.live_rows.borrow().kept && !cold_patch {
@@ -834,7 +867,7 @@ pub(crate) fn script(
         shaped,
         offsets,
     };
-    let (mut runtime, turn) = turn::wire(
+    let (runtime, turn) = turn::wire(
         plan,
         (page, census),
         build,
@@ -844,6 +877,7 @@ pub(crate) fn script(
         &derive_validation,
         runtime,
     )?;
+    let mut runtime = kept::wire(plan, &reached, runtime)?;
     let Turn {
         locals,
         window_pins,
@@ -902,6 +936,12 @@ pub(crate) fn script(
     }
     if delivery && !plan.resource_pages.is_empty() {
         runtime = gates::order_page_gates(plan, routed.then_some(&mut head), runtime)?;
+    }
+    if picture_refresh && runtime.contains("function gates(){") {
+        runtime.after(
+            "function gates(){",
+            "pictureGates(runGates)}function runGates(){",
+        )?;
     }
     js.push_str(&crate::app_data::esm::runtime(plan));
     js.push_str(&crate::world::runtime(plan, development));
@@ -1313,6 +1353,9 @@ pub(crate) fn script(
 mod boot;
 #[path = "mutation_gates.rs"]
 mod gates;
+#[path = "kept_mutations.rs"]
+mod kept;
+pub(crate) use kept::select as kept_template;
 #[path = "mutation_rows.rs"]
 mod rows;
 #[path = "mutation_selection.rs"]

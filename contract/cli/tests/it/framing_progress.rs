@@ -278,8 +278,7 @@ fn a_stopped_compile_keeps_the_records_before_it() {
     assert!(!kept.contains("\"ended\":\"check\""), "{kept}");
 }
 
-/// The refusal needs neither the copies past the look ahead nor the checks after it. One of
-/// these walks each fill again without a limit, so it would not end at this depth. An error
+/// The refusal needs neither the copies past the look ahead nor the checks after it. An error
 /// found before the limit is still reported.
 #[test]
 fn a_page_far_past_the_copy_limit_is_refused_after_one_expansion() {
@@ -388,6 +387,48 @@ fn progress_covers_every_phase_and_names_the_second_program() {
     let plan = std::fs::metadata(app.0.join("app.plan")).unwrap();
     let encoded = only(&records, "ended", "encode");
     assert_eq!(encoded["plan_bytes"], plan.len());
+}
+
+#[test]
+fn a_large_program_gives_its_memory_back_before_the_selected_one_compiles() {
+    let condition = "    column:
+      if page.platform == \"android\":
+        text \"Android\"
+      else:
+        text \"Other\"
+";
+    let declared = "  resource page = exactPage() as shape Page\n  state a = false\n";
+    let leaf = format!("{}text(\"secret words\")\n", "  ".repeat(8));
+    // The second page expands to 1,024 copies of its lines, which is more than 16,384 nodes.
+    for (lines, beside) in [(1, true), (16, false)] {
+        let source = page(5)
+            .replacen(&leaf, &leaf.repeat(lines), 1)
+            .replacen("  state a = false\n", declared, 1)
+            .replacen("    column:\n", condition, 1);
+        let app = App::new();
+        app.write(
+            "app.contract",
+            &format!("type Page = {{ platform: string }}\n{source}"),
+        );
+        let output = contract(&app.0, &["build", "app.contract", "--target", "android"])
+            .args(["--json", "-o", "app.plan", "--progress"])
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{output:?}");
+        let (records, _) = split(&output);
+        let marked = records.iter().any(|r| r["program"] == "selected");
+        assert_eq!(marked, beside);
+        let alone = records.iter().position(|r| r["phase"] == "selected");
+        assert_eq!(alone.is_none(), beside);
+        let Some(alone) = alone else { continue };
+        let (whole, selected) = records.split_at(alone);
+        for program in [whole, selected] {
+            let program: Vec<_> = program.iter().collect();
+            assert!(ended_phases(&program).is_superset(&BTreeSet::from(["check", "warnings"])));
+            let checks = program.iter().filter(|r| r["phase"] == "check");
+            assert_eq!(checks.count(), 1);
+        }
+    }
 }
 
 #[test]

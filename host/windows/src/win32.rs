@@ -38,6 +38,8 @@ mod keys;
 pub(super) mod observations;
 #[cfg(feature = "full-screen")]
 mod screen;
+#[cfg(feature = "sounds")]
+mod speaker;
 #[cfg(feature = "text-drag")]
 use crate::clipboard;
 #[cfg(feature = "text-drag")]
@@ -110,6 +112,8 @@ mod incoming;
 pub(super) mod playback;
 #[cfg(feature = "outside")]
 mod preview;
+#[cfg(feature = "pull-refresh")]
+mod pull;
 #[cfg(feature = "text-export")]
 pub(crate) mod save;
 #[cfg(feature = "share")]
@@ -425,6 +429,8 @@ struct Port {
     bar: Option<bar::Bar>,
     #[cfg(feature = "shell")]
     moved: shell::Moves,
+    #[cfg(feature = "pull-refresh")]
+    pans: Option<pull::Pans>,
     #[cfg(feature = "global-shortcuts")]
     hotkey: Option<hotkey::Hotkey>,
     #[cfg(feature = "full-screen")]
@@ -643,6 +649,8 @@ unsafe fn pump<C: crate::Sources>(hwnd: HWND, app: App<C>) -> Result<(), String>
         bar,
         #[cfg(feature = "shell")]
         moved: Default::default(),
+        #[cfg(feature = "pull-refresh")]
+        pans: pull::Pans::of(app.program.app.plan()),
         #[cfg(feature = "global-shortcuts")]
         hotkey: C::GLOBAL_SHORTCUT
             .map(|key| {
@@ -947,6 +955,10 @@ unsafe fn handle(hwnd: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) -> LR
     }
     #[cfg(feature = "shell")]
     if hwnd == (*sender).hwnd {
+        #[cfg(feature = "pull-refresh")]
+        if let Some(result) = pull::handle(&*sender, message, wparam, lparam) {
+            return result;
+        }
         if let Some(result) = shell::handle(&*sender, message, wparam, lparam) {
             return result;
         }

@@ -300,7 +300,9 @@ extension SessionView {
     defer { landLabels?() }
     let writes = ScrollPositionWrites(revision, snapshot, replacing: replaced)
     let removed = removedNodes(.node)
-    let recycle = prepareRowRecycle(snapshot, revision, removed)
+    let planned = prepareRowRecycle(snapshot, revision, removed)
+    let tabs = captureTabReuse(
+      self, snapshot, revision, removed, generations, movedChildren, movedRoots)
     if rootsChanged { containers.insert(-1) }
     #if SCROLL || NOTES
       var leftward = LeftwardScrolls(self, snapshot, revision, replaced)
@@ -373,7 +375,7 @@ extension SessionView {
     captureListPlacementsHook(self, revision)
     let rowMoves = captureRowMoves(self, revision, whole: whole)
     let displayChanges = nativeDisplayChanges(self, snapshot, revision, movedRoots)
-    let oldGrid = retiringGridMembers(self, revision)
+    let oldGroups = groupChanges(self, revision)
     #if DEVELOPMENT && COLOUR_SCOPES
       if appliesScopes {
         try snapshot.applyMeasuring(revision, &scopeTraversals)
@@ -433,11 +435,20 @@ extension SessionView {
       }
     #endif
     retireKeyboardLook(self, snapshot)
+    let recycle = tabs.pairs(planned, in: snapshot)
     let recycled = detachRecycledViews(recycle)
     holdLeavingField(self, whole, replaced, removed)
-    generations.forEach { remove($0) }
-    if whole { for id in objectIDs where snapshot.node(id) == nil { remove(id) } }
-    removed.forEach { remove($0) }
+    func retire(_ id: UInt32) { remove(id, pool: tabs.canPool(id)) }
+    generations.forEach(retire)
+    if whole { for id in objectIDs where snapshot.node(id) == nil { retire(id) } }
+    removed.forEach(retire)
+    for id in tabs.changed(in: snapshot) {
+      remove(id, pool: false)
+      touched.insert(id)
+      replaced.append(id)
+      geometry.append(id)
+      gates.insert(id)
+    }
     adoptRecycledViews(recycled)
     #if NAVIGATION
       if navChanged {
@@ -547,7 +558,7 @@ extension SessionView {
       let prev = trackViews ? views[id] : nil
       let border = whole ? 0 : scrollBorder(views[id])
       joining(joins && !arriving.contains(id)) {
-        update(id, skipAccess: gated) { view in
+        update(id, skipAccess: gated, pool: tabs.canPool(id)) { view in
           #if APPEARANCE
             guard !view.subviews.isEmpty else { return false }
             wrappers.append((id, view))
@@ -770,7 +781,7 @@ extension SessionView {
     #if APPEARANCE
       for (id, view) in wrappers {
         removeEmptyMaterial(from: view)
-        detachView(id, view, pool: view.subviews.isEmpty)
+        detachView(id, view, pool: view.subviews.isEmpty && tabs.canPool(id))
       }
     #endif
     #if SCROLL || NOTES
@@ -834,7 +845,6 @@ extension SessionView {
       }
     #endif
     applyInputGates(gates, snapshot, effectiveInert, inputInert, projectHidden)
-    bindGrids(self, touched, ancestors, oldGrid)
     #if NAV_CHROME
       let paneBarChanged = joining(joins) {
         syncArrangements(self, revision, moved: navChanged) {
@@ -909,6 +919,7 @@ extension SessionView {
     #endif
     refreshFitDetents(self, frameSet, touched)
     applyNativeAppearances(touched, gates)
+    bindGrids(self, touched, ancestors, gates, oldGroups)
     applyRadioGroups(
       self, snapshot, whole, removed,
       whole ? gates : touched.union(gates).union(frameSet).union(orderSet).union(tailSet))
@@ -1109,8 +1120,18 @@ private func withLanguages<T>(_ nodes: T, _: some SceneRevision) -> T { nodes }
 @inline(__always) private func withPlatformPaint<T>(_ nodes: T, _: some SceneRevision) -> T {
   nodes
 }
-@inline(__always) private func retiringGridMembers<T>(_: T, _: Revision) -> Set<UInt32>? { nil }
-@inline(__always) private func bindGrids<T, U>(_: T, _: U, _: U, _: Set<UInt32>?) {}
+@inline(__always) private func groupChanges<T>(_: T, _: Revision) -> Never? { nil }
+@inline(__always) private func bindGrids<T, U>(_: T, _: U, _: U, _: U, _: Never?) {}
 
 @MainActor private func retireKeyboardLook<T>(_: T, _: Snapshot) {}
 @MainActor private func refreshKeyboardLook<T>(_: T, _: Set<UInt32>) {}
+
+private struct UnrestrictedReuse {
+  func pairs<T>(_ plan: T, in _: Snapshot) -> T { plan }
+  func canPool(_: UInt32) -> Bool { true }
+  func changed(in _: Snapshot) -> [UInt32] { [] }
+}
+
+private func captureTabReuse(
+  _: some UIView, _: Snapshot, _: Revision, _: [UInt32], _: [UInt32], _: [UInt32], _: [UInt32]
+) -> UnrestrictedReuse { UnrestrictedReuse() }

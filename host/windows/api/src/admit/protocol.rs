@@ -22,6 +22,12 @@ fn runner_digest(_runner: Runner, standard: &[&str], decorations: bool) -> Strin
     } else {
         lists
     };
+    #[cfg(feature = "sounds")]
+    let lists = if _runner == Runner::Sounds {
+        format!("{lists}declared sounds")
+    } else {
+        lists
+    };
     Sha256::digest(lists)[..8]
         .iter()
         .map(|b| format!("{b:02x}"))
@@ -39,6 +45,7 @@ fn runners_that_lack_a_rule_have_a_different_protocol() {
         "toggle on a popover",
         "web pages that ask the app before each step",
         "web pages whose step waits for the app",
+        "the size of a hint",
     ] {
         let mut earlier = STANDARD.to_vec();
         earlier.retain(|&entry| entry != rule);

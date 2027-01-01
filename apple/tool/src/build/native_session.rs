@@ -12,7 +12,9 @@
 //! wall-clock changes if a plan reads the time and checks the final link.
 //!
 //! Compile the presenters with [Bindings::required_sources] and
-//! [Bindings::required_flags]. For a plan with drawings, embed [Bindings::vectors] as
+//! [Bindings::required_flags]. Compile `FittingWidth.swift` once with the styled measurer,
+//! even when title sizing or vertical text also selects it.
+//! For a plan with drawings, embed [Bindings::vectors] as
 //! `vectors.bin` and select the vector catalogue in the session archive and scene headers.
 //!
 //! ```
@@ -448,7 +450,9 @@ impl Host {
         self.hooks.list_transitions =
             self.hooks.box_transforms && exact_core_plan::presentation::uses_list_transition(plan);
         let mut sources = Vec::new();
-        let typography = selection::inline_paragraphs(plan) || selection::typography(plan);
+        let editor = selection::editor_lines(plan);
+        let typography =
+            editor || selection::inline_paragraphs(plan) || selection::typography(plan);
         (self.hooks.inline_controls, self.hooks.text_controls) =
             swift_link::text_companions(&mut sources, typography, plan, None);
         self.hooks.hrefs = selection::hrefs(plan);
@@ -482,6 +486,7 @@ impl Host {
         hooks.field_length = selection::field_length(plan);
         hooks.vertical_input = exact_core_link::plan_uses_vertical_input(plan);
         hooks.list_rotors = exact_core_plan::list_rotors(plan);
+        hooks.combobox = selection::combobox(plan);
         hooks.glass_unions = exact_core_plan::glass_unions(plan);
         hooks.window_rotors = exact_core_plan::window_rotors(plan);
         hooks.keyboard_context = selection::keyboard_context(plan);
@@ -527,6 +532,17 @@ impl Host {
             sources.swift(hooks.selection_actions, "scene/ActionButtons");
             swift_hooks::window_hooks::attach_text_selection(hooks, plan, false, &mut sources);
         }
+        if editor {
+            // A fixed text area uses the growing editor's line layout. The host
+            // may already supply that presenter for another plan.
+            sources.swift(!hooks.growing_textarea, "swift/GrowingTextArea");
+            hooks.growing_textarea = true;
+            hooks.resize_textarea = exact_core_link::plan_uses_growing_textarea(plan);
+            hooks.font_lines = exact_core_link::plan_uses_custom_fonts(plan);
+            sources.swift(hooks.font_lines, "fonts/NormalBox");
+            sources.swift(hooks.font_lines, "fonts/NormalLine");
+            hooks.select_line_layout(&mut sources);
+        }
         super::system_colours::attach_colours(hooks, plan, false, false, &mut sources);
         let mut selected = Selected::default();
         let vectors = selected
@@ -538,9 +554,11 @@ impl Host {
         }
         let number = hooks.field && selection::number_field(plan);
         let hint_size = hooks.field && exact_core_plan::native_tables::hint_size(plan);
+        let hint_choices = hooks.field && exact_core_plan::native_tables::hint_choices(plan);
         let editor_find = hooks.textarea && exact_core_plan::native_tables::editor_find(plan);
         let open_editor_find = editor_find && exact_core_plan::opens_find(plan);
         let language = exact_core_plan::text_language(plan);
+        let input_record = selection::marked_input(plan);
         let mut bindings = Bindings {
             vectors,
             header: String::new(),
@@ -560,7 +578,14 @@ impl Host {
                     "exact_tile_reorder",
                 ),
                 (hooks.owner.insets.opening_display, "exact_screen_turn"),
-                (hooks.paragraph_selection, "exact_selection_events"),
+                (
+                    hooks.paragraph_selection || input_record,
+                    "exact_selection_events",
+                ),
+                (
+                    input_record || selection::composition(plan),
+                    "exact_composition",
+                ),
                 (commands.share_results, "exact_share_results"),
                 (commands.show_file, "exact_show_file"),
                 (commands.url_results, "exact_url_results"),
@@ -592,14 +617,18 @@ impl Host {
                 (hooks.text_line_ink, "exact_text_line_ink"),
                 (hooks.vertical_input, "exact_vertical_input"),
                 (hooks.list_rotors, "exact_list_rotors"),
+                (hooks.combobox, "exact_mac_combobox"),
                 (hooks.glass_unions, "exact_glass_unions"),
                 (hooks.window_rotors, "exact_window_rotors"),
                 (hooks.keyboard_context, "exact_keyboard_context"),
                 (hooks.focus_pairs, "exact_focus_pairs"),
                 (hooks.control_focus, "exact_control_focus"),
+                (hooks.control_events, "exact_control_events"),
+                (hooks.choice_keys, "exact_choice_keys"),
                 (number, "exact_number_field"),
                 (editor_find, "exact_editor_find"),
                 (hint_size, "exact_apple_hint_size"),
+                (hint_choices, "exact_apple_hint_choices"),
                 (open_editor_find, "exact_document_commands"),
                 (exact_core_plan::pinches(plan), "exact_pinch"),
                 (
@@ -693,6 +722,7 @@ impl Host {
         hooks.gesture_companions(plan, false, files);
         files.element_actions();
         files.swift(hooks.list_rotors, "accessibility/ListRotors");
+        files.swift(hooks.combobox, "accessibility/Combobox");
         files.swift(hooks.glass_unions, "glass/GlassUnions");
         files.swift(hooks.window_rotors, "accessibility/RotorWindow");
         files.swift(hooks.window_rotors, "accessibility/WindowRotors");
@@ -727,7 +757,7 @@ impl Host {
             exact_core_plan::hover_looks(plan),
             selection::focus_look(plan),
             false,
-            hooks.scene_content,
+            hooks,
             files,
             header,
             swift,
@@ -806,6 +836,7 @@ impl Host {
         let native = hooks.hrefs
             || exact_core_plan::atom_press(plan)
             || hooks.press_detail
+            || hooks.control_events
             || hooks.paragraph_selection
             || receiver
             || keys
@@ -814,12 +845,13 @@ impl Host {
             || composition
             || answers
             || hooks.paste;
-        captured_inputs::add_event_sources(files, plan, hooks.field, false, native);
-        files.swift(hooks.focus_pairs && hooks.field, "focus/FocusPairs");
+        captured_inputs::add_event_sources(files, plan, hooks.field, hooks.control_events, native);
+        hooks.link_focus_pairs(files, key_surface);
         if hooks.field {
             files.swift(hooks.field_length, "controls/FieldLength");
             files.swift(editor_find, "keyboard/TextAreaFind");
             files.swift(hint_size, "controls/HintSize");
+            files.swift(hint_choices, "controls/HintChoices");
             if open_editor_find {
                 files.focus(true);
                 files.swift(true, "keyboard/OpenEditorFind");

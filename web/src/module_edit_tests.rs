@@ -33,6 +33,22 @@ fn routed() -> String {
     )
 }
 
+/// A client shell of eight routes, whose views load apart if they have enough `rows`.
+fn shell(rows: usize) -> String {
+    let mut contract = String::from("routes nav:\n  home \"/\" render=client\n");
+    let mut views = String::new();
+    for page in 1..8 {
+        contract += &format!("  page{page} \"/page{page}\" render=client\n");
+        views += &format!("      if top(nav).name == \"page{page}\":\n        column:\n");
+        for row in 0..rows {
+            views += &format!("          text `Page {page} row {row} ${{n + {row}}}`\n");
+        }
+    }
+    contract
+        + "component App:\n  state n = 0\n  resource hello = greet(\"Ada\") as shape string else empty()\n  action visit(url: string):\n    nav = push(nav, url)\n  view:\n    main navigationKey=top(nav).id.toString() navigate=visit:\n      text hello\n"
+        + &views
+}
+
 fn read(dir: &Path, prefix: &str, files: &mut Files) {
     for entry in fs::read_dir(dir).unwrap() {
         let path = entry.unwrap().path();
@@ -155,6 +171,45 @@ fn a_lazy_chunk_with_a_new_name_needs_no_projection() {
     assert!(reused && names(files) != before);
 }
 
+/// The checker keeps what it found in each file. It must check a file again when a type that the
+/// file imports changes, and must report an error until it is repaired.
+#[test]
+fn a_type_error_outside_the_edited_file_fails_every_build_until_it_is_repaired() {
+    let source = "import { word } from './word';\nexport async function greet(name: string): Promise<string> { return word + name }\n";
+    let mut app = App::new(BUNDLED, PAGE, source);
+    app.write("word.ts", "export const word: string = 'Hello ';\n");
+    let (first, _) = app.build();
+    let refusal = |app: &mut App| {
+        let options = Build {
+            app: app.temp.path().join("app"),
+            out: app.temp.path().join("refused"),
+            development: true,
+            fragment: None,
+        };
+        let result = crate::build_dev(&options, &mut app.session);
+        assert_eq!(result.exit_code, 1, "{:?}", result.findings);
+        result.findings[0].message.clone()
+    };
+    app.write(
+        "app.ts",
+        &source.replace("word + name", "word.trim() + name"),
+    );
+    app.write("word.ts", "export const word: number = 1;\n");
+    let error = refusal(&mut app);
+    assert!(
+        error.contains("app.ts") && error.contains("TS2339"),
+        "{error}"
+    );
+    // This edit is in the other file, and leaves the error where it is.
+    app.write("word.ts", "export const word: number = 2;\n");
+    assert_eq!(refusal(&mut app), error);
+    app.write("word.ts", "export const word: string = 'Welcome ';\n");
+    let (repaired, _) = app.build();
+    assert!(repaired != first);
+    // The failures left the staged sources and the checker's record to the repair.
+    assert_eq!(app.session.bundle_builds(), 2);
+}
+
 #[test]
 fn any_other_change_builds_the_whole_site() {
     let mut app = App::new(MANIFEST, PAGE, &greet("Hello"));
@@ -263,4 +318,24 @@ impl Simple {
     app.built(None);
     app.write("app.ts", &greet("Welcome"));
     assert!(!app.build().1);
+}
+
+#[test]
+fn an_edit_updates_a_client_shell() {
+    let map = r#","host":{"web":{"head":[{"script":{"type":"importmap","id":"map","text":{"imports":{"lib":"/lib.js"},"scopes":{"/a/":{"lib":"/a.js"}}}}}]}}"#;
+    for extra in ["", r#","modules":["app-sources"]"#, map] {
+        for rows in [12, 1] {
+            let manifest = format!(
+                r#"{{"app":{{"id":"org.exact.fixture.edit","name":"Edit"}},"web_routes":{{"client_shell":true}}{extra}}}"#
+            );
+            let mut app = App::new(&manifest, &shell(rows), &greet("Hello"));
+            let (_, result) = app.built(None);
+            let views = &result["regions"]["templates"];
+            assert_eq!(views["page2"].is_string(), rows > 1, "{views}");
+            for word in ["Welcome", "Good day", "Good night"] {
+                app.write("app.ts", &greet(word));
+                assert!(app.build().1, "{word} {rows}");
+            }
+        }
+    }
 }

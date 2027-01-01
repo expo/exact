@@ -9,6 +9,8 @@ pub fn launched_at_login() -> bool {
         .is_some_and(|arg| arg == LOGIN_ARGUMENT)
 }
 
+#[cfg(feature = "pull-refresh")]
+pub use display::host::pull::Puller;
 #[cfg(feature = "pointers")]
 pub use display::host::Button;
 use display::host::ExactApp;
@@ -121,6 +123,8 @@ pub use canvas_capture::CanvasRead;
 mod colours;
 #[cfg(all(feature = "system-theme", any(windows, test)))]
 mod newest;
+#[cfg(feature = "pull-refresh")]
+pub mod pull;
 mod turns;
 pub use turns::{dispatch, dispatch_composed, dispatch_layers, dispatch_reusing};
 use turns::{dispatch_frame, position};
@@ -195,8 +199,12 @@ mod motion;
 #[cfg(feature = "own-pictures")]
 mod own_pictures;
 mod reads;
+#[cfg(all(feature = "sounds", any(windows, test)))]
+mod sound;
 mod sources;
 pub use reads::Host;
+#[cfg(feature = "sounds")]
+pub use sources::SoundFiles;
 pub use sources::Sources;
 #[cfg(feature = "surfaces")]
 pub use sources::SurfaceLibrary;
@@ -392,6 +400,15 @@ impl Program {
         #[cfg(feature = "artwork")]
         if let Some(artwork) = _calls.artwork() {
             artwork.covers(&plan)?;
+        }
+        #[cfg(feature = "sounds")]
+        for name in exact_sounds::files(&plan) {
+            if !_calls
+                .sounds()
+                .is_some_and(|files| files.contains_key(&name))
+            {
+                return Err(format!("The app's package has no sound `{name}`."));
+            }
         }
         let offline = reads::offline(&plan, _calls);
         #[cfg(feature = "post-attention")]
@@ -680,6 +697,8 @@ impl Program {
             ("motion", 1) => false,
             #[cfg(feature = "motion")]
             (name, 1) if name.starts_with(exact_plan::MOTION_THEN) => false,
+            #[cfg(feature = "sounds")]
+            (name, _) if exact_plan::SOUND_COMMANDS.contains(&name) => false,
             // It does nothing in an app without an `iframe`.
             ("reload", 2) => false,
             _ => {
@@ -768,6 +787,9 @@ pub enum Input {
     Context(Option<(i32, i32)>, Held, PointerType),
     Cancel,
     Wheel(i32, i32, f32),
+    /// Travel as in `Wheel`, from a finger or a touchpad that can pull a page to refresh it.
+    #[cfg(feature = "pull-refresh")]
+    Pull(i32, i32, f32, Puller),
     Stroke(&'static str, Held, bool),
     #[cfg(feature = "surfaces")]
     Physical(display::surface_worker::Key),
@@ -819,6 +841,8 @@ pub struct Targets {
     frames: Arc<std::sync::Mutex<win32::frames::Pending>>,
     #[cfg(feature = "web")]
     reports: frames::Reports,
+    #[cfg(feature = "pull-refresh")]
+    pulls: pull::Slot,
     version: Arc<AtomicU64>,
     /// Counts the frames of a page that moves.
     #[cfg(feature = "motion")]

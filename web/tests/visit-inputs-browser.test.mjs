@@ -53,6 +53,21 @@ beforeAll(async () => {
     writeFileSync(join(folder, 'app.contract'), change(status));
     return folder;
   };
+  const explicit = variant('explicit', text => text
+    .replace(' "/" Home', ' "/"')
+    .replace(' Search\n', '\n  find "/find"\n')
+    .replace(/  action another:\n    nav = .*\n/, '')
+    .replace('button "Push" press=another', 'link "Push" href=path("find")')
+    .replace('    main:\n      outlet', [
+      '    main navigationKey=`${top(nav).id}`:',
+      '      for e in stack(nav) key=e.id:',
+      '        if e.name == "home":',
+      '          column navigationKey=`${e.id}`:',
+      '            Home()',
+      '        elif e.name == "search" || e.name == "find":',
+      '          column navigationKey=`${e.id}`:',
+      '            Search(visitId=`${e.id}`, q=e.name == "find" ? "second" : "")',
+    ].join('\n')));
   // A token repeats the request, and the answer stays the one for this term.
   const token = text => text
     .replace('lookup(term: string)', 'lookup(term: string, token: string)')
@@ -90,6 +105,20 @@ component Detail:
   view:
     text detail
 `;
+  // The second request of the screen itself reads the status of the first one.
+  const linked = text => text
+    .replace('  derive label', `  derive settled = !pending(hits) && term != ""
+  resource detail = lookup(\`detail \${term}\${failed(hits) ? " lost" : ""}\`) when settled as shape string
+  derive label`)
+    .replace('    if failed(hits):\n      refresh hits', '    refresh hits')
+    .replace('    refresh all hits', '    refresh hits\n    refresh all hits')
+    .replace('      button "Again"', `      text detail testId=\`detail-\${visitId}\`
+      button "Retry" press=repeat testId=\`retry-\${visitId}\`
+      button "Again"`)
+    .replace('  action toggle:', '  action repeat:\n    retry hits\n  action toggle:');
+  const seconded = text => linked(text)
+    .replace('source lookup', 'source standby() -> string:\n  url "https://requests.example/hits?q=standby"\n\nsource lookup')
+    .replace('lookup(term) when ready as shape string', 'lookup(term) when ready as shape string else standby()');
   // The same screen with a source in TypeScript, which never answers the second token.
   const script = variant('status-script', text => token(text)
     .replace(/source lookup[^]*?\n\n/, ''));
@@ -119,10 +148,12 @@ component Home:
     text (pending(hits) ? "loading" : failed(hits) ? "failed" : "ready") testId="status"
 `);
   Object.assign(folders, {
-    private: app, guarded, shared, live, 'status-shared': statusShared, 'status-only': statusOnly,
+    private: app, guarded, shared, live, explicit, 'status-shared': statusShared, 'status-only': statusOnly,
     'status-context': variant('status-context', token), 'status-pages': variant('status-pages', pages),
     'status-pages-context': variant('status-pages-context', text => pages(token(text))),
     'status-peers': variant('status-peers', peers), 'status-chained': variant('status-chained', chained),
+    'status-linked': variant('status-linked', linked),
+    'status-seconded': variant('status-seconded', seconded),
     'status-script': script, 'status-message': variant('status-message', message),
   });
   for (const app of ['search', 'status', 'refresh', 'outlet', 'results', 'child']) folders[app] = join(fixtures, app);
@@ -407,13 +438,20 @@ const ownStatus = async app => {
   await app.fail(1);
   await status(2, 'failed offline', 'offline', 'stale');
 
-  // `refresh` asks for every visit, and each one waits for its own answer.
+  // `refresh` asks for the visit whose action runs it.
   await app.click('again-2');
-  await app.asks('first', 'second', 'first', 'second');
+  await app.asks('first', 'second', 'second');
   await status(2, 'loading', 'wait', 'stale');
-  await app.answer(3, 'Second');
-  await status(2, 'ready', 'ok Second', 'current');
   await app.fail(2);
+  await status(2, 'failed offline', 'offline', 'stale');
+
+  // `refresh all` asks for every visit, and each one waits for its own answer.
+  await app.click('all-2');
+  await app.asks('first', 'second', 'second', 'first', 'second');
+  await status(2, 'loading', 'wait', 'stale');
+  await app.answer(4, 'Second');
+  await status(2, 'ready', 'ok Second', 'current');
+  await app.fail(3);
   await status(2, 'ready', 'ok Second', 'current');
 
   await app.page.goBack();
@@ -421,21 +459,22 @@ const ownStatus = async app => {
   await app.text('hits-1', 'Notes');
   await app.text('draft-1', 'first');
   await app.click('again-1');
-  await app.asks('first', 'second', 'first', 'second', 'first');
+  await app.asks('first', 'second', 'second', 'first', 'second', 'first');
   await status(1, 'loading', 'wait', 'current');
-  await app.answer(4, 'Notes');
+  await app.answer(5, 'Notes');
   await status(1, 'ready', 'ok Notes', 'current');
 
   await app.click('push-1');
-  await app.asks('first', 'second', 'first', 'second', 'first', 'second');
+  await app.asks('first', 'second', 'second', 'first', 'second', 'first', 'second');
   await status(3, 'loading', 'wait', 'stale');
   await app.page.goBack();
   await status(1, 'ready', 'ok Notes', 'current');
-  await app.answer(5, 'Late');
+  await app.answer(6, 'Late');
   await status(1, 'ready', 'ok Notes', 'current');
   await app.text('hits-1', 'Notes');
 };
 each('status', '/search', 'a visit reads only the status of its own request', ownStatus);
+each('explicit', '/search', 'an explicit stack gives each visit its own status', ownStatus);
 each('status-shared', '/search', 'two routes of one page read their own status', ownStatus);
 
 each('status-pages', '/search', 'a paginated resource leaves the status of a visit alone', ownStatus);
@@ -487,6 +526,67 @@ each('status-chained', '/search?q=one', 'a request waits for the one of its own 
   await app.asks('one', 'second', 'detail one');
   await app.answer(1, 'Second');
   await app.asks('one', 'second', 'detail one', 'detail second');
+});
+each('status-linked', '/search?q=one', 'a request reads the status of an earlier one of its own visit', async app => {
+  await app.asks('one');
+  await app.click('push-1');
+  await app.asks('one', 'second');
+  // The placeholder is empty too, and the other visit still waits: only this visit's status changes.
+  await app.answer(1, '');
+  await app.asks('one', 'second', 'detail second');
+  await app.answer(2, 'More');
+  await app.text('detail-2', 'More');
+  await app.fail(0);
+  await app.asks('one', 'second', 'detail second', 'detail one lost');
+
+  // A new request for this visit closes the gate here only.
+  await app.click('again-2');
+  await app.asks('one', 'second', 'detail second', 'detail one lost', 'second');
+  await app.text('detail-2', '');
+  await app.answer(4, 'Second');
+  await app.asks('one', 'second', 'detail second', 'detail one lost', 'second', 'detail second');
+  await app.click('retry-2');
+  await app.page.goBack();
+  await app.click('retry-1');
+  await app.asks('one', 'second', 'detail second', 'detail one lost', 'second', 'detail second', 'one');
+  await app.answer(6, 'One');
+  await app.asks('one', 'second', 'detail second', 'detail one lost', 'second', 'detail second', 'one', 'detail one');
+  await app.click('push-1');
+  await until(() => app.terms().length === 9);
+  // One action that asks for its visit and for all of them asks once for each.
+  await app.click('all-3');
+  await until(() => app.terms().length >= 11);
+  await settle(app.page);
+  expect(app.terms().slice(8)).toEqual(['second', 'one', 'second']);
+});
+each('status-seconded', '/search?q=one', 'a request waits for the first source of its own visit', async app => {
+  const asked = ['one', 'standby'];
+  const asks = async (...terms) => {
+    asked.push(...terms);
+    await until(() => app.terms().length >= asked.length);
+    await settle(app.page);
+    expect(app.terms().toSorted()).toEqual(asked.toSorted());
+  };
+  const answer = (term, text) => app.answer(app.terms().lastIndexOf(term), text);
+  await asks();
+  await app.click('push-1');
+  await asks('second', 'standby');
+  // The second source's answer shows, and ends no wait.
+  await answer('standby', 'Cached');
+  await app.text('hits-2', 'Cached');
+  await asks();
+  await answer('second', 'B');
+  await asks('detail second');
+  await answer('detail second', 'More');
+  await app.text('detail-2', 'More');
+  await answer('one', 'A');
+  await asks('detail one');
+  await app.click('again-2');
+  await asks('second');
+  await answer('second', 'B');
+  await asks('detail second');
+  await app.click('all-2');
+  await asks('one', 'second');
 });
 each('status-message', '/search?q=one', 'a page reads why its own request failed', async app => {
   await app.asks('one');

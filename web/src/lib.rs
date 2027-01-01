@@ -16,6 +16,7 @@ mod disclosure;
 mod press_haptic;
 mod press_keys;
 mod shortcuts;
+mod svg_refs;
 mod tooltip;
 pub use agent_manifest::{build_recorded_with_agent_manifest, build_with_agent_manifest};
 mod embed_build;
@@ -79,6 +80,7 @@ mod height_drag;
 pub(crate) mod image_decoder;
 pub(crate) mod image_fade;
 mod img_dims;
+mod kept_pictures;
 mod keyframes;
 mod known_values;
 pub(crate) mod leaf_updates;
@@ -157,12 +159,14 @@ mod tx_opt;
 mod tx_patch;
 mod tx_wake;
 pub(crate) mod url_inputs;
+mod view_texts;
 mod view_that_fits;
 pub(crate) mod viewport_list;
 mod viewport_pointer;
 mod visit_inputs;
 mod visit_status;
 mod visit_writes;
+mod wakelock;
 mod wall_time;
 pub(crate) mod web_keep;
 pub(crate) mod web_persist;
@@ -419,6 +423,8 @@ fn prepare_inner(
     plan.facts.development = options.development;
     census.app_id = manifest["app"]["id"].as_str().map(str::to_owned);
     plan.facts.app_id = census.app_id.clone();
+    plan.facts.kept_pictures =
+        kept_pictures::read(manifest, &plan).map_err(input_error(kept_pictures::FIX))?;
     output::check_declared_paths(&plan, manifest)?;
     routes::codec::read_options(&mut plan, manifest)
         .map_err(input_error("Check web route options in app.json"))?;
@@ -916,13 +922,17 @@ fn prepare_inner(
         request_regions,
     ) && can_split;
     let account = admission::auth::declared(&plan);
-    let split_shell = cache_session && snapshot.is_none();
+    let split_shell = client_shell
+        && standalone
+        && snapshot.is_none()
+        && (!options.development || census.dev_split);
     census.data_regions = (full_documents || split_shell)
         && !uses_sdui
         && (!account || client_shell)
         && drawing::Drawings::data_blockers(&plan).is_empty()
         && routed
-        && !(options.development || census.split_regions || tx_split || census.edit_only)
+        && !(options.development && !split_shell)
+        && !(census.split_regions || tx_split || census.edit_only)
         && matches!(cold_entries, ColdEntries::Automatic)
         && regions::data_split::admitted(&plan, &routes, map);
     if cache_session && !census.data_regions && census.modules.app_sources {
@@ -1157,7 +1167,7 @@ fn prepare_inner(
     if admission::auth::declared(&plan)
         && census.web_auth.as_ref().is_some_and(|a| a.pkce.is_some())
     {
-        admission::auth::publish_client(&mut files)
+        admission::auth::publish_client(&mut files, plan.has_kept_mutations())
             .map_err(input_error("Move the colliding route or asset"))?;
     }
     let static_route_reasons = native_route::settle_reasons(

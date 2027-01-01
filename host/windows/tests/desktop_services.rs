@@ -240,7 +240,7 @@ fn bench_windows_background(bg_built: &BuiltSuiteApp) {
 }
 
 #[test]
-fn windows_five_services_rust_c_and_benchmarks() {
+fn windows_five_services_and_benchmarks() {
     let release = cfg!(not(debug_assertions));
     let mode = if release { "release" } else { "debug" };
     println!("[WIN_SERVICES] mode={mode}");
