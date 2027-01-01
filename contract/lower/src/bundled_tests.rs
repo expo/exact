@@ -141,6 +141,10 @@ component App:
 #[test]
 fn image_paths_in_top_level_declarations() {
     for (declaration, source) in [
+        (
+            r#"fn at(x: string, y: string) -> string = "assets/work.svg""#,
+            r#"at("a", "b")"#,
+        ),
         (r#"fn mark() -> string = "assets/work.svg""#, "mark()"),
         (r#"data mark: string = "assets/work.svg""#, "mark"),
     ] {
@@ -148,9 +152,10 @@ fn image_paths_in_top_level_declarations() {
             "{declaration}\ncomponent App:\n  view:\n    image {source} alt=\"\"\n"
         ))
         .unwrap();
-        assert_eq!(
-            super::image_svg_paths(&file),
-            ["assets/work.svg"],
+        let images = super::SvgImages::collect(&file);
+        assert_eq!(images.paths, ["assets/work.svg"], "{source}");
+        assert!(
+            !images.direct(std::path::Path::new("assets/work.svg")),
             "{source}"
         );
     }
@@ -173,4 +178,24 @@ component App:
         super::image_svg_paths(&file),
         ["assets/work.svg", "assets/home.svg", "assets/other.svg"]
     );
+}
+
+#[test]
+fn shared_and_recursive_image_helpers_visit_each_result_once() {
+    for declarations in [
+        r#"fn leaf() -> string = "assets/work.svg"
+fn pair(b: bool) -> string = b ? leaf() : leaf()
+fn root(b: bool) -> string = b ? pair(b) : pair(b)"#,
+        r#"fn root(b: bool) -> string = b ? root(b) : (b ? root(b) : "assets/work.svg")"#,
+    ] {
+        let file = contract_syntax::parse(&format!(
+            "{declarations}\ncomponent App:\n  view:\n    image root(true) alt=\"\"\n"
+        ))
+        .unwrap();
+        let mut paths = vec![];
+        super::Scope::collect(&file, &file.components[0], &mut |expr, _| {
+            paths.extend(super::literal(expr));
+        });
+        assert_eq!(paths, ["assets/work.svg"]);
+    }
 }

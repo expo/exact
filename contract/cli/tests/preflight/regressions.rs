@@ -936,6 +936,29 @@ fn local_view_ignores_unrelated_dependencies_in_parent_and_app_package_json() {
 }
 
 #[test]
+fn android_image_helpers_cannot_capture_component_state() {
+    let app = App::new();
+    app.manifest(&json!({"app":{"id":"example.images","name":"Images"}}));
+    app.write(
+        "icons.contract",
+        r#"data badge: string = "assets/badge.png""#,
+    );
+    app.write(
+        "app.contract",
+        r#"use badge from "./icons.contract"
+fn icon() -> string = badge
+component App:
+  state badge = "assets/unused.svg"
+  view:
+    image icon() alt=""
+"#,
+    );
+    for command in [PREFLIGHT, BUILD] {
+        app.run(&[command, &["--target", "android"]].concat(), 0);
+    }
+}
+
+#[test]
 fn android_points_to_bundled_svg_images_before_packaging() {
     let app = App::new();
     app.manifest(&json!({"app":{"id":"example.images","name":"Images"}}));
@@ -946,7 +969,7 @@ component App:
 "#;
     app.write("app.contract", source);
     let logo = r#"data home: string = "assets/home.svg"
-fn badge() -> string = "assets/badge.svg"
+fn at(x: string, y: string) -> string = "assets/badge.svg"
 component Logo:
   state picked = ""
   action pick():
@@ -955,7 +978,7 @@ component Logo:
   view:
     column:
       image home alt=""
-      image badge() alt=""
+      image at("a", "b") alt=""
       image picked alt=""
       button "Work" press=pick
       image "assets/logo.svg" alt="" width=48 height=48
