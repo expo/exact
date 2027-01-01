@@ -3,6 +3,7 @@ use crate::plan::Plan;
 use crate::projection::props;
 use exact_kernel_style::{NodeType, PropId, StyleId};
 use exact_plan::{EventKind, NodesRow};
+use serde_json::{json, Value};
 use std::{
     collections::{BTreeMap, BTreeSet},
     path::Path,
@@ -29,6 +30,42 @@ pub fn needs_dev_origin(site: &Path) -> bool {
 }
 
 const MODULE: &str = "exact-preview.";
+
+/// The editor is the sole ancestor of documents served on the preview origin.
+pub fn preview_policy(policy: &str, editor: &str) -> String {
+    policy.replacen(
+        "; frame-ancestors 'self'",
+        &format!("; frame-ancestors {editor}"),
+        1,
+    )
+}
+
+pub(crate) struct Deployment {
+    paths: String,
+    editor: String,
+}
+
+impl Deployment {
+    pub fn record(self, result: &mut Value) {
+        // A split reader records the same policies twice. Include the other pages
+        // that have a policy of their own, such as a scripted not-found page.
+        let documents = result
+            .get("reader_policies")
+            .or_else(|| result.pointer("/regions/policies"));
+        let rows = [documents, result.get("head_policies")]
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_object)
+            .flatten()
+            .map(|(file, policy)| {
+                let policy = preview_policy(policy.as_str().unwrap(), &self.editor);
+                (file.clone(), Value::String(policy))
+            })
+            .collect();
+        result["web_previews"] = json!({"paths": self.paths, "editor": self.editor});
+        result["preview_policies"] = Value::Object(rows);
+    }
+}
 
 /// `web_previews` in the manifest.
 struct Policy {
@@ -239,7 +276,7 @@ pub fn managed(plan: &Plan, node: &NodesRow) -> bool {
             || retains_origin(plan, node))
 }
 
-fn declared(policy: &serde_json::Value, served: bool) -> Result<Policy, &'static str> {
+fn declared(policy: &Value, served: bool, site: Option<&str>) -> Result<Policy, &'static str> {
     const FIELDS: &str =
         "Set exactly one of web_previews.origin or a nonempty web_previews.origins list.";
     const CANONICAL: &str = "Each web_previews origin must be a canonical HTTPS or loopback HTTP origin without a path, \"'self'\" for root-relative paths, or \"data:\" for local documents.";
@@ -262,6 +299,20 @@ fn declared(policy: &serde_json::Value, served: bool) -> Result<Policy, &'static
         })
         .collect::<Result<BTreeSet<_>, _>>()?;
     let paths = policy.get("paths").map(|p| p.as_str().unwrap_or(""));
+    if let Some(editor) = policy.get("editor") {
+        let editor = editor.as_str().unwrap_or_default();
+        if !editor.starts_with("https://") || url_origin(editor).as_deref() != Some(editor) {
+            return Err("Set web_previews.editor to one canonical HTTPS origin without a path, such as https://editor.example.");
+        }
+        if !paths.is_some_and(|p| p.starts_with("https://") && p != editor) {
+            return Err(
+                "Set web_previews.paths to an HTTPS origin different from web_previews.editor.",
+            );
+        }
+    }
+    if paths.is_some() && site.and_then(url_origin).as_deref() == paths {
+        return Err("Set web_previews.paths to an origin different from app.origin.");
+    }
     let paths = match paths {
         None => None,
         Some(_) if origins.contains(SELF) => {
@@ -403,7 +454,7 @@ impl Previews {
     ) -> Result<Self, Box<exact_diag::Diagnostic>> {
         let declared = manifest
             .get("web_previews")
-            .map(|policy| declared(policy, served))
+            .map(|policy| declared(policy, served, manifest["app"]["origin"].as_str()))
             .transpose()
             .map_err(|message| {
                 let mut error = crate::diagnostic::refusal(
@@ -475,6 +526,35 @@ impl Previews {
             return Err(Box::new(error));
         }
         Ok(frames)
+    }
+
+    pub fn separate(&self) -> bool {
+        self.paths.is_some()
+    }
+
+    pub fn deployment(
+        &self,
+        manifest: &Value,
+        served: bool,
+        protected: bool,
+    ) -> Result<Option<Box<Deployment>>, Box<exact_diag::Diagnostic>> {
+        let Some(paths) = manifest["web_previews"]["paths"]
+            .as_str()
+            .filter(|_| !served)
+        else {
+            return Ok(None);
+        };
+        match manifest["web_previews"]["editor"].as_str() {
+            Some(editor) if self.separate() || protected => Ok(Some(Box::new(Deployment {
+                paths: paths.to_owned(),
+                editor: editor.to_owned(),
+            }))),
+            None if protected => Err(crate::diagnostic::invalid(
+                "The site's document policy blocks frames on web_previews.paths. Add web_previews.editor to app.json.",
+                "Set web_previews.editor to the gallery's HTTPS origin, such as https://editor.example.",
+            )),
+            _ => Ok(None),
+        }
     }
 
     pub fn document_head(

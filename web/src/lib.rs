@@ -116,7 +116,7 @@ mod paint_edit;
 mod paint_ranges;
 pub(crate) mod plan;
 mod preview;
-pub use preview::{needs_dev_origin, DEV_ORIGIN};
+pub use preview::{needs_dev_origin, preview_policy, DEV_ORIGIN};
 pub(crate) mod projection;
 pub(crate) mod provenance;
 mod read_atoms;
@@ -210,6 +210,7 @@ pub(crate) struct Prepared {
     server: Option<Box<request::Server>>,
     regions: Option<serde_json::Value>,
     head_policies: Option<serde_json::Value>,
+    previews: Option<Box<preview::Deployment>>,
     permissions_policy: Option<String>,
     local_workers: bool,
     reader_policies: Option<(serde_json::Value, Option<String>, bool)>,
@@ -879,6 +880,12 @@ fn prepare_inner(
     // A page can have only one import map, and server-driven views need it for their modules.
     // Their document policy also excludes the blob modules of a split.
     let uses_sdui = options.fragment.is_none() && sdui::publish::plan_uses_sdui(&plan);
+    if uses_sdui && previews.separate() {
+        return Err(diagnostic::invalid(
+            "Server-driven views require frame-src 'none', which blocks web_previews.paths.",
+            "Publish the gallery separately from the server-driven views.",
+        ));
+    }
     // Live readers use a per-document policy. Split regions require a separate module policy.
     let can_split = !matches!(cold_entries, ColdEntries::Full)
         && !uses_sdui
@@ -1302,8 +1309,15 @@ fn prepare_inner(
                 .map(Box::new)
         })
         .transpose()?;
-    let head_policies = if (collected.head_sources.active()
-        || app_data::esm::stateless_calls(&files))
+    let head_policy = collected.head_sources.active() || app_data::esm::stateless_calls(&files);
+    let deployment = previews.deployment(
+        manifest,
+        census.dev_previews,
+        needs_reader_policy || (previews.separate() && (head_policy || census.regions.is_some())),
+    )?;
+    let protect_previews = deployment.is_some() || (census.dev_previews && previews.separate());
+    let head_policies = if (head_policy
+        || (protect_previews && !needs_reader_policy && census.regions.is_none()))
         && !census.edit_only
         && !uses_sdui
     {
@@ -1352,6 +1366,7 @@ fn prepare_inner(
     };
     let prepared = Prepared {
         server,
+        previews: deployment,
         head_policies,
         permissions_policy: plan.facts.worlds.permissions_policy(),
         local_workers: plan.facts.modules.workers.own,

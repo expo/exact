@@ -2,10 +2,15 @@ import {expect, test} from 'bun:test';
 import {copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join, resolve} from 'node:path';
+import {staticPublication, webContentType} from '../serve/serve.mjs';
 import {suiteBrowser} from '../../tools/browser/launch.mjs';
+import {checkResponsePolicy, withPublicationHost} from './route-loading/publication-host.mjs';
 import {publishedPage, scriptIn, webPublisher} from './support/browser.mjs';
 
 const root = resolve(import.meta.dir, '../..');
+const editor = 'https://editor.invalid';
+const paths = 'https://frames.invalid';
+const stranger = 'https://other.invalid';
 // The computer's address on a private network, as a second device opens it.
 const lan = [192, 168, 1, 20].join('.');
 
@@ -150,6 +155,9 @@ test('behind a proxy, exact dev writes the preview origin that the environment n
     const html = await (await fetch(`http://127.0.0.1:${main}/`)).text();
     expect(html).toContain('content="frame-src https://stories.example"');
     expect(html).toContain('data-preview-paths="https://stories.example"');
+    const preview = await port(/serving previews on port (\d+)/);
+    const reply = await fetch(`http://127.0.0.1:${preview}/story`, {method:'HEAD'});
+    expect(reply.headers.get('content-security-policy')).toContain('frame-ancestors http://127.0.0.1:' + main);
   } finally {
     dev?.kill();
     await dev?.exited;
@@ -195,6 +203,7 @@ test('a publication loads preview paths only from the origin that app.json names
     const isolated = 'sandbox="allow-scripts allow-same-origin"';
     const cases = [
       [`src=url ${isolated}`, {paths:stories}, null],
+      [`src=url ${isolated}`, {paths:stories, editor}, null],
       [`src="/story" ${isolated}`, {paths:stories}, null],
       [`src="/story" ${isolated}`, {paths:stories, origin:'https://other.example'}, null],
       ['src="https://other.example/" sandbox=""', {paths:'dev', origin:'https://other.example'}, null, false],
@@ -202,6 +211,9 @@ test('a publication loads preview paths only from the origin that app.json names
       ['src=url sandbox="allow-scripts"', {paths:stories}, 'Add allow-same-origin'],
       ['src="/story" sandbox=""', {paths:stories}, 'Add allow-same-origin'],
       [`src=url ${isolated}`, {paths:stories, origin:"'self'"}, 'Remove one of them'],
+      ...['*', 'https:', 'https://*.example', 'http://localhost', stories, editor + '/', editor + '/v1',
+        editor + '?a', editor + '#x', editor + ' ' + stranger, 'https://user@editor.invalid'].map(editor =>
+        [`src=url ${isolated}`, {paths:stories, editor}, 'web_previews.editor']),
       [`src=url ${isolated}`, {paths:'*'}, 'canonical HTTPS'],
       [`src=url ${isolated}`, {paths:`http://${lan}:8766`}, 'canonical HTTPS'],
       [`src=url ${isolated}`, {paths:stories + '/v1'}, 'canonical HTTPS'],
@@ -224,6 +236,11 @@ test('a publication loads preview paths only from the origin that app.json names
         if (web_previews.paths === 'dev') expect(run('check', 'web').passed).toBe(true);
         continue;
       }
+      const {result} = JSON.parse(text);
+      if (web_previews.editor) {
+        expect(result.preview_policies['index.html']).toBe(result.head_policies['index.html']
+          .replace("frame-ancestors 'self'", 'frame-ancestors ' + editor));
+      } else expect(result.preview_policies).toBeUndefined();
       const html = readFileSync(join(site, 'index.html'), 'utf8');
       expect(html.includes('data-preview-paths')).toBe(separate);
       if (!separate) continue;
@@ -236,3 +253,169 @@ test('a publication loads preview paths only from the origin that app.json names
     rmSync(app, {recursive:true, force:true});
   }
 });
+
+function writeReader(app, web_previews, worker = true) {
+  mkdirSync(join(app, 'modules/web'), {recursive:true});
+  writeFileSync(join(app, 'modules/web/index.mjs'), 'export function implementation(){return {label:()=>"Child"}}');
+  writeFileSync(join(app, 'modules/web/work.mjs'), 'postMessage("ok")');
+  writeFileSync(join(app, 'app.json'), JSON.stringify({
+    app:{id:'org.example.preview', name:'Preview'}, web_previews,
+    web_routes:{client_shell:true},
+    ...(worker ? {modules:['app-sources'], web_source_worker:'work.mjs'} : {web_live_markdown:true}),
+  }));
+  writeFileSync(join(app, 'app.contract'), `routes nav:
+  gallery "/" Gallery render=client
+  story "/story" Story render=client
+
+component App:
+  view:
+    main:
+      outlet
+
+component Gallery:
+  view:
+    iframe src=path("story") title="Preview" sandbox="allow-scripts allow-same-origin" width=360 height=600
+
+component Story:
+  ${worker ? 'resource message = label() as shape string' : 'state message = "**Child**"'}
+  view:
+    ${worker ? 'text message testId="child"' : `column:
+      input bind=message aria-label="Story"
+      text message markup="markdown"`}
+`);
+}
+
+test('a published reader with preview paths requires a separate HTTPS editor', () => {
+  const app = mkdtempSync(join(tmpdir(), 'exact-preview-refusal-'));
+  try {
+    writeReader(app, {paths});
+    const refused = reason => {
+      const run = Bun.spawnSync([webPublisher(process.env.EXACT_BIN), '--static-web', 'build', app, '--out', join(app, 'site'), '--json']);
+      expect(run.exitCode).not.toBe(0);
+      expect(JSON.parse(run.stdout).findings[0].message).toContain(reason);
+    };
+    refused('web_previews.editor');
+    writeReader(app, {paths, editor});
+    const manifest = JSON.parse(readFileSync(join(app, 'app.json')));
+    manifest.app.origin = paths + '/';
+    writeFileSync(join(app, 'app.json'), JSON.stringify(manifest));
+    refused('app.origin');
+    writeReader(app, {paths, editor});
+    const source = join(app, 'app.contract');
+    writeFileSync(source, readFileSync(source, 'utf8').replace('    text message', `    column:
+      remote-surface testId="surface":
+        text "Slot"
+      text message`));
+    refused("frame-src 'none'");
+  } finally {
+    rmSync(app, {recursive:true, force:true});
+  }
+});
+
+async function checkFrames(engine, main, frames, module) {
+  const browser = await suiteBrowser(engine);
+  try {
+    const page = await browser.newPage();
+    page.setDefaultTimeout(8000);
+    await page.route('**/*', async route => {
+      const url = new URL(route.request().url());
+      if (url.origin === stranger) {
+        const target = url.pathname === '/site' ? editor : paths;
+        return route.fulfill({contentType:'text/html', body:`<iframe src="${target}/story"></iframe>`});
+      }
+      const serve = url.origin === paths ? frames : main;
+      const {found, status} = await serve(url.pathname);
+      if (!found) return route.fulfill({status});
+      return route.fulfill({status, body:found.body, contentType:webContentType(found.route),
+        headers:found.policy ? {'Content-Security-Policy':found.policy} : {}});
+    });
+    await page.goto(editor + '/');
+    const child = page.frameLocator('iframe').getByText('Child', {exact:true});
+    await child.waitFor();
+    const runWorker = url => child.evaluate((_, src) => new Promise(resolve => {
+      const blob = new Blob(['postMessage("ran")'], {type:'text/javascript'});
+      try {
+        const job = new Worker(src || URL.createObjectURL(blob));
+        job.onmessage = event => resolve(event.data);
+        job.onerror = () => resolve('blocked');
+      } catch (error) { resolve(error.name); }
+    }), url);
+    if (module) expect(await runWorker(module), engine).toBe('ok');
+    expect(['blocked', 'SecurityError']).toContain(await runWorker(null));
+    for (const target of ['/site', '/frames']) {
+      const refused = page.waitForEvent('console', message => message.text().includes('frame-ancestors'));
+      await Promise.all([refused, page.goto(stranger + target)]);
+    }
+  } finally {
+    await browser.close();
+  }
+}
+
+test('only the editor can frame the published reader, with its original scripts and worker limits', async () => {
+  const app = mkdtempSync(join(tmpdir(), 'exact-preview-reader-'));
+  try {
+    for (const worker of [true, false]) {
+      writeReader(app, {paths, editor}, worker);
+      const site = join(app, 'site-' + worker);
+      const command = worker ? ['--static-web', 'build', app] : ['build', 'web', '--release'];
+      const built = Bun.spawnSync([webPublisher(process.env.EXACT_BIN), ...command, '--out', site, '--json'], {cwd:app});
+      expect(built.exitCode, built.stdout.toString().slice(0,1000)).toBe(0);
+      writeFileSync(site + '.json', built.stdout);
+      const record = JSON.parse(built.stdout);
+      const normal = record.result.reader_policies['index.html'];
+      expect(normal).toContain("frame-ancestors 'self'");
+      expect(normal).toContain(worker ? "worker-src 'self';" : "worker-src 'none';");
+      if (worker) expect(normal).toContain("'sha256-");
+      expect(normal.includes("'wasm-unsafe-eval'")).toBe(!worker);
+      const preview = normal.replace("frame-ancestors 'self'", 'frame-ancestors ' + editor);
+      expect(record.result.preview_policies['index.html']).toBe(preview);
+      const main = staticPublication(site);
+      const frames = staticPublication(site, {previewOrigin:paths});
+      expect((await main('/story')).found.policy).toBe(normal);
+      expect((await frames('/story')).found.policy).toBe(preview);
+      expect(() => staticPublication(site, {previewOrigin:editor})).toThrow();
+      await withPublicationHost(site, origin => checkResponsePolicy(origin + 'story', preview),
+        {mode:['--preview-origin', paths, '--publication']});
+      const module = worker && '/' + record.result.files.find(row => row.file.endsWith('/work.mjs')).file;
+      for (const engine of ['chromium', 'firefox', 'webkit']) {
+        await checkFrames(engine, main, frames, module);
+      }
+      for (const changed of [undefined, preview + ' ' + stranger, preview.replace(/worker-src [^;]+/, 'worker-src *'),
+        preview.replace("script-src 'self'", "script-src 'self' 'unsafe-inline'")]) {
+        record.result.preview_policies['index.html'] = changed;
+        writeFileSync(site + '.json', JSON.stringify(record));
+        expect(() => staticPublication(site, {previewOrigin:paths})).toThrow('Invalid recorded preview');
+      }
+    }
+  } finally {
+    rmSync(app, {recursive:true, force:true});
+  }
+}, 90_000);
+
+test('exact dev sets the reader ancestor to the editor port only on the preview port', async () => {
+  const app = mkdtempSync(join(tmpdir(), 'exact-dev-reader-'));
+  let dev, browser;
+  try {
+    writeReader(app, {paths:'dev'});
+    let port;
+    ({dev, port} = serve(app, []));
+    const frames = await port(/serving previews on port (\d+)/);
+    const main = await port(/serving http:\/\/127\.0\.0\.1:(\d+)/);
+    const origin = 'http://localhost:' + main;
+    const header = async url => (await fetch(url, {method:'HEAD'})).headers.get('content-security-policy');
+    const normal = await header(origin + '/');
+    expect(normal).toContain("frame-ancestors 'self'");
+    expect(normal).toContain("worker-src 'self'");
+    expect(await header(`http://localhost:${frames}/story`))
+      .toBe(normal.replace("frame-ancestors 'self'", 'frame-ancestors ' + origin));
+    browser = await suiteBrowser();
+    const page = await browser.newPage();
+    await page.goto(origin + '/');
+    await page.frameLocator('iframe').getByText('Child', {exact:true}).waitFor({timeout:8000});
+  } finally {
+    await browser?.close();
+    dev?.kill();
+    await dev?.exited;
+    rmSync(app, {recursive:true, force:true});
+  }
+}, 30_000);

@@ -78,7 +78,7 @@ struct ActiveState {
     views: Option<Views>,
 }
 
-/// The second origin of the site, for `web_previews.paths`.
+/// One of the two origins of a gallery with `web_previews.paths`.
 #[derive(Clone, Debug)]
 enum PreviewOrigin {
     /// On this port of the address that the browser used.
@@ -216,7 +216,7 @@ impl DevServer {
                 ..ActiveState::default()
             })),
         });
-        let worker = serve(listener, Arc::clone(&state), false)?;
+        let worker = serve(listener, Arc::clone(&state), None)?;
 
         let mut server = Self {
             app,
@@ -269,7 +269,13 @@ impl DevServer {
                     .local_addr()
                     .map_err(|e| format!("read bound address: {e}"))?
                     .port();
-                let worker = serve(listener, Arc::clone(&self.state), true)?;
+                let editor = if self.proxied {
+                    let page = url::Url::parse(&self.public_url).unwrap();
+                    PreviewOrigin::Public(page.origin().ascii_serialization())
+                } else {
+                    PreviewOrigin::Port(self.port())
+                };
+                let worker = serve(listener, Arc::clone(&self.state), Some(editor))?;
                 self.workers.push(worker);
                 eprintln!("exact dev: serving previews on port {port}");
                 if self.proxied && self.preview_origin.is_none() {
@@ -395,7 +401,7 @@ impl DevServer {
                 let compiler = envelope.result["layout_warnings"].as_array();
                 let compiler = compiler.into_iter().flatten().filter_map(|w| w.as_str());
                 warnings.extend(compiler.map(|warning| format!("warning: {warning}")));
-                policies = runs::worker_policies(&out, &envelope.result);
+                policies = runs::document_policies(&out, &envelope.result);
                 views = passed
                     .then(|| Views::read(&envelope.result, &revision))
                     .flatten();
@@ -563,6 +569,14 @@ impl Drop for DevServer {
 fn bind_range(address: Ipv4Addr, from: u16, to: u16) -> Result<TcpListener, String> {
     let mut last = None;
     for port in from..=to {
+        // On macOS a wildcard bind can succeed while another listener receives
+        // the requests for localhost on that port.
+        if address.is_unspecified() {
+            if let Err(err) = TcpListener::bind((Ipv4Addr::LOCALHOST, port)) {
+                last = Some(err);
+                continue;
+            }
+        }
         match TcpListener::bind((address, port)) {
             Ok(listener) => return Ok(listener),
             Err(err) => last = Some(err),
@@ -641,7 +655,7 @@ fn try_acquire_slot(active: &Arc<AtomicUsize>) -> Option<ConnectionGuard> {
 fn serve(
     listener: TcpListener,
     state: Arc<Publication>,
-    previews: bool,
+    editor: Option<PreviewOrigin>,
 ) -> Result<(Wake, JoinHandle<()>), String> {
     let bound = listener
         .local_addr()
@@ -650,7 +664,7 @@ fn serve(
         .set_nonblocking(true)
         .map_err(|e| format!("configure listener: {e}"))?;
     let (stop, wake) = shutdown_pair().map_err(|e| format!("create shutdown pair: {e}"))?;
-    let worker = thread::spawn(move || serve_loop(listener, bound, state, previews, stop));
+    let worker = thread::spawn(move || serve_loop(listener, bound, state, editor, stop));
     Ok((wake, worker))
 }
 
@@ -658,7 +672,7 @@ fn serve_loop(
     listener: TcpListener,
     bound: SocketAddr,
     state: Arc<Publication>,
-    previews: bool,
+    editor: Option<PreviewOrigin>,
     stop: Stop,
 ) {
     let active = Arc::new(AtomicUsize::new(0));
@@ -683,9 +697,10 @@ fn serve_loop(
                 }
                 let _ = stream.set_nonblocking(false);
                 let state = Arc::clone(&state);
+                let editor = editor.clone();
                 let _ = thread::Builder::new().spawn(move || {
                     let _guard = guard;
-                    handle_connection(stream, bound, &state, previews);
+                    handle_connection(stream, bound, &state, editor);
                 });
             }
             Err(_) => thread::sleep(Duration::from_millis(20)),
@@ -911,8 +926,9 @@ fn handle_connection(
     mut stream: TcpStream,
     bound: SocketAddr,
     state: &Publication,
-    previews: bool,
+    editor: Option<PreviewOrigin>,
 ) {
+    let previews = editor.is_some();
     let deadline = Instant::now() + IO_TIMEOUT;
     let _ = stream.set_read_timeout(Some(IO_TIMEOUT));
     let _ = stream.set_write_timeout(Some(IO_TIMEOUT));
@@ -968,14 +984,17 @@ fn handle_connection(
         };
     }
     let mut resolved = resolve_request(&state, raw_target);
-    let policy = match &mut resolved {
+    let mut policy = match &mut resolved {
         Resolved::File(_, HTML, _, _, policy) => policy.take(),
         _ => None,
     };
-    let page = (state.revision.as_str(), policy.as_deref());
     if let Some(origin) = &state.previews {
         resolved = resolved.with_previews(&origin.at(&request.host));
+        if let (Some(editor), Some(policy)) = (editor, &mut policy) {
+            *policy = exact_static_web::preview_policy(policy, &editor.at(&request.host));
+        }
     }
+    let page = (state.revision.as_str(), policy.as_deref());
     let _ = match resolved {
         Resolved::Redirect { status, location } => {
             if location.bytes().any(|b| b < 0x20 || b == 0x7f) {
@@ -1437,50 +1456,9 @@ fn inject_reload(
     stream.write_all(&tail[at..])
 }
 
-fn address_variable(name: &str) -> Result<Option<String>, String> {
-    match std::env::var(name) {
-        Ok(value) => Ok(Some(value)),
-        Err(std::env::VarError::NotPresent) => Ok(None),
-        Err(std::env::VarError::NotUnicode(_)) => Err(format!(
-            "Set {name} to a UTF-8 URL or unset it to use loopback."
-        )),
-    }
-}
-
-fn preview_origin_for(public_url: &str, value: Option<&str>) -> Result<Option<String>, String> {
-    let Some(value) = value.map(str::trim).filter(|v| !v.is_empty()) else {
-        return Ok(None);
-    };
-    let origin = url::Url::parse(value)
-        .ok()
-        .filter(|url| matches!(url.scheme(), "http" | "https"))
-        .map(|url| (url.origin().ascii_serialization(), url))
-        .filter(|(origin, url)| {
-            url.as_str().strip_suffix('/') == Some(origin) && !value.chars().any(char::is_control)
-        })
-        .map(|(origin, _)| origin)
-        .ok_or("Set EXACT_DEV_PREVIEW_URL to an HTTP or HTTPS origin, such as https://stories.example.com, or unset it.")?;
-    let page = url::Url::parse(public_url).map(|url| url.origin().ascii_serialization());
-    if page.is_ok_and(|page| page == origin) {
-        return Err("Set EXACT_DEV_PREVIEW_URL to an origin other than the page's.".into());
-    }
-    Ok(Some(origin))
-}
-
-fn public_url_for(port: u16, override_url: Option<&str>) -> Result<String, String> {
-    let Some(value) = override_url.map(str::trim).filter(|v| !v.is_empty()) else {
-        return Ok(format!("http://127.0.0.1:{port}/"));
-    };
-    url::Url::parse(value)
-        .ok()
-        .filter(|url| {
-            matches!(url.scheme(), "http" | "https") && !value.chars().any(char::is_control)
-        })
-        .map(String::from)
-        .ok_or_else(|| {
-            "Set EXACT_DEV_PUBLIC_URL to an HTTP or HTTPS URL, or unset it to use loopback.".into()
-        })
-}
+#[path = "origins.rs"]
+mod origins;
+use origins::{address_variable, preview_origin_for, public_url_for};
 
 #[cfg(test)]
 #[path = "server_tests.rs"]

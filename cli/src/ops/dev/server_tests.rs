@@ -269,6 +269,13 @@ fn dev_server_streams_html_with_reload() {
 }
 
 #[test]
+fn a_lan_preview_skips_ports_already_serving_loopback() {
+    let other = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+    let port = other.local_addr().unwrap().port();
+    assert!(bind_range(Ipv4Addr::UNSPECIFIED, port, port).is_err());
+}
+
+#[test]
 fn a_preview_loads_only_in_a_frame_of_the_same_host() {
     let dir = tempfile::tempdir().unwrap();
     let page = format!("<head>{}</head><body></body>", exact_static_web::DEV_ORIGIN);

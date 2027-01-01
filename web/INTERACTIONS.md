@@ -384,10 +384,15 @@ A preview can finish loading before the page's script runs. Exact then keeps the
 
 ### Preview your own pages at several sizes
 
-A gallery can show one page of the app in frames of different widths. Set `web_previews.paths` in `app.json` to load every frame `src` that is a path from the site root from a second origin.
+A gallery can show one page of the app in frames of different widths. In `app.json`, set `web_previews.paths` to the origin that serves the stories. A frame whose `src` starts at the site root loads from this origin. Set `editor` to the origin that serves the gallery.
 
 ```json
-{"web_previews": {"paths": "https://stories.example.com"}}
+{
+  "web_previews": {
+    "paths": "https://stories.example.com",
+    "editor": "https://gallery.example.com"
+  }
+}
 ```
 
 ```contract
@@ -417,6 +422,13 @@ component Story(theme: string):
 
 `allow-same-origin` lets a frame keep the second origin, so its modules, fonts and storage work. It cannot reach the gallery's document, which has another origin. Exact refuses these frames without the token, and `"'self'"` beside `paths`. If `app.json` also lists other origins, a bound `src` may name one of them, so the build admits the frame without the token. The frame then stays empty while its `src` is a path.
 
-- **While you edit.** `exact dev web` serves the site on a second port too, prints that port, and uses it in place of the origin in `app.json`. The host is the one in the browser's address. With `--lan`, a phone that opens port 8765 of your computer's address loads the frames from port 8766 of that address. Every save reloads the gallery and its frames. Keep the chosen theme and language in the gallery's address, as above, so that they survive the reload. Behind a reverse proxy, [set `EXACT_DEV_PREVIEW_URL`](REFERENCE.md#preview-through-a-reverse-proxy).
-- **When you publish.** Serve the same files at the origin in `paths`, over HTTPS. It must differ from the origin of the gallery. A subdomain works, but it receives the cookies that the site sets for its whole domain.
+- **While you edit.** `exact dev web` supplies both origins and prints the second port. Only pages on that port allow the first port to frame them. The host is the one in the browser's address. With `--lan`, a phone that opens port 8765 of your computer's address loads the frames from port 8766 of that address. Every save reloads the gallery and its frames. Keep the chosen theme and language in the gallery's address, as above, so that they survive the reload. Behind a reverse proxy, [set `EXACT_DEV_PREVIEW_URL`](REFERENCE.md#preview-through-a-reverse-proxy).
+- **When you publish.** Serve the same files at two different HTTPS origins. Give each origin in full, without a path, trailing slash or wildcard. A subdomain receives the cookies that the site sets for its whole domain. A gallery with a document policy, including one with a live Markdown reader or a source worker, requires `editor`. Server-driven views forbid child frames, so publish the gallery separately from those views.
 - **Only for development.** Set `paths` to `"dev"` if you do not publish the gallery. `exact dev web` works as above. `exact build web` refuses a page with such a frame.
+
+Keep the build's `--json` record beside the files. For each HTML file send the corresponding policy as the `Content-Security-Policy` response header.
+
+- On `https://gallery.example.com`, keep the site's policies (`result.reader_policies`, `result.regions.policies` or `result.head_policies`). They allow only `frame-ancestors 'self'`.
+- On `https://stories.example.com`, use `result.preview_policies` alone. The only change is `frame-ancestors https://gallery.example.com`. Both copies keep the same script hashes and worker rules.
+
+With the bundled server, use `--publication` on both listeners. Add `--preview-origin https://stories.example.com` only on the listener for stories. In a Node server, use `staticPublication(dir)` for the gallery and `staticPublication(dir, {previewOrigin: "https://stories.example.com"})` for stories. Each returns the header in `found.policy`.
