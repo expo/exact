@@ -19,7 +19,13 @@ import UIKit
       let id = UInt32(exactly: field.tag), let node = scene.node(id)
     {
       let label = field.accessibilityLabel
+      func language() -> String? {
+        field.accessibilityAttributedLabel?.attribute(
+          .accessibilitySpeechLanguage, at: 0, effectiveRange: nil) as? String
+      }
+      if language() != "fr" { NSLog("Exact status %@ post lost language", token) }
       host.syncAccess(field, id, node, scene)
+      if language() != "fr" { NSLog("Exact status %@ post lost language after sync", token) }
       if field.accessibilityLabel != label || field.accessibilityTraits.contains(.button) {
         NSLog("Exact status %@ post lost field presentation", token)
       }

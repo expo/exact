@@ -109,7 +109,13 @@ import UIKit
       label += count == 1 ? ", 1 result" : ", \(count) results"
     }
     if field.accessibilityTraits.contains(.button) { field.accessibilityTraits.remove(.button) }
-    if field.accessibilityLabel != label { field.accessibilityLabel = label }
+    if field.accessibilityLabel != label {
+      if let marked = spokenLabel(scene, id, label) {
+        field.accessibilityAttributedLabel = marked
+      } else {
+        field.accessibilityLabel = label
+      }
+    }
     if let active, spoken != active {
       spoken = active
       UIAccessibility.post(notification: .announcement, argument: observeCombo(field, active.name))
@@ -165,18 +171,29 @@ import UIKit
     }
   }
 
-  @MainActor func closeComboDialog(_ host: SessionView, _ id: UInt32, _ key: UIKey, _ view: UIView)
-    -> Bool
-  {
-    guard key.keyCode == .keyboardEscape,
-      key.modifierFlags.isDisjoint(with: [.command, .control, .alternate, .shift]),
-      let field = view as? UITextField, field.markedTextRange == nil,
-      let scene = host.snapshot, scene.role(id) == .combobox,
-      host.accessState(id) & SceneState.expanded == 0,
-      let dialog = host.dialogues.frontDialog, enclosingDialog(host, scene, id) == dialog
-    else { return false }
-    host.dialogues.requestClose(dialog)
-    return true
+  extension LineTextField {
+    private var comboDialog: (DialogHost, UInt32)? {
+      guard isFirstResponder, isEnabled, markedTextRange == nil,
+        let host = textInputHost, let id = UInt32(exactly: tag), host.views[id] === self,
+        let scene = host.snapshot, scene.role(id) == .combobox, !scene.fieldInert(id),
+        host.accessState(id) & SceneState.expanded == 0,
+        let dialog = host.dialogues.frontDialog, enclosingDialog(host, scene, id) == dialog,
+        host.dialogues.row(dialog)?.closedby != 0
+      else { return nil }
+      return (host.dialogues, dialog)
+    }
+
+    override var keyCommands: [UIKeyCommand]? {
+      guard comboDialog != nil else { return super.keyCommands }
+      let escape = UIKeyCommand(
+        input: UIKeyCommand.inputEscape, modifierFlags: [], action: #selector(closeComboDialog))
+      escape.wantsPriorityOverSystemBehavior = true
+      return (super.keyCommands ?? []) + [escape]
+    }
+
+    @objc private func closeComboDialog(_ command: UIKeyCommand) {
+      if let (dialogs, id) = comboDialog { dialogs.requestClose(id) }
+    }
   }
 #endif
 
@@ -205,3 +222,6 @@ extension SessionView {
 }
 
 @inline(__always) private func observeCombo(_: some UIView, _ option: String?) -> String? { option }
+
+@inline(__always) private func spokenLabel(_: some Any, _: UInt32, _: String) -> NSAttributedString?
+{ nil }

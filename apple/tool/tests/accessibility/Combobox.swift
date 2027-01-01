@@ -27,21 +27,35 @@ final class Observe: XCTestCase {
     return label
   }
 
-  @MainActor private func checkTapOnly() {
+  @MainActor private func checkTapOnly() throws {
     let app = XCUIApplication(bundleIdentifier: "TAP_ID")
     app.launchArguments = ["--observe-status", "LOG_TOKEN"]
     app.launch()
     defer { app.terminate() }
-    let field = app.textFields[label("Fruit", 1)]
+    let field = app.textFields.firstMatch
     XCTAssertTrue(field.waitForExistence(timeout: 8), app.debugDescription)
+    XCTAssertEqual(field.label, label("Fruit", 1))
     field.tap()
     XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5))
-    app.textFields["Other"].tap()
+    app.textFields[label("Other", 1)].tap()
     field.tap()
+    app.typeText("a")
+    XCTAssertEqual(field.label, "Fruit")
+    XCTAssertEqual((field.value as? String)?.lowercased(), "a")
+    app.buttons["Search"].tap()
+    let search = app.textFields[label("Search field")]
+    XCTAssertTrue(search.waitForExistence(timeout: 5), app.debugDescription)
+    search.tap()
+    try escape()
+    XCTAssertTrue(
+      app.staticTexts["Keep searching?"].waitForExistence(timeout: 5), app.debugDescription)
+    try escape()
+    XCTAssertTrue(app.buttons["Search"].waitForExistence(timeout: 5), app.debugDescription)
+    XCTAssertFalse(search.exists)
   }
 
   @MainActor func testCombobox() throws {
-    checkTapOnly()
+    try checkTapOnly()
     let app = XCUIApplication(bundleIdentifier: "PALETTE_ID")
     app.launchArguments = ["--observe-status", "LOG_TOKEN"]
     app.launch()
@@ -92,5 +106,12 @@ final class Observe: XCTestCase {
     XCTAssertTrue(app.textFields[label("Fruit", 1)].waitForExistence(timeout: 5))
     XCTAssertTrue(keyboard.keys.firstMatch.waitForExistence(timeout: 5))
     XCTAssertEqual(field.value as? String, "Plum")
+    XCTAssertTrue(app.staticTexts["Keys 1"].exists, app.debugDescription)
+    app.buttons["Locked"].tap()
+    let locked = app.textFields[label("Locked field")]
+    XCTAssertTrue(locked.waitForExistence(timeout: 5), app.debugDescription)
+    locked.tap()
+    try escape()
+    XCTAssertTrue(app.staticTexts["Keys 2"].exists, app.debugDescription)
   }
 }

@@ -16,15 +16,24 @@ fn combobox_keeps_the_keyboard_and_announces_each_move_once() -> Result<()> {
         "  view:",
         r#"  state removed = false
   state expanded = true
+  state keys = 0
   action paletteKey(key: string, e: KeyboardEvent):
     if key == "Escape" && expanded && !e.isComposing:
       preventDefault()
       expanded = false
+    elif key == "Escape":
+      keys = keys + 1
   action remove:
     removed = true
   view:"#,
     ) + r#"
+      button "Locked" command="show-modal" commandfor="locked"
+      dialog id="locked" aria-label="Locked" closedby="none":
+        column padding=24:
+          input role="combobox" aria-label="Locked field" placeholder="Type" keydown=paletteKey aria-expanded=false
+          text `Keys ${keys}`
       button "Commands" command="show-modal" commandfor="palette"
+      text `Keys ${keys}`
       dialog id="palette" aria-label="Commands":
         column padding=24:
           input role="combobox" aria-label="Command" placeholder="Find command" keydown=paletteKey aria-expanded=expanded aria-controls="commands" aria-activedescendant="save"
@@ -39,17 +48,34 @@ fn combobox_keeps_the_keyboard_and_announces_each_move_once() -> Result<()> {
         r#"aria-controls="options""#,
         r#"aria-controls="commands options""#,
     );
-    // Leave all field delegate features off in the second product.
+    // No keyboard or focus handler selects the hardware key window in this product.
     let tap = r#"component App:
+  state asked = false
+  action confirm:
+    if !asked:
+      preventDefault()
+      asked = true
+  view:
+    column padding=24 gap=12:
+      Choice(name="Fruit", option="Pear")
+      Choice(name="Other", option="Lime")
+      button "Search" command="show-modal" commandfor="search"
+      dialog id="search" aria-label="Search" cancel=confirm:
+        column padding=24:
+          input role="combobox" aria-label="Search field" placeholder="Find" aria-expanded=false
+          if asked:
+            text "Keep searching?"
+          button "Done" command="close" commandfor="search"
+
+component Choice(name: string, option: string):
   state query = ""
   action edit(value: string):
     query = value
   view:
-    column padding=24 gap=16:
-      input value=query input=edit role="combobox" aria-label="Fruit" aria-expanded=true aria-controls="fruits" aria-activedescendant="pear"
+    column:
+      input value=query input=edit role=(query == "" ? "combobox" : "textbox") aria-label=name placeholder=name lang="fr" aria-expanded=true aria-controls="fruits" aria-activedescendant="item"
       column id="fruits" role="listbox" aria-label="Fruits":
-        button "Pear" role="option" id="pear" aria-selected=true tabindex=-1
-      input value=query input=edit aria-label="Other"
+        button option role="option" id="item" aria-selected=true tabindex=-1
 "#;
     let out = tempfile::tempdir().map_err(|e| e.to_string())?;
     let build = |name: &str, app: &str| -> Result<build::Product> {
@@ -92,7 +118,7 @@ fn combobox_keeps_the_keyboard_and_announces_each_move_once() -> Result<()> {
     eprintln!("UIKit announcements {announcements:?}");
     assert_eq!(
         announcements,
-        ["Pear", "Pear", "Apricot", "Apple", "Apricot", "Apple", "Plum", "Save", "Plum"]
+        ["Pear", "Lime", "Pear", "Apricot", "Apple", "Apricot", "Apple", "Plum", "Save", "Plum"]
     );
     Ok(())
 }
