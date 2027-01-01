@@ -26,7 +26,7 @@ const CONTROLS: &str = r##"component App:
         text "Page" width=60 height=40
         button "Clear" press=clear width=80 height=40
         text `Now ${on} ${loud} ${level > 60} ${size} ${name}` width=230 height=40
-      column id="all" pointerdowncapture=hear("around") pointerdown=hear("down") pointerup=hear("up") pointercancel=say("cancel") width=300 height=400:
+      column id="all" pointerdowncapture=hear("around") pointerdown=hear("down") pointerup=hear("up") pointercancel=say("cancel") width=300 height=440:
         input type="checkbox" id="check" aria-label="Check" bind=on width=40 height=40
         input type="checkbox" role="switch" id="loud" aria-label="Loud" bind=loud width=60 height=40
         select id="size" aria-label="Size" bind=size width=100 height=40:
@@ -38,6 +38,7 @@ const CONTROLS: &str = r##"component App:
         input type="date" id="day" aria-label="Day" value="2027-01-01" width=200 height=40
         input type="file" change=picked id="file" aria-label="File" width=200 height=40
         input type="color" id="hue" aria-label="Hue" value="#336699" width=60 height=40
+        input type="time" id="hour" aria-label="Hour" value="10:00" width=200 height=40
         row:
           button "Off" id="off" disabled=true width=100 height=40
           input id="shut" aria-label="Shut" value="" disabled=true width=100 height=40
@@ -46,7 +47,7 @@ const CONTROLS: &str = r##"component App:
 "##;
 
 /// The controls, with the top of each in the page and where it is pressed.
-const PLACES: [(&str, f32, f32); 12] = [
+const PLACES: [(&str, f32, f32); 13] = [
     ("check", 40., 20.),
     ("loud", 80., 20.),
     ("size", 120., 20.),
@@ -56,9 +57,10 @@ const PLACES: [(&str, f32, f32); 12] = [
     ("day", 280., 20.),
     ("file", 320., 20.),
     ("hue", 360., 20.),
-    ("off", 400., 20.),
-    ("shut", 400., 120.),
-    ("go", 400., 220.),
+    ("hour", 400., 20.),
+    ("off", 440., 20.),
+    ("shut", 440., 120.),
+    ("go", 440., 220.),
 ];
 
 fn page(listens: &str) -> exact_plan::Plan {
@@ -96,7 +98,7 @@ async fn press(captures: bool) {
                 hand.shows("Now true true false l Written words").await;
             }
             // Each of these opens a window.
-            "day" | "file" | "hue" => {
+            "day" | "file" | "hue" | "hour" => {
                 let other = || {
                     let all = Window::list_toplevels().into_iter();
                     let all = all.filter_map(|w| w.downcast::<Window>().ok());
@@ -276,4 +278,64 @@ fn seeded_a_press_that_gtk_keeps_from_its_element_has_one_end_in_a_real_window()
     let name =
         "contacts::tests::controls::seeded_a_press_that_gtk_keeps_from_its_element_has_one_end_in_a_real_window";
     in_window(name, contract::compile(ENDS).unwrap(), press_ends());
+}
+
+const TAKEN: &str = r#"component App:
+  state log = ""
+  state moves = 0
+  action say(what: string):
+    log = `${log}${what}; `
+  action follow:
+    moves = moves + 1
+  view:
+    column width=400 height=300:
+      text "Page" width=100 height=40
+      column pointerdowncapture=say("around") pointermove=follow pointerup=say("box up") width=300 height=40:
+        button "Off" disabled=true pointerdown=say("down") pointerup=say("up") pointercancel=say("cancel") width=200 height=40
+      text `Log ${log}.`
+"#;
+
+/// A claim in the capture phase cancels the gestures around it from GTK 4.22 on. Do the same on an
+/// older one.
+fn cancel_around_a_claim(window: &Window) {
+    fn each(widget: &Widget, window: &Window) {
+        for gesture in gestures(widget) {
+            if gesture.name().as_deref() == Some(PRESSES) {
+                let window = window.downgrade();
+                gesture.connect_sequence_state_changed(move |_, _, state| {
+                    let window = window.upgrade().filter(|_| state == Claimed);
+                    for around in window.iter().flat_map(|w| gestures(w.upcast_ref())) {
+                        around.reset();
+                    }
+                });
+            }
+        }
+        let children = std::iter::successors(widget.first_child(), WidgetExt::next_sibling);
+        children.for_each(|child| each(&child, window));
+    }
+    each(window.upcast_ref(), window);
+}
+
+/// The container takes the drag of a press on a disabled button.
+async fn press_taken() {
+    let hand = Hand::opened("Page").await;
+    cancel_around_a_claim(&hand.0);
+    at(&hand, 40., [20., 20.], &["mousedown", "1"]).await;
+    logs(&hand, "around; down; ").await;
+    for x in [40., 60., 80.] {
+        at(&hand, 40., [x, 20.], &[]).await;
+    }
+    glib::timeout_future(std::time::Duration::from_millis(200)).await;
+    logs(&hand, "around; down; ").await;
+    hand.run(&["mouseup", "1"]).await;
+    logs(&hand, "around; down; up; ").await;
+    hand.0.close();
+}
+
+#[test]
+#[ignore = "requires an isolated X11 display with xdotool"]
+fn seeded_a_press_whose_drag_an_element_takes_has_one_end_in_a_real_window() {
+    let name =
+        "contacts::tests::controls::seeded_a_press_whose_drag_an_element_takes_has_one_end_in_a_real_window";
+    in_window(name, contract::compile(TAKEN).unwrap(), press_taken());
 }

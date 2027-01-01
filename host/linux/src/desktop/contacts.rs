@@ -106,20 +106,9 @@ impl Hold {
     /// The text that took the press to select words, or the control that took its own. The gestures of
     /// a text act in the bubble phase, and those of the app, which end the press, in the capture phase.
     fn selecting(&self, widget: &Widget) -> Option<Widget> {
-        use glib::translate::*;
-        let sequence = match &self.holder {
-            Holder::Touch(sequence) => sequence.to_glib_none().0,
-            Holder::Button(_) => std::ptr::null_mut(),
-        };
         let claims = |gesture: &gtk4::Gesture, own: bool| {
-            // SAFETY: Both pointers live for this call. GTK names a mouse by no sequence, which the
-            // binding cannot say.
-            let state: gtk4::EventSequenceState = unsafe {
-                let gesture = gesture.to_glib_none().0;
-                from_glib(gtk4::ffi::gtk_gesture_get_sequence_state(gesture, sequence))
-            };
             (own || gesture.propagation_phase() == gtk4::PropagationPhase::Bubble)
-                && state == Claimed
+                && claimed(gesture, &self.holder)
         };
         let mut widgets = inside(widget, &self.hit).chain([widget.clone()]);
         widgets.find(|w| {
@@ -312,6 +301,22 @@ impl Listener {
             self.tell(edge, hold.contact);
         }
     }
+}
+
+/// Whether a gesture claimed this press.
+fn claimed(gesture: &gtk4::Gesture, holder: &Holder) -> bool {
+    use glib::translate::*;
+    let sequence = match holder {
+        Holder::Touch(sequence) => sequence.to_glib_none().0,
+        Holder::Button(_) => std::ptr::null_mut(),
+    };
+    // SAFETY: Both pointers live for this call. GTK names a mouse by no sequence, which the binding
+    // cannot say.
+    let state: gtk4::EventSequenceState = unsafe {
+        let gesture = gesture.to_glib_none().0;
+        from_glib(gtk4::ffi::gtk_gesture_get_sequence_state(gesture, sequence))
+    };
+    state == Claimed
 }
 
 /// The widgets from the one under the pointer up to an element, without the element.
@@ -542,14 +547,16 @@ pub(super) fn hear_early(
         events.set_propagation_phase(gtk4::PropagationPhase::Capture);
         let pressed = Rc::new(RefCell::<Option<Pressed>>::default());
         // A list or a menu that opens takes the pointer. GTK then cancels the gestures of the window
-        // and sends it no event, also not of the release. The press ends where it began.
+        // and sends it no event, also not of the release. The press ends where it began. From GTK
+        // 4.22 a drag that an element takes cancels them too, and the window still hears the release.
         let gesture = GestureDrag::new();
         gesture.set_propagation_phase(gtk4::PropagationPhase::Capture);
         let (to, ended) = (tx.clone(), pressed.clone());
         gesture.connect_cancel(move |_, _| {
+            let ended = ended.borrow_mut().take_if(|pressed| !pressed.taken());
             if let Some(Pressed {
                 target, contact, ..
-            }) = ended.take()
+            }) = ended
             {
                 let edge = ContactEdge::EarlyCancel;
                 let contact = Contact { edge, ..contact };
@@ -590,6 +597,13 @@ struct Pressed {
 }
 
 impl Pressed {
+    /// Whether an element around it took its drag. That element hears what ends it.
+    fn taken(&self) -> bool {
+        std::iter::successors(self.widget.upgrade(), WidgetExt::parent)
+            .flat_map(|widget| gestures(&widget))
+            .any(|gesture| claimed(&gesture, &self.holder))
+    }
+
     /// The end of the press. The pointer can be outside the window.
     fn lifted(self, root: &Widget, event: &gdk::Event) -> Option<(Target, Contact)> {
         let widget = self.widget.upgrade().filter(|w| w.is_ancestor(root));
