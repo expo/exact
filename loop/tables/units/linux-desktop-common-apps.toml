@@ -6,6 +6,7 @@ readings_ms = [692, 656, 701, 669, 655]
 gate = true
 package = "exact-linux"
 paths = [
+  "modules/schema/src/local/install/global-pointer",
   "contract/reference/docs/recipes/combobox.md",
   "apple/tool/tests/gestures/down-capture",
   "apple/tool/tests/navigation/visit_picker.contract",
