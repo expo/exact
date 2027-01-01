@@ -51,6 +51,10 @@ pub(crate) fn app_stream<'a>(
         .then_some((index, row))
 }
 
+pub(crate) fn missing_stream(name: &str) -> String {
+    format!("No stream resource named {name:?}. Use a resource declared in event_streams or backed by a compiled or local module stream, or the name of the stream that app.ts reads.")
+}
+
 impl Table {
     pub fn prepare_streams(
         &mut self,
@@ -138,7 +142,7 @@ impl Table {
                 (fixture.given, fixture.played) = (true, false);
             }
             None if looped.is_some() => {}
-            None => self.error(format!("No stream resource named {name:?}. Name a resource that reads a stream, or the stream that app.ts reads.")),
+            None => self.error(missing_stream(name)),
         }
     }
 

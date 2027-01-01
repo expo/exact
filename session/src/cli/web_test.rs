@@ -689,7 +689,7 @@ impl Streams {
             let module = source.and_then(|r| plan.module_named(plan.str(r.source)));
             return Err(match module.is_some_and(|m| m.live) {
                 true => Problem::Incomplete(format!("A browser test runs the module that {name:?} reads, so `answer events` cannot replace its stream. Run this case with `exact test` without a host.")),
-                false => Problem::Failed(format!("No stream resource named {name:?}. Name a resource that reads a stream.")),
+                false => Problem::Failed(crate::state::streams::missing_stream(name)),
             });
         }
         if let Some((_, StreamEvent::Error)) = events.last() {

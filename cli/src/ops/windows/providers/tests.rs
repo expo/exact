@@ -124,7 +124,7 @@ fn seeded_a_module_is_checked_where_the_page_never_shows_it() {
     let id = r#""id":"org.exact.one"}"#;
     let hidden = [("app.contract", &*page("Read", false)), (MODULE, READ)];
     let error = compiled(id, &hidden).unwrap_err();
-    assert!(error.contains(LIB), "{error}");
+    assert!(error.contains("modules/meter/windows/app.rs"), "{error}");
 
     let linked = format!(r#"{id},"link":["local/meter"]"#);
     let files = [
