@@ -485,6 +485,11 @@ pub(super) fn project<const MOTION: bool>(
                         hears.then_some((named(id)?, layers::crosses(meta)))
                     })
                     .collect(),
+                looks: path
+                    .clone()
+                    .filter(|id| owners.contains(id) || paint::hover_paints(scene, companion, *id))
+                    .filter_map(named)
+                    .collect(),
             };
             around.hears().then(|| Box::new(around))
         });

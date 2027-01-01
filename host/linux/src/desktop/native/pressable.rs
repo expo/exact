@@ -42,6 +42,10 @@ impl ButtonImpl for PressableData {
     }
 }
 impl WidgetImpl for PressableData {
+    fn contains(&self, x: f64, y: f64) -> bool {
+        self.parent_contains(x, y) || sticks_out(self.obj().upcast_ref(), x, y)
+    }
+
     #[allow(deprecated)]
     fn snapshot(&self, snapshot: &gtk4::Snapshot) {
         let w = self.obj();
@@ -150,6 +154,30 @@ impl Pressable {
     }
 }
 
+/// Whether something in a button is at this place outside it. What a button holds takes no pointer,
+/// so GTK asks only the button.
+fn sticks_out(button: &Widget, x: f64, y: f64) -> bool {
+    fn holds(around: &Widget, at: &gtk4::graphene::Point) -> bool {
+        let children = std::iter::successors(around.first_child(), |w| w.next_sibling());
+        children.filter(|w| w.is_mapped()).any(|child| {
+            let Some(at) = around.compute_point(&child, at) else {
+                return false;
+            };
+            let (x, y) = (at.x(), at.y());
+            let (wide, high) = (child.width() as f32, child.height() as f32);
+            let inside = (0. ..wide).contains(&x) && (0. ..high).contains(&y);
+            inside || child.overflow() == gtk4::Overflow::Visible && holds(&child, &at)
+        })
+    }
+    let content = button.downcast_ref::<Button>().and_then(|b| b.child());
+    let at = gtk4::graphene::Point::new(x as f32, y as f32);
+    button.overflow() == gtk4::Overflow::Visible
+        && content.is_some_and(|content| {
+            let inner = button.compute_point(&content, &at);
+            inner.is_some_and(|at| holds(&content, &at))
+        })
+}
+
 glib::wrapper! {
     /// A button whose face the theme draws.
     struct Themed(ObjectSubclass<ThemedData>)
@@ -172,7 +200,11 @@ impl ObjectSubclass for ThemedData {
 
 active::marked!(ThemedData);
 impl ObjectImpl for ThemedData {}
-impl WidgetImpl for ThemedData {}
+impl WidgetImpl for ThemedData {
+    fn contains(&self, x: f64, y: f64) -> bool {
+        self.parent_contains(x, y) || sticks_out(self.obj().upcast_ref(), x, y)
+    }
+}
 impl ButtonImpl for ThemedData {}
 
 pub(super) fn framed(frame: bool) -> Button {

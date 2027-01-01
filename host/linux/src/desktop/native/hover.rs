@@ -288,6 +288,24 @@ fn class(node: u32) -> String {
     format!("exact-over-{node}")
 }
 
+/// Give `owners` the states of the pointer over a fixed box. It is written in them, and their
+/// widgets do not hold it, so GTK gives them none.
+pub(super) fn share(fixed: &Widget, owners: Vec<Target>) {
+    fixed.connect_state_flags_changed(move |fixed, before| {
+        let pointed = Flags::PRELIGHT | Flags::ACTIVE;
+        let (before, now) = (before & pointed, fixed.state_flags() & pointed);
+        let Some(root) = fixed.root().filter(|_| before != now) else {
+            return;
+        };
+        for owner in &owners {
+            if let Some(owner) = named(root.upcast_ref(), *owner) {
+                owner.set_state_flags(now - before, false);
+                owner.unset_state_flags(before - now);
+            }
+        }
+    });
+}
+
 /// The class of a widget that took the focus after a key.
 const KEYED: &str = "exact-keyed";
 const KEYED_SELECTOR: &str = ".exact-keyed";
