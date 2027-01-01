@@ -50,7 +50,7 @@ pub fn mac_manifest(
     // Only grants and linked features can differ. The envelope checks both as subsets.
     let mut build = mac_build(&resources.join("delivery.json"))?;
     let v = build.schema_version;
-    let manifest = BundleManifest {
+    let mut manifest = BundleManifest {
         target: build.target.clone(),
         runtime_abi: build.runtime_abi,
         plan_format: build.plan_format,
@@ -67,6 +67,20 @@ pub fn mac_manifest(
         assets: serde_json::from_slice(&input(&resources.join("delivery-assets.json"))?)?,
         plan_requirements: None,
     };
+    validated_blobs(&manifest.assets)?;
+    let picture =
+        |name: &str| name.starts_with("assets/") || name.starts_with("ExactImages/assets/");
+    if let Some(name) = manifest.assets.keys().find(|name| picture(name)) {
+        if !installed.linked_capabilities.contains(MAC_PICTURES)
+            || !manifest.linked_capabilities.contains(MAC_PICTURES)
+        {
+            return Err(invalid(format!(
+                "The update brings {name}. Ship a Mac build with {MAC_PICTURES}."
+            )));
+        }
+    } else {
+        manifest.linked_capabilities.remove(MAC_PICTURES);
+    }
     if let Err(error) = check_envelope(&manifest, &configuration(installed).envelope) {
         if !matches!(&error, Error::Envelope(reason) if reason.starts_with("capability ")) {
             return Err(error);
@@ -108,7 +122,7 @@ pub fn mac_manifest(
     }
     check_files(installed, &manifest)?;
     for (name, blob) in &manifest.assets {
-        if !matches!(name.as_str(), "plan.bin" | VECTORS | "app.ibc") {
+        if !matches!(name.as_str(), "plan.bin" | VECTORS | "app.ibc") && !picture(name) {
             return Err(invalid(format!("unexpected Mac update asset {name}")));
         }
         verify_blob(open_input(&resources.join(name))?, *blob)?;

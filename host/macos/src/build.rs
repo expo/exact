@@ -1217,7 +1217,7 @@ fn build_compiled(
     )?;
     apple_tool!("write Mac update manifest" =>
         delivery::record(&resources_dir, delivery_json.as_deref(), "plan.bin",
-            &compiled.plan_bytes, ibc.as_deref(), None));
+            &compiled.plan_bytes, ibc.as_deref(), None, is_update.then_some(plan)));
     if let Some(bytes) = &ibc {
         fs::write(resources_dir.join("app.ibc"), bytes).map_err(|e| e.to_string())?;
     }

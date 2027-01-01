@@ -229,21 +229,64 @@ pub fn uses_images(plan: &exact_plan::Plan) -> bool {
         || exact_core_plan::native_tables::video_poster(plan)
 }
 
-/// Closed sources select their own files. Only an open source needs a format check.
-#[derive(Default)]
-pub(super) struct PagePictures {
-    names: std::collections::BTreeSet<String>,
-    computed: bool,
+pub fn uses_release_pictures(plan: &exact_plan::Plan) -> bool {
+    page_pictures(plan).needed()
 }
 
-pub(super) fn page_pictures(plan: &exact_plan::Plan) -> PagePictures {
-    use exact_schema::PropId;
-    let mut pictures = PagePictures::default();
-    for binding in plan.bindings.iter() {
-        if binding.is_prop(PropId::AtomFaces) {
-            pictures.computed = true;
+pub(super) use exact_delivery::prepare::IOS_PICTURES as PICTURES;
+const READERS: [(&str, fn(&exact_plan::Plan) -> Pictures); 2] = [
+    (PICTURES, page_pictures),
+    (exact_delivery::prepare::IOS_RELEASE_ICONS, icon_pictures),
+];
+
+pub(super) fn picture_readers(
+    plan: &exact_plan::Plan,
+    include: bool,
+) -> impl Iterator<Item = String> + '_ {
+    READERS
+        .into_iter()
+        .filter_map(move |(name, sources)| (include && sources(plan).needed()).then(|| name.into()))
+}
+
+pub fn check_pictures(
+    plan: &exact_plan::Plan,
+    manifest: &exact_delivery::BundleManifest,
+    prefix: &exact_delivery::prepare::AssetPrefix<'_>,
+) -> std::result::Result<(), String> {
+    use exact_delivery::prepare::{MAC_PICTURES, MAC_TARGET};
+    let mac = [(
+        MAC_PICTURES,
+        page_pictures as fn(&exact_plan::Plan) -> Pictures,
+    )];
+    let (host, readers) = if manifest.target == MAC_TARGET {
+        ("Mac", mac.as_slice())
+    } else {
+        ("iOS", READERS.as_slice())
+    };
+    for &(cap, sources) in readers {
+        if !manifest.linked_capabilities.contains(cap) {
+            if let Some(name) = sources(plan).supplied(manifest, prefix)? {
+                return Err(format!("The update brings {name}. Both the installed {host} build and the update need {cap}. Ship a build with the release picture reader."));
+            }
         }
-        if ![
+    }
+    Ok(())
+}
+
+/// Closed sources select their own files. Only an open source needs a format check.
+#[derive(Default)]
+struct Pictures {
+    names: std::collections::BTreeSet<String>,
+    computed: bool,
+    computed_tab: bool,
+}
+
+fn page_pictures(plan: &exact_plan::Plan) -> Pictures {
+    use exact_schema::PropId;
+    let mut pictures = Pictures::default();
+    pictures.computed = !contract::closed_atom_icons(plan, |s| pictures.add(s));
+    for binding in plan.bindings.iter() {
+        if [
             PropId::ImageSource,
             PropId::ImagePlaceholder,
             PropId::Poster,
@@ -251,50 +294,125 @@ pub(super) fn page_pictures(plan: &exact_plan::Plan) -> PagePictures {
         .iter()
         .any(|&id| binding.is_prop(id))
         {
-            continue;
+            let closed = exact_core_plan::closed_string_words(plan, &binding, |s| pictures.add(s));
+            pictures.computed |= !closed;
         }
-        let closed = exact_core_plan::closed_string_words(plan, &binding, |source| {
-            let path = source
-                .split('/')
-                .filter(|part| !matches!(*part, "" | "."))
-                .collect::<Vec<_>>()
-                .join("/");
-            if !path.starts_with("assets/") || path.split('/').any(|part| part == "..") {
-                return;
-            }
-            if path.to_ascii_lowercase().ends_with(".svg") {
-                for suffix in [".3x.png", ".png"] {
-                    pictures.names.insert(format!("ExactImages/{path}{suffix}"));
-                }
-            }
-            pictures.names.insert(path);
-        });
-        pictures.computed |= !closed;
     }
     pictures
 }
 
-impl PagePictures {
-    pub(super) fn needed(&self) -> bool {
-        self.computed || !self.names.is_empty()
+fn icon_pictures(plan: &exact_plan::Plan) -> Pictures {
+    use exact_core_plan::native_tables::bundled_tab_icon;
+    let mut pictures = Pictures::default();
+    selection::visit_picture_icons(plan, true, |binding, tab| {
+        let closed = exact_core_plan::closed_string_words(plan, &binding, |s| {
+            if !tab || bundled_tab_icon(s) {
+                pictures.add(s);
+            }
+        });
+        if tab {
+            pictures.computed_tab |= !closed;
+        } else {
+            pictures.computed |= !closed;
+        }
+    });
+    pictures
+}
+
+impl Pictures {
+    fn add(&mut self, source: &str) {
+        let path = source
+            .split('/')
+            .filter(|part| !matches!(*part, "" | "."))
+            .collect::<Vec<_>>()
+            .join("/");
+        if !path.starts_with("assets/") || path.split('/').any(|part| part == "..") {
+            return;
+        }
+        if path.to_ascii_lowercase().ends_with(".svg") {
+            for suffix in [".3x.png", ".png"] {
+                self.names.insert(format!("ExactImages/{path}{suffix}"));
+            }
+        }
+        self.names.insert(path);
     }
 
-    pub(super) fn supplied<'a>(
+    fn needed(&self) -> bool {
+        self.computed || self.computed_tab || !self.names.is_empty()
+    }
+
+    fn selects<E>(
+        &self,
+        name: &str,
+        prefix: impl FnOnce() -> std::result::Result<Vec<u8>, E>,
+    ) -> std::result::Result<bool, E> {
+        Ok(self.names.contains(name)
+            || self.computed_tab && exact_core_plan::native_tables::bundled_tab_icon(name)
+            || self.computed
+                && (picture_name(name) || name.starts_with("assets/") && picture_bytes(&prefix()?)))
+    }
+
+    fn supplied<'a>(
         &self,
         manifest: &'a exact_delivery::BundleManifest,
         prefix: &exact_delivery::prepare::AssetPrefix<'_>,
     ) -> std::result::Result<Option<&'a str>, String> {
         for (name, blob) in &manifest.assets {
-            if self.names.contains(name)
-                || self.computed
-                    && (picture_name(name)
-                        || name.starts_with("assets/") && picture_bytes(&prefix(*blob)?))
-            {
+            if self.selects(name, || prefix(*blob))? {
                 return Ok(Some(name));
             }
         }
         Ok(None)
     }
+}
+
+/// The Mac publisher signs the files in the staged app, after host exclusions
+/// and SVG baking. A computed source can select a file without a suffix.
+pub(super) fn record_pictures(
+    bundle: &Path,
+    plan: &exact_plan::Plan,
+    files: &mut BTreeMap<String, exact_delivery::Blob>,
+) -> Result<()> {
+    use sha2::{Digest, Sha256};
+    use std::io::Read;
+    let pictures = page_pictures(plan);
+    if !pictures.needed() {
+        return Ok(());
+    }
+    let mut folders = vec![bundle.join("assets"), bundle.join("ExactImages/assets")];
+    while let Some(dir) = folders.pop() {
+        if !dir.try_exists()? {
+            continue;
+        }
+        for entry in fs::read_dir(&dir)? {
+            let entry = entry?;
+            let kind = entry.file_type()?;
+            let path = entry.path();
+            if kind.is_dir() {
+                folders.push(path);
+                continue;
+            }
+            let name = path
+                .strip_prefix(bundle)
+                .unwrap()
+                .to_str()
+                .ok_or("Picture name is not UTF-8")?;
+            let prefix = || -> std::io::Result<Vec<u8>> {
+                let mut bytes = Vec::new();
+                fs::File::open(&path)?.take(32).read_to_end(&mut bytes)?;
+                Ok(bytes)
+            };
+            if !kind.is_file() || !pictures.selects(name, prefix)? {
+                continue;
+            }
+            let mut file = fs::File::open(&path)?;
+            let mut digest = Sha256::new();
+            let bytes = std::io::copy(&mut file, &mut digest)?;
+            let sha256 = digest.finalize().into();
+            files.insert(name.into(), exact_delivery::Blob { bytes, sha256 });
+        }
+    }
+    Ok(())
 }
 
 fn picture_bytes(bytes: &[u8]) -> bool {
@@ -472,7 +590,7 @@ impl swift_hooks::SwiftHooks {
     }
 
     pub(super) fn select_image_readers(&mut self, plan: &exact_plan::Plan, reloadable: bool) {
-        self.release_pictures = self.images && page_pictures(plan).needed();
+        self.release_pictures = self.images && uses_release_pictures(plan);
         self.image_data = self.images && (reloadable || uses_image_data(plan));
         self.image_fade = self.images && (reloadable || exact_core_plan::image_fade(plan));
         self.image_cache_only =

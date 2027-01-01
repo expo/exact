@@ -170,6 +170,8 @@ fn swift_delivery_host_streams_bounded_update_refuses_redirects_and_rolls_back()
         .args(["-import-objc-header", &s(&header)])
         .args(["-module-cache-path", &s(&cache), "-o", &s(&library)])
         .args([s(&swift_host), s(&harness)])
+        .arg(manifest.join("../scene/MenuPicture.swift"))
+        .arg(manifest.join("../image-pipeline/ImagePixels.swift"))
         .output()
         .expect("xcrun swiftc runs");
     assert!(
@@ -507,8 +509,10 @@ public func exactSwiftVerifyDelivery(
   let loader = mounted.imageLoader
   guard let read = releasePictureReader(loader, "./assets/mark.png"),
     (try? read()?.0) == Data("swift-v2".utf8) else { return -90 }
+  guard let icon = menuPicture(mounted, "assets/icon.png", pixels: 32),
+    icon.width == 32, icon.height == 8 else { return -97 }
   guard releasePictureReader(loader, "assets/../app.plan") == nil,
-    let relative = try? releasePictureReader(loader, "assets/./mark.png")?(),
+    let relative = try? releasePictureReader(loader, ".//assets/./mark.png")?(),
     relative.0 == Data("swift-v2".utf8),
     let big = try? releasePictureReader(loader, "./assets//star.svg")?(),
     big.0 == Data("three".utf8), big.1 == 3,
@@ -599,7 +603,9 @@ public func exactSwiftVerifyDelivery(
       let picture = releasePictureReader(page.imageLoader, "assets/mark.png") else { return -92 }
     do {
       let file = try picture()
-      guard file?.0 == (reason == "rollback" ? nil : Data("swift-v4".utf8)) else { return -93 }
+      let icon = try releaseIcon(page, "assets/mark.png")
+      guard file?.0 == (reason == "rollback" ? nil : Data("swift-v4".utf8)),
+        icon == file?.0 else { return -93 }
     } catch { return -94 }
     var demotions: [Data] = []
     release.onDemoted = { demotions.append($0) }
@@ -608,6 +614,7 @@ public func exactSwiftVerifyDelivery(
     else { return -56 }
     let result = try? release.reportUnhealthy(reason, nowMs: 300)
     do { _ = try picture(); return -95 } catch {}
+    do { _ = try releaseIcon(page, "assets/mark.png"); return -98 } catch {}
     if reason == "rollback" {
       guard let result, !result.isEmpty, demotions == [result] else { return -57 }
     } else {

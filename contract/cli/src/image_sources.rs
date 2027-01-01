@@ -34,7 +34,11 @@ pub fn needs_network_source(plan: &Plan) -> bool {
     })
 }
 
-fn uses_source(plan: &Plan, include_media: bool, matches: fn(&str, Part) -> bool) -> bool {
+fn uses_source(
+    plan: &Plan,
+    include_media: bool,
+    mut matches: impl FnMut(&str, Part) -> bool,
+) -> bool {
     plan.bindings.iter().enumerate().any(|(index, b)| {
         let faces = b.is_prop(PropId::AtomFaces);
         let image = [
@@ -52,16 +56,44 @@ fn uses_source(plan: &Plan, include_media: bool, matches: fn(&str, Part) -> bool
         if !faces && closed_string_words(plan, &b, |s| found |= matches(s, Part::Source)) {
             return found;
         }
-        let holds = |n: &exact_plan::NodesRow| n.bindings.iter().any(|b| b.0 as usize == index);
-        let arm = plan.nodes.iter().find(holds).and_then(|n| n.arm);
         let part = if faces { Part::Faces } else { Part::Source };
-        let mut sources = Sources {
-            plan,
-            matches,
-            seen: BTreeSet::new(),
-        };
-        sources.can_match(b.expr, arm, part)
+        binding_matches(plan, index, b.expr, part, &mut matches)
     })
+}
+
+/// Visit the icon strings of inline atoms. Return false when a record or an icon
+/// can come from an open expression. Labels and other fields never name pictures.
+pub fn closed_atom_icons(plan: &Plan, mut word: impl FnMut(&str)) -> bool {
+    let mut closed = true;
+    for (index, b) in plan.bindings.iter().enumerate() {
+        if b.is_prop(PropId::AtomFaces) {
+            closed &= !binding_matches(plan, index, b.expr, Part::Faces, &mut |s, part| {
+                if part == Part::Start {
+                    return true;
+                }
+                word(s);
+                false
+            });
+        }
+    }
+    closed
+}
+
+fn binding_matches(
+    plan: &Plan,
+    index: usize,
+    code: Code,
+    part: Part,
+    matches: &mut dyn FnMut(&str, Part) -> bool,
+) -> bool {
+    let holds = |n: &exact_plan::NodesRow| n.bindings.iter().any(|b| b.0 as usize == index);
+    let arm = plan.nodes.iter().find(holds).and_then(|n| n.arm);
+    Sources {
+        plan,
+        matches,
+        seen: BTreeSet::new(),
+    }
+    .can_match(code, arm, part)
 }
 
 /// A host skips the spaces before a URL and ignores the case of its header.
@@ -113,7 +145,7 @@ enum Start {
 /// URL: `assets/${id}.png` never is one, and `${folder}/a.png` can be.
 struct Sources<'a> {
     plan: &'a Plan,
-    matches: fn(&str, Part) -> bool,
+    matches: &'a mut dyn FnMut(&str, Part) -> bool,
     seen: BTreeSet<(u32, u32, Option<ArmsId>, Part)>,
 }
 

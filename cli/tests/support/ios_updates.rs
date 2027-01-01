@@ -559,3 +559,36 @@ fn a_computed_picture_checks_the_candidate_bytes_when_the_name_has_no_extension(
         }
     }
 }
+
+#[test]
+fn an_older_binary_names_the_picture_it_cannot_replace() {
+    let (f, bootstrap) = ios_fixture();
+    let plan = contract::compile("component App:\n  view:\n    image \".//assets/mark.png\"\n")
+        .unwrap()
+        .encode();
+    let prior = [("evolution.json", STATE), ("hello.plan", plan.as_slice())];
+    let next = [
+        prior[0],
+        prior[1],
+        ("assets/another.png", b"unrelated".as_slice()),
+        ("assets/mark.png", b"blue".as_slice()),
+    ];
+    let mut pair = signed(&f, &bootstrap, &prior, &next);
+    let (_, candidate) = pair
+        .files
+        .iter_mut()
+        .find(|(name, _)| name == "next/manifest.json")
+        .unwrap();
+    let mut manifest: exact_delivery::BundleManifest = serde_json::from_slice(candidate).unwrap();
+    manifest
+        .linked_capabilities
+        .insert("host.ios.v1.pictures".into());
+    *candidate = serde_json::to_vec(&manifest).unwrap();
+    let out = check(&pair, None);
+    let reason = &out.findings[0].message;
+    assert!(
+        reason.contains("assets/mark.png") && reason.contains("host.ios.v1.pictures"),
+        "{reason}"
+    );
+    assert!(!reason.contains("another.png"), "{reason}");
+}

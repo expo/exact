@@ -200,8 +200,11 @@ fn plan_needs(
     prefix: &exact_delivery::prepare::AssetPrefix<'_>,
 ) -> Result<(), String> {
     if manifest.target == "macos-arm64" {
-        if let (Some(prior), Some(plan)) = (read_plan(prior)?, read_plan(plan)?) {
-            if prior.declared_defaults().is_empty() && !plan.declared_defaults().is_empty() {
+        if let Some(plan) = read_plan(plan)? {
+            exact_apple_tool::build::images::check_pictures(&plan, manifest, prefix)?;
+            if read_plan(prior)?.is_some_and(|p| p.declared_defaults().is_empty())
+                && !plan.declared_defaults().is_empty()
+            {
                 return Err("The first field default needs a new Mac build. Ship a new build before this update.".into());
             }
         }

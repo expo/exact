@@ -1,8 +1,7 @@
 use super::*;
+use images::PICTURES;
 
-#[test]
-fn an_ios_update_needs_the_menu_picture_reader() {
-    let source = r#"component App:
+const MENU: &str = r#"component App:
   state picked = false
   action pick:
     picked = true
@@ -15,6 +14,10 @@ fn an_ios_update_needs_the_menu_picture_reader() {
           image "symbol:star" alt=""
           text "Choose"
 "#;
+
+#[test]
+fn an_ios_update_needs_the_menu_picture_reader() {
+    let source = MENU;
     let (before, installed) = drawing(source);
     let (after, update) = drawing(&source.replace("symbol:star", "assets/mark.png"));
     let needs = &update.linked_capabilities;
@@ -24,6 +27,67 @@ fn an_ios_update_needs_the_menu_picture_reader() {
     assert!(reason.contains("menu pictures"), "{reason}");
     check_ios_update(Some(&before), &after, &update).unwrap();
     assert_eq!(stage(needs, &after, needs.clone()), "staged");
+}
+
+#[test]
+fn signed_pictures_in_native_icons_need_more_than_the_page_reader() {
+    let menu = MENU
+        .replace("assets/mark.png", "assets/page.png")
+        .replace("symbol:star", "assets/mark.png");
+    let tabs = include_str!("../../tests/test_identifiers/app.contract")
+        .replace("symbol:layers", "assets/mark.png");
+    for source in [&menu, &tabs] {
+        let (plan, mut update) = drawing(source);
+        let cap = "host.ios.v1.release_icons";
+        let current = update.linked_capabilities.clone();
+        update.linked_capabilities.remove(cap);
+        assert!(update.linked_capabilities.contains(PICTURES));
+        update
+            .assets
+            .insert("assets/page.png".into(), blob(b"page"));
+        check_ios_update(Some(&plan), &plan, &update).unwrap();
+        update
+            .assets
+            .insert("assets/mark.png".into(), blob(b"blue"));
+        let why = check_ios_update(Some(&plan), &plan, &update).unwrap_err();
+        assert!(
+            why.contains("assets/mark.png") && why.contains(cap),
+            "{why}"
+        );
+        assert!(current.contains(cap));
+        update.linked_capabilities = current;
+        check_ios_update(Some(&plan), &plan, &update).unwrap();
+    }
+}
+
+#[test]
+fn signed_pictures_follow_only_the_icons_in_atom_faces() {
+    for (icon, needs, other) in [
+        (r#""symbol:star""#, false, false),
+        (r#""assets/mark.png""#, true, false),
+        ("name", true, true),
+    ] {
+        let (plan, mut update) = drawing(&format!(
+            r#"atom user link="user:"
+component App:
+  state name = ""
+  derive faces = [AtomFace(source="[1](user:1)", label=name, icon={icon}, title="", color="", backgroundColor="", direction="", ariaLabel="")]
+  action edit(v: string):
+    name = v
+  view:
+    column:
+      input value=name input=edit aria-label="Icon"
+      text "[1](user:1)" markup="markdown" atoms="user" atomFaces=faces
+"#
+        ));
+        assert_eq!(update.linked_capabilities.remove(PICTURES), needs, "{icon}");
+        for (file, refused) in [("assets/other.png", other), ("assets/mark.png", needs)] {
+            update.assets.insert(file.into(), blob(b"image"));
+            let result = check_ios_update(Some(&plan), &plan, &update);
+            assert_eq!(result.is_err(), refused, "{icon}: {file} {result:?}");
+            update.assets.remove(file);
+        }
+    }
 }
 
 #[test]
@@ -335,7 +399,7 @@ fn signed_pictures_need_a_reader_and_keep_their_vectors() {
         r#"component App:
   view:
     column:
-      image "./assets/mark.png" alt=""
+      image ".//assets/mark.png" alt=""
       image "./assets//icon.svg" alt=""
       image "assets/./cover" alt=""
       svg width=24 height=24 viewBox="0 0 24 24":

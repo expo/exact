@@ -1,6 +1,8 @@
 import ObjectiveC
 import UIKit
 
+@inline(__always) private func releaseIcon(_: some AnyObject, _: String) throws -> Data? { nil }
+
 @inline(__always) private func nativeViewsShown(_: some UIView) {}
 
 @MainActor func makeTabSlot(_: some UIView) -> UIViewController { UIViewController() }
@@ -994,17 +996,17 @@ final class TabBarHost: NSObject, UITabBarControllerDelegate, UINavigationContro
         return session.symbolImage(source, points: points)
       }
       guard !source.split(separator: "/").contains(".."),
-        let image = UIImage(named: source, in: .main, compatibleWith: traits),
+        let image = try? releaseIcon(session as AnyObject, source).map(UIImage.init(data:))
+          ?? UIImage(named: source, in: .main, compatibleWith: traits),
         image.size.width > 0, image.size.height > 0
       else { return nil }
       let fit = points / max(image.size.width, image.size.height)
       let size = CGSize(
         width: (image.size.width * fit).rounded(), height: (image.size.height * fit).rounded())
       guard size.width > 0, size.height > 0 else { return nil }
-      let drawn = UIGraphicsImageRenderer(size: size).image { _ in
+      return UIGraphicsImageRenderer(size: size).image { _ in
         image.draw(in: CGRect(origin: .zero, size: size))
-      }
-      return drawn.withRenderingMode(.alwaysTemplate)
+      }.withRenderingMode(.alwaysTemplate)
     }
     updating = true
     defer { updating = false }

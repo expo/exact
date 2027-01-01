@@ -18,6 +18,10 @@ use std::time::{SystemTime, UNIX_EPOCH};
 mod roots;
 pub use roots::RootList;
 
+pub const IOS_PICTURES: &str = "host.ios.v1.pictures";
+pub const IOS_RELEASE_ICONS: &str = "host.ios.v1.release_icons";
+pub const MAC_PICTURES: &str = "host.macos.v1.release_pictures";
+
 mod macos;
 pub use macos::{
     mac_build, mac_embedded_plan, mac_manifest, mac_saved_states, publish_mac, MAC_TARGET,
@@ -508,8 +512,23 @@ pub fn compare_with(
         root = held_root(&current)?;
         (Some(release), manifest)
     } else {
-        let m: BundleManifest = serde_json::from_slice(manifest_bytes)?;
-        check_envelope(&m, &config.envelope)?;
+        let mut m: BundleManifest = serde_json::from_slice(manifest_bytes)?;
+        if let Err(error) = check_envelope(&m, &config.envelope) {
+            // The candidate build can list a picture reader the installed app lacks.
+            // Ask the plan which file needs it, without admitting the altered list.
+            if matches!(&error, Error::Envelope(why) if why.starts_with("capability ")) {
+                let mut missing = false;
+                for cap in [IOS_PICTURES, IOS_RELEASE_ICONS, MAC_PICTURES] {
+                    if !app.linked_capabilities.contains(cap) {
+                        missing |= m.linked_capabilities.remove(cap);
+                    }
+                }
+                if missing {
+                    check_plan_needs((&source, &old), (&blobs(candidate)?, &m), needs, None, None)?;
+                }
+            }
+            return Err(error);
+        }
         (None, m)
     };
     let src = blobs(candidate)?;
