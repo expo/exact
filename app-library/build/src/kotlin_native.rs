@@ -79,8 +79,7 @@ fn kn_install_help() -> String {
     format!(
         "Install Kotlin/Native {REQUIRED_KOTLIN_NATIVE_VERSION} from \
          https://github.com/JetBrains/kotlin/releases/tag/v{REQUIRED_KOTLIN_NATIVE_VERSION} \
-         ({archive}, SHA-256 {sha} on {host}), unpack it into a local \
-         tools directory (for example ~/projects/app-code-tools/kotlin-native-{REQUIRED_KOTLIN_NATIVE_VERSION}), \
+         ({archive}, SHA-256 {sha} on {host}), unpack it, \
          and set EXACT_KOTLIN_NATIVE_HOME to the unpacked directory."
     )
 }
