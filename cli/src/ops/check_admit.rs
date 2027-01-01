@@ -283,6 +283,9 @@ pub(super) fn linux_findings(
             if key == "command.openURL" {
                 return Some(format!("{} {}", remove(), linux::OPEN_REPAIR));
             }
+            if key == "command.openURL.reply" {
+                return Some(linux::OPEN_REPLY_REPAIR.into());
+            }
             if key == DROP_ACCEPT {
                 return Some(linux::DROP_REPAIR.into());
             }

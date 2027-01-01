@@ -6,6 +6,32 @@ import {heading, press, prose, publishedPages, requested, rows, sections} from '
 
 const {publish, published} = publishedPages();
 
+const visitFields = '${top(nav).tab} ${top(nav).id} ${depth(nav)}';
+const savedPost = '/posts/one?_context=%2Fsaved';
+for (const [mode, render, read, saved, home] of [
+  ['with the URL', '', visitFields + ' ${top(nav).url}', 'saved 2 2 ' + savedPost, 'home 3 3 /posts/one'],
+  ['without the URL', '', visitFields, 'saved 2 2', 'home 3 3'],
+  ['built ahead', ' render=build', '${top(nav).tab}', 'saved', 'home'],
+  ['from the router', '', '${nav.tab}', 'saved', 'home'],
+]) {
+  published(`a page without navigation reads the tab named by its address, ${mode}`,
+    'address-tab-' + mode, `routes nav:
+  tab home "/":
+    posts "/posts":
+      post "/posts/one"${render}
+  tab saved "/saved"
+  notfound render=build
+component App:
+  view:
+    text \`${read}\` testId="visit"
+`, savedPost, async page => {
+    const visit = () => page.getByTestId('visit').textContent();
+    expect(await visit()).toBe(saved);
+    await page.goto(new URL('/posts/one', page.url()).href);
+    expect(await visit()).toBe(home);
+  });
+}
+
 // Each page is built once for its path, and its address chooses another arm of an `if`.
 const arms = declared => `routes nav:
   home "/"

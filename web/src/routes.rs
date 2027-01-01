@@ -597,7 +597,15 @@ pub(crate) fn varies(plan: &Plan, sample: &str) -> bool {
         || sample.contains("__exact_")
         || !plan.query_params.is_empty()
         || crate::url_inputs::needed(plan)
+        || shows_context(plan, sample)
 }
+
+pub(crate) fn shows_context(plan: &Plan, url: &str) -> bool {
+    reached(plan).shows_stack()
+        && tab_contexts(plan)
+        && plan.route_pattern(url).is_some_and(|i| !plan.routes[i].tab)
+}
+
 fn only_router(plan: &Plan) -> bool {
     plan.resources.is_empty()
         && plan.mutations.is_empty()
@@ -788,6 +796,7 @@ pub(crate) fn script(plan: &Plan, page: &mut Page, census: &mut Census) -> Resul
             "reserved",
             reads_depth && plan.facts.route_options.reserve_literals,
         ),
+        ("tab-contexts", page_contexts(plan)),
         ("peers", has_peers(plan)),
         ("depth", reads_depth),
         ("tabs", expanded(plan)),
@@ -1065,6 +1074,10 @@ pub(crate) fn defers_until_stamp(plan: &Plan, data_module: bool) -> bool {
 /// Whether the router keeps more than one stack, so that one can be left.
 pub(crate) fn tab_contexts(plan: &Plan) -> bool {
     plan.routes.iter().filter(|r| !r.notfound && r.tab).count() >= 2
+}
+
+fn page_contexts(plan: &Plan) -> bool {
+    tab_contexts(plan) && plan.routes.iter().any(|r| !r.notfound && !r.tab)
 }
 
 pub(crate) fn peer_tab(row: &RoutesRow) -> Option<usize> {

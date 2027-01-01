@@ -692,6 +692,11 @@ pub(crate) fn prove(
             why: "translated text",
         });
     }
+    if crate::routes::shows_context(plan, url) {
+        return Proof::Refused(Reason::Unproved {
+            why: "the address can open this page over another tab",
+        });
+    }
     Proof::Static
 }
 
