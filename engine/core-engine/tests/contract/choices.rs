@@ -187,8 +187,15 @@ fn virtual_choices_use_logical_order() {
                 Verdict::Queued
             );
             assert_eq!(engine.run(), Verdict::Accepted);
-            present(&mut engine, &mut scene);
-            let commands = engine.take_acknowledged_host_commands(receipt(scene.header));
+            let commands = if let Some(revision) = engine.take_revision().unwrap() {
+                scene.apply(&revision).unwrap();
+                let shown = receipt(scene.header);
+                assert_eq!(engine.acknowledge(shown), Verdict::Accepted);
+                engine.take_acknowledged_host_commands(shown)
+            } else {
+                // A page key can land on a row that is already in view.
+                engine.take_host_commands()
+            };
             let [HostCommand::Reveal(id, _), HostCommand::Focus(next)] = commands.as_slice() else {
                 panic!("{role} {key}: {commands:?}")
             };

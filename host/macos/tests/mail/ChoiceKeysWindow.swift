@@ -110,6 +110,7 @@ extension ExactMacAppDelegate {
     }
     focus("row0")
     for (chars, code, expected) in [
+      ("\u{f72d}", 121, "row2"), ("\u{f72c}", 116, "row0"),
       ("\u{f72b}", 119, "row498"), ("\u{f729}", 115, "row0"), ("z", 6, "row401"),
     ] {
       window.sendEvent(event(chars, UInt16(code)))
