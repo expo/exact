@@ -1,7 +1,8 @@
+use super::popover_ids::id_pattern_with_budget;
 use super::*;
 use exact_plan::asm::Asm;
 use exact_plan::builder::PlanBuilder;
-use exact_plan::{BindingKind, TypeKind, Value};
+use exact_plan::{BindingKind, Stdlib, TypeKind, Value};
 
 fn binding_for(build: impl FnOnce(&mut PlanBuilder, &mut Asm)) -> (Plan, BindingsRow) {
     let mut builder = PlanBuilder::new(0, 0);
