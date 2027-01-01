@@ -817,3 +817,126 @@ fn a_scalar_route_checks_arguments_in_one_place() {
     assert!(text.contains("function routeGates("));
     assert!(!text.contains("function gates("));
 }
+
+#[test]
+fn a_private_server_belongs_to_one_publication_and_can_only_narrow_its_sources() {
+    use sha2::{Digest, Sha256};
+    use std::fs;
+    let source = edit(&[("render=build", "render=cached")]);
+    let app = app_of(MANIFEST, &source, &[("app.ts", APP)]);
+    let temp = tempfile::tempdir().unwrap();
+    let build = |out: &str| crate::Build {
+        app: app.path().into(),
+        out: temp.path().join(out),
+        development: false,
+        fragment: None,
+    };
+    let site = build("dist");
+    let ordinary = crate::build_unmeasured(&build("ordinary"));
+    let built = build_public(&site, None, &["lookup"]);
+    assert_eq!(built.exit_code, 0, "{:?}", built.findings);
+    assert_eq!(ordinary.result["files"], built.result["files"]);
+    for file in &built.artifacts {
+        let path = Path::new(&file.path);
+        let relative = path.strip_prefix(&site.out).unwrap();
+        assert_eq!(
+            fs::read(path).unwrap(),
+            fs::read(build("ordinary").out.join(relative)).unwrap()
+        );
+    }
+    let archive = &built.result["request_server"];
+    let file = Path::new(archive["path"].as_str().unwrap());
+    let pin = archive["sha256"].as_str().unwrap();
+    let load = |names: &[&str]| load_public(&site.out, file, pin, names);
+    let server = load(&["lookup"]).unwrap();
+    seven(&server);
+    assert!(render_public(&server, "/", LIMITS, no_get, |_| panic!()).is_none());
+    let private = ask(&load(&[]).unwrap(), LIMITS, |_| {
+        panic!("lookup was withdrawn")
+    });
+    assert!(private.left_out.contains("item"));
+    assert!(load(&["lookup", "price"])
+        .err()
+        .unwrap()
+        .contains("did not allow price"));
+
+    let original = fs::read(file).unwrap();
+    let mut edited: Json = serde_json::from_slice(&original).unwrap();
+    edited["public"] = json!(["lookup", "price"]);
+    fs::write(file, edited.to_string()).unwrap();
+    assert!(load(&["lookup", "price"])
+        .err()
+        .unwrap()
+        .contains("changed"));
+    // Even an independently pinned file must pass the same eligibility checks as preparation.
+    let edited_pin = format!("{:x}", Sha256::digest(edited.to_string()));
+    let why = load_public(&site.out, file, &edited_pin, &["price"])
+        .err()
+        .unwrap();
+    assert!(why.contains("No resource reads"), "{why}");
+    edited["version"] = json!("other");
+    let bytes = edited.to_string();
+    fs::write(file, &bytes).unwrap();
+    let other = format!("{:x}", Sha256::digest(&bytes));
+    let version = load_public(&site.out, file, &other, &[]).err().unwrap();
+    assert!(version.contains("version"), "{version}");
+    fs::write(file, original).unwrap();
+
+    fs::write(
+        app.path().join("app.contract"),
+        source.replace("All details", "All items"),
+    )
+    .unwrap();
+    let other = build("other");
+    assert_eq!(crate::build_unmeasured(&other).exit_code, 0);
+    assert!(load_public(&other.out, file, pin, &[])
+        .err()
+        .unwrap()
+        .contains("publication"));
+    let extra = site.out.join("extra");
+    fs::write(&extra, "unexpected").unwrap();
+    assert!(load(&[]).err().unwrap().contains("Unexpected file extra"));
+    fs::rename(extra, temp.path().join("extra")).unwrap();
+    let path = site.out.join("routes/1.html");
+    fs::write(&path, "changed").unwrap();
+    assert!(load(&[]).err().unwrap().contains("routes/1.html"));
+    fs::rename(path, temp.path().join("removed")).unwrap();
+    assert!(load(&[]).err().unwrap().contains("missing"));
+}
+
+#[test]
+fn request_export_refuses_a_scalar_split_and_a_cached_only_publication() {
+    let source = r#"routes nav:
+  home "/"
+  second "/second/:id" render=request
+component App:
+  state n = 0
+  action step:
+    n = n + 1
+  view:
+    column:
+      if top(nav).name == "home":
+        link "Second" href="/second/item"
+      if top(nav).name == "second":
+        link "Home" href="/"
+      button `Step ${n}` press=step
+"#;
+    let cached = FIXTURE.replace("render=request", "render=cached");
+    for (source, word) in [(source, "regions"), (cached.as_str(), "render=cached")] {
+        let app = app_of(MANIFEST, source, &[("app.ts", APP)]);
+        let site = crate::Build {
+            app: app.path().into(),
+            out: app.path().join("site"),
+            development: false,
+            fragment: None,
+        };
+        let result = build_public(&site, None, &[]);
+        assert_ne!(result.exit_code, 0);
+        assert!(
+            result.findings[0].message.contains(word),
+            "{:?}",
+            result.findings
+        );
+        assert!(!site.out.exists());
+    }
+}

@@ -926,6 +926,45 @@ fetches none of those answers again until a `refresh`.
 - `render_interactive` cannot know the reader's window, time zone or stored state. The document shows their first values, as a `render=build` page does, and the browser settles them. It also fetches a resource whose arguments, `for` list or `when` read `exactViewport()`, `exactTime()` or `exactPage()`. `answer.left_out` names it if the first view asks for it.
 - Handle an unavailable answer on the page you send with `failed(first) ? "Unavailable" : first.value` to keep the page status. For details, match `failure(first)` and read its `code` and `reason` fields. If only a covered page or an unselected tab handles the failure, the server returns 502.
 
+#### Deploy a request server without the app directory
+
+Run this in the [public read fixture](tests/request-public/app.contract) or in your app directory on the build machine.
+
+```sh
+exact build web --release --out dist --request-server --public-source lookup --json
+```
+
+Repeat `--public-source` for each function of `app.ts` that the host may answer. Omit it for HTTP reads alone.
+Copy `dist` and the file at `result.request_server.path` to the host. Serve only `dist`. Keep the file
+private, here renamed to `server.json`. Set `REQUEST_SHA256` in trusted deployment configuration to
+`result.request_server.sha256` from the build. Taking the digest from the deployed file would let
+someone who replaces it change the list of public sources too.
+
+Build your Rust host with the same version of Exact. Open the files once at startup.
+
+```rust
+use exact_static_web::request;
+use std::path::Path;
+
+let pin = std::env::var("REQUEST_SHA256")?;
+let server = request::load_public(Path::new("dist"), Path::new("server.json"), &pin, &["lookup"])?;
+```
+
+Pass `&server` to `render_public` as below. The host needs no app sources, compiler or build cache.
+It can name fewer sources than the build. Loading refuses additional names, another version of Exact,
+a changed private file and any added, missing or changed file in `dist`. Keep that directory intact
+while serving it. Use the same script policy as for the published page.
+
+A publication can mix `render=request` with `render=cached` and `render=build`. Only a request route
+gets a server answer. For the other routes the renderer returns `None`, so serve the published page.
+A cached route gets no server cache from this API. Keep the `regions` directory with the publication
+when the build splits data or loads routes on demand, including in a client shell. A split of scalar
+controls alone has no reads to answer. For that split or a site without an answerable request route,
+omit `--request-server`.
+
+For live Markdown, event streams, games, drawing surfaces, motion, media players, module views or viewport style sheets,
+use `prepare_public` with the app directory. The build names the feature it cannot export.
+
 #### Answer `app.ts` reads from the server
 
 If your server already has the data that a function of `app.ts` fetches for the browser, let it answer that

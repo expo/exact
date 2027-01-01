@@ -22,8 +22,13 @@ use transport::Budget;
 #[path = "request_document.rs"]
 mod interactive;
 use interactive::{Answers, Recipe, Shell};
+#[path = "request_archive.rs"]
+mod archive;
 #[path = "request_public.rs"]
 mod public;
+pub(crate) use archive::Archive;
+use archive::Pages;
+pub use archive::{build_public, load_public};
 use public::Asked;
 pub use public::{Ask, Resolve};
 pub use transport::{Get, Limits, Upstream};
@@ -93,14 +98,10 @@ pub struct Server {
     interactive: BTreeMap<usize, (Policy, Option<Shell>)>,
     /// The rendered routes that a page with a script can open in place.
     opened: BTreeSet<usize>,
-    documents: Vec<(String, String)>,
+    pages: Pages,
     missing: String,
-    title: String,
     lang: Option<String>,
     scheme: &'static str,
-    fonts: String,
-    app_head: String,
-    viewport: String,
     options: crate::routes::codec::Options,
     asset_urls: Arc<BTreeMap<String, String>>,
     asset_dims: Arc<BTreeMap<String, (u32, u32)>>,
@@ -108,9 +109,7 @@ pub struct Server {
     data_symbols: bool,
     control_paint: BTreeMap<usize, String>,
     control_aliases: BTreeMap<usize, usize>,
-    mode_css: BTreeMap<(String, usize), String>,
     pointer: crate::viewport_pointer::Sheet,
-    sides: projection::styles::Sides,
     page_scroll: crate::page_scroll::Facts,
 }
 
@@ -120,7 +119,8 @@ pub fn prepare(app: &Path) -> Result<Server, Vec<Diagnostic>> {
 }
 
 /// Prepare as [`prepare`] does, for a host that answers the named sources of `app.ts` itself with
-/// [`render_public`]. Name only sources whose answer any visitor may read.
+/// [`render_public`]. Name only sources whose answer any visitor may read. To deploy without
+/// the app directory, use [`build_public`] at build time and [`load_public`] at startup.
 pub fn prepare_public(app: &Path, sources: &[&str]) -> Result<Server, Vec<Diagnostic>> {
     let build = crate::Build {
         app: app.into(),
@@ -129,7 +129,7 @@ pub fn prepare_public(app: &Path, sources: &[&str]) -> Result<Server, Vec<Diagno
         fragment: None,
     };
     let mut census = Census::default();
-    census.prepare_requests = Some(sources.iter().map(|name| name.to_string()).collect());
+    census.prepare_requests = Some(archive::names(sources));
     let prepared = crate::prepare_recorded(&build, &mut census)?;
     Ok(*prepared.server.expect("request preparation selected"))
 }
@@ -183,8 +183,18 @@ impl Server {
         plan: &Plan,
         census: &Census,
         shared: &route_documents::Shared,
+        files: &mut BTreeMap<String, Vec<u8>>,
+        openers: native_route::Openers,
+    ) -> Result<Self, Box<Diagnostic>> {
+        let pages = Pages::new(shared, files, openers)?;
+        Self::from_pages(plan, census, pages, files)
+    }
+
+    fn from_pages(
+        plan: &Plan,
+        census: &Census,
+        shared: Pages,
         files: &BTreeMap<String, Vec<u8>>,
-        openers: &native_route::Openers,
     ) -> Result<Self, Box<Diagnostic>> {
         let routing = plan.shared_routing();
         let routes = routing
@@ -198,13 +208,12 @@ impl Server {
                 .transpose()
                 .map_err(|e| projection::unsupported(e.to_string()))?
                 .unwrap_or_default()
-                .replacen(crate::head::METADATA_END, "", 1)
         } else {
             String::new()
         };
         let public = census.prepare_requests.clone().unwrap_or_default();
         public::check(plan, &public).map_err(projection::unsupported)?;
-        let recipe = Recipe::new(plan, census, shared, files, &public);
+        let recipe = Recipe::new(plan, census, &shared, files, &public);
         let packages = public::package_reads(plan);
         let mut policies = BTreeMap::new();
         let mut interactive = BTreeMap::new();
@@ -227,7 +236,7 @@ impl Server {
                         let html = std::str::from_utf8(files.get(file)?).ok()?;
                         let page = (published, file);
                         Some(
-                            match Shell::new(plan, census, &recipe, shared, page, html) {
+                            match Shell::new(plan, census, &recipe, &shared, page, html) {
                                 Ok(shell) => (policy, Some(shell)),
                                 Err(why) => (Policy::Refuse(why), None),
                             },
@@ -250,7 +259,7 @@ impl Server {
             .iter()
             .filter_map(|(&i, p)| matches!(p, Policy::Render(..)).then_some(i));
         let rendered: BTreeSet<usize> = rendered.collect();
-        let opened = |&route: &usize| openers.open(plan, Some(route), &rendered);
+        let opened = |&route: &usize| shared.openers.open(plan, Some(route), &rendered);
         let opened = rendered.iter().copied().filter(opened).collect();
         let serves = interactive.values().any(|(_, shell)| shell.is_some());
         let request = (serves || !rendered.is_empty())
@@ -260,18 +269,12 @@ impl Server {
         Ok(Self {
             request,
             policies,
-            recipe,
             interactive,
             opened,
             routes,
-            documents: shared.routes.to_vec(),
             missing,
-            title: shared.title.into(),
             lang: census.lang.clone(),
             scheme: census.edit_scheme,
-            fonts: shared.fonts.into(),
-            app_head: shared.app_head.into(),
-            viewport: shared.viewport_meta.clone()?,
             options: plan.facts.route_options.clone(),
             asset_urls: plan.facts.asset_urls.clone(),
             asset_dims: plan.facts.asset_dims.clone(),
@@ -279,9 +282,9 @@ impl Server {
             data_symbols: plan.facts.data_symbols,
             control_paint: census.control_paint.clone(),
             control_aliases: census.control_aliases.clone(),
-            mode_css: shared.control_mode_css.clone(),
             pointer: census.pointer.clone(),
-            sides: shared.control_sides,
+            recipe,
+            pages: shared,
             page_scroll: crate::page_scroll::facts(plan),
         })
     }
@@ -360,7 +363,7 @@ impl Server {
             let document = match (shell, answers) {
                 (Some(shell), Some(answers)) => {
                     let address = (url, canonical.as_str());
-                    shell.document(&self.recipe, &settled, &self.documents, address, answers)?
+                    shell.document(&self.recipe, &settled, &self.pages.routes, address, answers)?
                 }
                 _ => self.document(&settled, self.opened.contains(&route), atom_css)?,
             };
@@ -390,13 +393,13 @@ impl Server {
         census.edit_scheme = self.scheme;
         census.control_paint.clone_from(&self.control_paint);
         census.control_aliases.clone_from(&self.control_aliases);
-        census.mode_css.clone_from(&self.mode_css);
+        census.mode_css.clone_from(&self.recipe.mode_css);
         census.pointer.clone_from(&self.pointer);
         let mut page = projection::project_plan(
             Plan::for_projection(&source, settled.plan()),
             settled,
             None,
-            &self.documents,
+            &self.pages.routes,
             &mut census,
             (false, false),
         )
@@ -413,7 +416,7 @@ impl Server {
             ));
         }
         page.part_style.push_str(atom_css);
-        page.app_head.clone_from(&self.app_head);
+        page.app_head.clone_from(&self.pages.app_head);
         if crate::grouped::selected(&source) {
             page.grouped_style = crate::grouped::document_sheet(&source, settled, false, false);
         }
@@ -422,19 +425,19 @@ impl Server {
             &source,
             &mut census,
             &page,
-            &self.fonts,
+            &self.pages.fonts,
             insets,
-            self.sides,
+            self.pages.control_sides,
             None,
             &source.facts.replies.icons,
         )
         .map_err(|d| Answer::refused(d.message))?;
         let html = output::open_document(
-            &self.title,
+            &self.pages.title,
             crate::texts::document(&source, self.lang.as_deref()),
             &page,
             (census.ink_order, &sheets.root_css, self.pointer.sheets().1),
-            &self.viewport,
+            &self.pages.viewport,
             false,
         );
         Ok(Answer::document(

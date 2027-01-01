@@ -2617,6 +2617,7 @@ handler = "crate::ops::release::build"
 hosts = ["web", "ios", "android", "macos", "windows", "linux", "tvos"]
 without_host = "builds for the web"
 flags = [
+  { name = "request-server", help = "Write a private request renderer beside the web release." },
   { name = "release", help = "Release." },
   { name = "plan", help = "Report blockers." },
   { name = "unsigned", help = "Unsigned .app." },
@@ -2626,6 +2627,7 @@ flags = [
   { name = "dmg", help = "Mac release image." },
 ]
 args = [
+  { name = "public-source", type = "string", many = true, required = false, omit_if_absent = true, help = "Allow this app.ts read in --request-server. Repeat for each public source." },
   { name = "variant", type = "string", required = false, omit_if_absent = true, help = "Variant name." },
   { name = "abis", type = "string", required = false, help = "Android ABIs, comma-separated." },
   { name = "store-input", type = "string", required = false, help = "Play module or iOS archive." },
@@ -2669,6 +2671,10 @@ output = '''
   "required": ["target", "release", "profile", "build_mode", "permits_native_code_ota", "privacy_manifest", "symbol_archive"],
   "properties": {
     "target": { "type": "string" },
+    "request_server": {
+      "type": "object", "required": ["path", "sha256"], "additionalProperties": false,
+      "properties": { "path": { "type": "string" }, "sha256": { "type": "string" } }
+    },
     "release": { "type": "boolean" },
     "flavor": { "enum": ["development", "release"] },
     "sdk": { "enum": ["device", "simulator", null] },

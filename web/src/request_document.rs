@@ -2,7 +2,7 @@
 //! the answers of the settled view (LLP 1153.004 §8).
 use super::*;
 use crate::routes::requests::{GUARDED_REQUEST_HEAD, GUARDED_SHELL_HEAD};
-use crate::{plan::Facts, projection::Page, request_answers, route_documents};
+use crate::{plan::Facts, projection::Page, request_answers};
 use exact_core_engine::DevStyleSnapshot;
 use exact_core_plan::WorkFailure;
 
@@ -11,9 +11,9 @@ const ANSWER_BYTES: usize = 512 * 1024;
 
 /// What a projection of the published plan starts from, as on a thread of the publisher.
 pub(super) struct Recipe {
-    facts: Box<dyn Fn() -> Facts + Send + Sync>,
+    pub(super) facts: Box<dyn Fn() -> Facts + Send + Sync>,
     census: Box<dyn Fn() -> Census + Send + Sync>,
-    mode_css: BTreeMap<(String, usize), String>,
+    pub(super) mode_css: BTreeMap<(String, usize), String>,
     turn_candidate: bool,
     title: String,
     /// The resources whose failures the app reads, not only that they failed.
@@ -53,7 +53,7 @@ impl Recipe {
     pub(super) fn new(
         plan: &Plan,
         census: &Census,
-        shared: &route_documents::Shared,
+        shared: &Pages,
         files: &BTreeMap<String, Vec<u8>>,
         public: &BTreeSet<String>,
     ) -> Self {
@@ -68,9 +68,9 @@ impl Recipe {
             digest,
             facts: Box::new(plan.facts.worker()),
             census: Box::new(census.inputs()),
-            mode_css: shared.control_mode_css.clone(),
+            mode_css: shared.control_mode_css.iter().cloned().collect(),
             turn_candidate: shared.turn_candidate,
-            title: shared.title.into(),
+            title: shared.title.clone(),
             failure_reads: request_answers::failure_reads(plan),
             browser_asks: [&BTreeSet::new(), public].map(|public| {
                 let rows = plan.resources.iter();
@@ -124,7 +124,7 @@ impl Shell {
         plan: &Plan,
         census: &Census,
         recipe: &Recipe,
-        shared: &route_documents::Shared,
+        shared: &Pages,
         (url, file): (&str, &str),
         html: &str,
     ) -> Result<Self, String> {
@@ -154,10 +154,9 @@ impl Shell {
             guarded,
         };
         let view = plan.boot(url).map_err(|d| d.message)?;
-        let page = recipe.page(&view, shared.routes, &shell, false)?;
-        let (head, rest) = head
-            .split_once(crate::head::METADATA_END)
-            .ok_or_else(whole)?;
+        let page = recipe.page(&view, &shared.routes, &shell, false)?;
+        let end = *shared.metadata.get(file).ok_or_else(whole)?;
+        let (head, rest) = head.split_at_checked(end).ok_or_else(whole)?;
         let tags = crate::head::tags(&page.head);
         let head = head.strip_suffix(&tags).ok_or_else(whole)?;
         // The images stand before the first style, also where the published page asks for none.

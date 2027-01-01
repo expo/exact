@@ -443,7 +443,7 @@ pub(crate) fn publish_with_measure(
     files: BTreeMap<String, Vec<u8>>,
     measure: Measure,
 ) -> Result<Outcome, Box<Diagnostic>> {
-    publish_recorded(out, files, None, &mut Default::default(), measure)
+    publish_recorded(out, files, None, &mut Default::default(), measure, None)
 }
 
 /// The name a case-insensitive filesystem that ignores canonical Unicode equivalence
@@ -637,6 +637,7 @@ pub(crate) fn publish_recorded(
     receipt: Option<crate::build_record::Receipt>,
     assets: &mut crate::assets::Cache,
     measure: Measure,
+    server: Option<Box<crate::request::Archive>>,
 ) -> Result<Outcome, Box<Diagnostic>> {
     let mut assets: BTreeMap<_, _> = assets
         .values_mut()
@@ -770,6 +771,9 @@ pub(crate) fn publish_recorded(
     let replaced = check_replaceable().map_err(unrelated)?;
     let digests = artifacts.iter().map(|a| a.revision.clone());
     let digests = names.iter().cloned().zip(digests).collect();
+    let private = server
+        .map(|server| server.write(parent, &digests))
+        .transpose()?;
     let mut receipt = receipt
         .map(|r| r.stage(out, stage.path(), digests))
         .transpose()?;
@@ -805,6 +809,13 @@ pub(crate) fn publish_recorded(
         json!({"files":measured}),
         format!("Built {} files", names.len()),
     );
+    if let Some(private) = private {
+        outcome.text += &format!(
+            "\nPrivate request server {}\nSHA-256 {}",
+            private["path"], private["sha256"]
+        );
+        outcome.result["request_server"] = private;
+    }
     outcome.artifacts = artifacts;
     #[cfg(test)]
     {

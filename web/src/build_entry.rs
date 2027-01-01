@@ -313,12 +313,17 @@ fn publish(
             #[cfg(test)]
             crate::unbound_tests::check(&prepared.files);
             let published = output::emit_plan(&options.out, &prepared.plan).and_then(|()| {
+                let server = prepared
+                    .server
+                    .map(|server| server.archive(census, &prepared.plan))
+                    .transpose()?;
                 output::publish_recorded(
                     &options.out,
                     prepared.files,
                     prepared.receipt,
                     &mut prepared.assets,
                     measure,
+                    server,
                 )
             });
             match published {

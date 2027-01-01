@@ -402,19 +402,33 @@ fn publish_request_adoption() {
         }
         fs::write(app.join("app.json"), manifest).unwrap();
         let site = out.join(name);
-        let built = build(&Build {
+        let options = Build {
             app: app.clone(),
             out: site.clone(),
             development: false,
             fragment: None,
-        });
-        assert_eq!(built.exit_code, 0, "{built:?}");
+        };
         let files = matches!(
             name,
             "lazy" | "shared" | "split" | "shell-split" | "shell-guarded-split"
         );
+        let server = if files {
+            let built = request::build_public(&options, None, &[]);
+            assert_eq!(built.exit_code, 0, "{name} {:?}", built.findings);
+            let archive = &built.result["request_server"];
+            request::load_public(
+                &site,
+                archive["path"].as_str().unwrap().as_ref(),
+                archive["sha256"].as_str().unwrap(),
+                &[],
+            )
+            .unwrap()
+        } else {
+            let built = build(&options);
+            assert_eq!(built.exit_code, 0, "{built:?}");
+            request::prepare(&app).unwrap_or_else(|errors| panic!("{errors:?}"))
+        };
         assert_eq!(site.join("regions").is_dir(), files, "{name}");
-        let server = request::prepare(&app).unwrap_or_else(|errors| panic!("{errors:?}"));
         for (page, value, left_out) in [
             ("answered", "Lamp 7", 0),
             ("text", TEXT, 0),
@@ -475,6 +489,19 @@ fn publish_request_adoption() {
 /// name, and for the values of `stream` and `shared`, which no host can answer.
 #[test]
 fn publish_public_sources() {
+    const PIN: &str = "EXACT_TEST_REQUEST_PIN";
+    if let Ok(pin) = std::env::var(PIN) {
+        let root = std::env::current_dir().unwrap();
+        assert_eq!(fs::read_dir(&root).unwrap().count(), 2);
+        let server = request::load_public(
+            &root.join("public"),
+            &root.join("private"),
+            &pin,
+            &["lookup"],
+        )
+        .unwrap();
+        return render_pages(&server, &root, "public");
+    }
     let temp = tempfile::tempdir().unwrap();
     let out = std::env::var_os("EXACT_REQUEST_ADOPTION_OUT")
         .map_or_else(|| temp.path().join("out"), PathBuf::from);
@@ -672,51 +699,82 @@ fn publish_public_sources() {
         ] {
             fs::write(app.join(file), text).unwrap();
         }
-        let built = build(&Build {
-            app: app.clone(),
-            out: out.join(name),
+        let options = Build {
+            app,
+            out: temp.path().join("site"),
             development: false,
             fragment: None,
-        });
-        assert_eq!(built.exit_code, 0, "{built:?}");
-        let server = request::prepare_public(&app, public).unwrap_or_else(|e| panic!("{e:?}"));
-        for page in ["answered", "failed"] {
-            let answer = request::render_public(
-                &server,
-                "/details/7",
-                LIMITS,
-                |get| -> std::io::Result<request::Upstream<std::io::Empty>> {
-                    panic!("unexpected GET {}", get.url)
-                },
-                |ask| match (page, ask.source) {
-                    ("failed", "lookup") => Err(request::CallFailure::new(
-                        request::CallFailureKind::Unavailable,
-                        "not in the map",
-                    )),
-                    (_, "access") => Ok(json!(true)),
-                    (_, "price")
-                        if matches!(name, "public-numbered-members" | "public-optional") =>
-                    {
-                        assert_eq!(ask.args[0], json!(null));
-                        Ok(json!(1))
-                    }
-                    (_, "lookup") => Ok(json!({
-                        "title": format!("Host {}", ask.args[0].as_str().unwrap()),
-                        "next": "two",
-                    })),
-                    _ => Ok(json!(
-                        ask.args[0].as_str().unwrap().parse::<f64>().unwrap() * 100.0
-                    )),
-                },
-            )
-            .unwrap();
-            assert_eq!((answer.status, &answer.refusal), (200, &None), "{name}");
-            let left_out = matches!(
-                name,
-                "public-part" | "public-paged" | "public-stream" | "public-shared"
-            );
-            assert_eq!(answer.left_out.len(), usize::from(left_out), "{name}");
-            fs::write(out.join(format!("{name}-{page}.html")), answer.html).unwrap();
+        };
+        let built = request::build_public(&options, None, public);
+        assert_eq!(built.exit_code, 0, "{name} {:?}", built.findings);
+        let archive = &built.result["request_server"];
+        let pin = archive["sha256"].as_str().unwrap();
+        let file = archive["path"].as_str().unwrap();
+        if name == "public-part" {
+            // The same app admits both names when built as public-keyed.
+            let wider =
+                request::load_public(&options.out, file.as_ref(), pin, &["lookup", "price"]);
+            assert!(wider.err().unwrap().contains("did not allow price"));
         }
+        fs::create_dir_all(&out).unwrap();
+        if name == "public" {
+            let host = tempfile::tempdir_in(&out).unwrap();
+            fs::rename(&options.out, host.path().join(name)).unwrap();
+            fs::rename(file, host.path().join("private")).unwrap();
+            let result = std::process::Command::new(std::env::current_exe().unwrap())
+                .args(["--exact", "request_adoption::publish_public_sources"])
+                .current_dir(host.path())
+                .env(PIN, pin)
+                .env("PATH", "")
+                .output()
+                .unwrap();
+            assert!(result.status.success(), "{result:?}");
+            for part in [name, "public-answered.html", "public-failed.html"] {
+                fs::rename(host.path().join(part), out.join(part)).unwrap();
+            }
+        } else {
+            let server = request::load_public(&options.out, file.as_ref(), pin, public).unwrap();
+            fs::rename(&options.out, out.join(name)).unwrap();
+            render_pages(&server, &out, name);
+        }
+    }
+}
+
+fn render_pages(server: &request::Server, out: &std::path::Path, name: &str) {
+    for page in ["answered", "failed"] {
+        let answer = request::render_public(
+            server,
+            "/details/7",
+            LIMITS,
+            |get| -> std::io::Result<request::Upstream<std::io::Empty>> {
+                panic!("unexpected GET {}", get.url)
+            },
+            |ask| match (page, ask.source) {
+                ("failed", "lookup") => Err(request::CallFailure::new(
+                    request::CallFailureKind::Unavailable,
+                    "not in the map",
+                )),
+                (_, "access") => Ok(json!(true)),
+                (_, "price") if matches!(name, "public-numbered-members" | "public-optional") => {
+                    assert_eq!(ask.args[0], json!(null));
+                    Ok(json!(1))
+                }
+                (_, "lookup") => Ok(json!({
+                    "title": format!("Host {}", ask.args[0].as_str().unwrap()),
+                    "next": "two",
+                })),
+                _ => Ok(json!(
+                    ask.args[0].as_str().unwrap().parse::<f64>().unwrap() * 100.0
+                )),
+            },
+        )
+        .unwrap();
+        assert_eq!((answer.status, &answer.refusal), (200, &None), "{name}");
+        let left_out = matches!(
+            name,
+            "public-part" | "public-paged" | "public-stream" | "public-shared"
+        );
+        assert_eq!(answer.left_out.len(), usize::from(left_out), "{name}");
+        fs::write(out.join(format!("{name}-{page}.html")), answer.html).unwrap();
     }
 }
