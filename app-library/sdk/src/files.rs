@@ -19,6 +19,24 @@ pub struct Dirs {
     pub assets: Option<PathBuf>,
 }
 
+impl Dirs {
+    /// The private data path for a module such as `item-code`. Create it before
+    /// the first write. All providers in one app run with that app's authority.
+    pub fn module_dir(&self, slug: &str) -> Result<PathBuf, Error> {
+        if slug.is_empty()
+            || !slug
+                .bytes()
+                .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+        {
+            return Err(Error::code(
+                "E_MODULE",
+                "Pass the module slug without local/",
+            ));
+        }
+        Ok(self.data.join("modules").join(slug))
+    }
+}
+
 /// Returns the app's native folders (`data`, `caches`, `temp`, optional `shared` and `assets`).
 /// Refused on the web where browsers have no native filesystem paths (use [`private`] instead).
 pub async fn dirs() -> Result<Dirs, Error> {
@@ -361,5 +379,30 @@ pub mod private {
                 _ => Err(Error::code("E_PROTOCOL", "invalid entry name")),
             })
             .collect()
+    }
+}
+
+#[cfg(test)]
+mod module_tests {
+    use super::*;
+
+    #[test]
+    fn module_folders_are_distinct_children_of_app_data() {
+        let dirs = Dirs {
+            data: "app".into(),
+            caches: "cache".into(),
+            temp: "temp".into(),
+            shared: None,
+            assets: None,
+        };
+        for slug in ["stock", "item-code"] {
+            assert_eq!(
+                dirs.module_dir(slug).unwrap(),
+                dirs.data.join("modules").join(slug)
+            );
+        }
+        for bad in ["", ".", "..", "stock/notes", "a\\b", "/notes", "c:notes"] {
+            assert!(dirs.module_dir(bad).is_err(), "{bad}");
+        }
     }
 }
