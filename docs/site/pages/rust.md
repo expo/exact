@@ -2,7 +2,7 @@
 
 An app's `app.rs` holds Rust functions that Contract calls by name, as it calls the functions of [`app.ts`](typescript.md). Exact compiles the file to machine code for a Mac, an iPhone, an Apple Watch, widgets, Android, Linux and Windows, and to WebAssembly on the web. An app with `app.rs` and no `app.ts` contains no JavaScript engine.
 
-Use it when you want Rust's speed, its types or its crates, or when Rust is the language you prefer. An app can combine `app.rs` with `app.ts` and other compiled languages such as [`app.c`](c.md), [`app.cpp`](cpp.md), [`app.zig`](zig.md), [`app.lsr`](laser-s.md), [`app.blood`](blood.md), [`app.swift`](swift.md), [`app.kt`](kotlin.md), and [`app.aln`](alien.md); each source or direct function lives in one file.
+Use it when you want Rust's speed, its types or its crates, or when Rust is the language you prefer. An app can combine `app.rs` with `app.ts` and other [compiled languages](compiled-app-code.md) such as [`app.c`](c.md), [`app.cpp`](cpp.md), [`app.zig`](zig.md), [`app.lsr`](laser-s.md), [`app.blood`](blood.md), [`app.swift`](swift.md), [`app.kt`](kotlin.md), and [`app.aln`](alien.md); each source or direct function lives in one file.
 
 `app.rs` changes only with a new release of the app. If a function has to change in an [update over the air](../../@main/toolchain/guides/app.md#opt-a-build-into-signed-updates), write that function in `app.ts`.
 
@@ -331,7 +331,7 @@ while let Some(msg) = rx.recv().await? {
 tx.close(1000, "done").await?;
 ```
 
-- **Backpressure and ordered close:** `rx.recv().await?` grants receive credits on demand so a slow reader pauses reads from the socket without unbounded buffering and drains every queued message before observing the peer's close frame. `close(code, reason)` flushes queued outbound frames, sends an [RFC 6455](https://datatracker.ietf.org/doc/html/rfc6455) close frame, waits for the peer's close frame, and reports the peer's code, reason, and `clean: true` only when that handshake completes.
+- **Backpressure and ordered close.** Each `rx.recv().await?` returns one message. On native hosts, the first call that finds the queue empty asks for a read. Exact delivers all complete messages from that read together, even when there is only one. It waits for the reader to drain them and ask again before reading more. You receive queued messages in order before the peer’s close frame. `close(code, reason)` flushes queued outbound frames, sends an [RFC 6455](https://datatracker.ietf.org/doc/html/rfc6455) close frame, waits for the peer's close frame, and reports the peer's code, reason, and `clean: true` only when that handshake completes.
 - **Refused handshakes and error kinds:** when a server refuses the upgrade (such as `401` or `503`), `socket::Error` carries `ErrorKind::HttpStatus`, `.status()`, and `.headers()` / `.header(name)` alongside the shared network `ErrorKind` variants.
 - **Browser limits on the web:** browser WebSockets refuse custom handshake headers (pass credentials via subprotocols, cookies, or query parameters), handle ping/pong frames internally without exposing application pings, and ignore `net.websocket local-network`.
 
@@ -836,6 +836,6 @@ Everywhere else, `app.rs` runs on the person's own device, also when its answers
 
 ### Platform and packaging limits
 
-- Prebuilt host packs (`--host-pack`) on Apple hosts and Windows cannot link compiled app code; omit `--host-pack` to build from source.
+- Prebuilt host packs (`--host-pack`) on Apple hosts and Android cannot link compiled app code; omit `--host-pack` to build from source (or use an installed toolchain with `android-builder` without `--host-pack` on Android).
 - Features a host does not offer at all remain unavailable on that host (for example, collections on static web and Windows, `dataActor` on Android and Windows, and 2D `export_draw!` canvases on macOS).
-- `exact dev` cannot run an app on a physical iPhone (use the Simulator, or build for the phone). `exact dev android` runs from an installed Exact toolchain without a source checkout.
+- `exact dev` cannot run an app on a physical iPhone (use the Simulator, or build for the phone). `exact dev android` runs on macOS or Linux from a source checkout or an installed Exact toolchain that includes `android-builder`.

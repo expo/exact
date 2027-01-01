@@ -916,6 +916,37 @@ component Label(text: string):
 
 A bare name, as `dense` here, provides the value of that name. `name = expr` provides a computed value, and an action can be provided too.
 
+To provide several related values under one name, put them in a record. Each component reads the fields it needs:
+
+```contract
+type Colors = { text: string, accent: string }
+type Theme = { colors: Colors, gap: number }
+
+component App:
+  state dark = false
+  view:
+    Themed(dark=dark)
+
+component Themed(dark: bool):
+  provide:
+    theme = Theme(
+      colors=Colors(text=(dark ? "#ffffff" : "#111111"), accent="#0a84ff"),
+      gap=(dark ? 12 : 8)
+    )
+  view:
+    column:
+      Label(text="First")
+      Label(text="Second")
+
+component Label(text: string):
+  inject:
+    theme: Theme
+  view:
+    text(text, color=theme.colors.text, padding=theme.gap)
+```
+
+The compiler keeps one copy of the record for all the components that read it, so this takes about as much memory as providing each value by itself.
+
 Write `dense: bool = false` under `inject:` to give `Label` 12 points of padding when no ancestor provides `dense`. This also works in a standalone preview. A supplied value always wins, including `false` or, for an optional type, `none`.
 
 Defaults can read only file-level names, just like prop defaults. The compiler checks the default even if every use has a provider. Without a default, every use needs a provider. Injected actions take no default.
@@ -2403,7 +2434,7 @@ component Note:
 
 A keyed child owns its state and timers until its key changes or it leaves the view. A child with local state can use `after`, `every`, `every(frame)` or `change`, without scheduling options. It cannot also own a mutation or a data resource. If the compiler refuses the component frame, keep the task in the parent with `key=selected` and put the display inside `for id in [selected] key=id:`.
 
-A keyed `for` row can call a timed child directly in a `column` or a virtualized list, if the child declares a `state`. Without one, the compiler refuses the call (`syntax-child-request-place`), so add a state even if nothing reads it. For a non-virtualized list, set `listStyle="none"` and wrap the call in a `column`, `row` or `view` so the child can keep its own frame.
+A keyed `for` row can call a timed child directly in a `column` or a virtualized list, if the child declares a `state`. Without one, the compiler refuses the call (`syntax-child-request-place`), so add a state even if nothing reads it. For a non-virtualized list, set `listStyle="none"` and call the child directly in the loop. If that list also has `reorderdrop`, wrap the call in a `column`, `row` or `view` with a fixed `width` and `height`.
 
 Moving a row or editing a prop preserves a `mount` deadline. Removing the row cancels its timer. In a virtualized list, native hosts discard the timer with the row's state when it leaves the mounted window. Scrolling back starts a fresh timer. On the web, stateful rows keep their state and timers offscreen.
 
