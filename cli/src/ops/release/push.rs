@@ -362,8 +362,15 @@ mod tests {
             }},
         }))
         .unwrap();
-        let check =
-            |newest| super::plan_needs(&manifest, &without, ("origin.plan", &with), None, newest);
+        let check = |newest| {
+            super::plan_needs(
+                &manifest,
+                (&without, false),
+                ("origin.plan", &with),
+                None,
+                newest,
+            )
+        };
         for newest in [None, Some(without.as_slice())] {
             assert!(check(newest).unwrap_err().contains("settings store"));
         }
