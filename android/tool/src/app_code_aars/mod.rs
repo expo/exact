@@ -128,6 +128,7 @@ pub struct MergeArgs<'a> {
 /// One SDK and one set of Maven dependencies serve all the entries in the APK.
 /// Keep paths to the original jars so the normal AAR merge can deduplicate them.
 pub(super) fn combine(work: &Path, output: &Path, folders: &[PathBuf]) -> Result<()> {
+    let mut classes = BTreeMap::new();
     let mut dependencies = BTreeMap::<_, DepArtifact>::new();
     let mut jars = Vec::new();
     for (i, dir) in folders.iter().enumerate() {
@@ -155,6 +156,9 @@ pub(super) fn combine(work: &Path, output: &Path, folders: &[PathBuf]) -> Result
                 && !tracked.contains(&jar)
                 && (i == 0 || !jar.ends_with("exact-app.jar"))
             {
+                if jar.ends_with("app.jar") {
+                    check_author_classes(&jar, &mut classes)?;
+                }
                 jars.push(jar);
             }
         }
@@ -1019,6 +1023,31 @@ fn is_dedup_class_entry(name: &str) -> bool {
     name.ends_with(".class")
         && !name.starts_with("META-INF/versions/")
         && name != "module-info.class"
+}
+
+// App classes have no version winner. Check them before the Maven merge can
+// discard either copy. Identical copies can still share one class on ART.
+fn check_author_classes(
+    jar: &Path,
+    seen: &mut BTreeMap<String, (PathBuf, [u8; 32])>,
+) -> Result<()> {
+    let bytes = fs::read(jar).map_err(|e| format!("{}: {e}", jar.display()))?;
+    for (name, entry) in verify::library_entries(&bytes)? {
+        if !is_dedup_class_entry(name) {
+            continue;
+        }
+        let mut class = Vec::new();
+        entry.extract(&mut class)?;
+        let digest = Sha256::digest(class).into();
+        if let Some((first, hash)) = seen.get(name) {
+            if hash != &digest {
+                return Err(format!("{} and {} define different versions of {name}. Give the classes distinct packages.", first.display(), jar.display()));
+            }
+        } else {
+            seen.insert(name.to_owned(), (jar.to_owned(), digest));
+        }
+    }
+    Ok(())
 }
 
 fn collect_jar_classes(jar: &Path, seen: &mut BTreeSet<String>) -> Result<()> {
