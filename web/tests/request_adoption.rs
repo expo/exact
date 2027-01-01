@@ -287,6 +287,9 @@ fn controls() -> String {
   action count:
     presses = presses + 1
   state always = false
+  state here = false
+  action chooseHere(value: bool):
+    here = value
   state available = false
   action toggle(value: bool):
     always = value
@@ -322,6 +325,8 @@ fn controls() -> String {
           image "/missing.png" loading="eager" alt="Missing" error=fail
           image "/picture.svg" loading="eager" alt="Picture" load=loaded
           text `${draft} ${checked} ${choice} ${failures} ${loads}` testId="result"
+        input type="checkbox" checked=here change=chooseHere aria-label="Here"
+        text `Here ${here}` testId="here"
         if item.name != "Hidden":
           input type="checkbox" checked=available change=mark aria-label="Available"
           text `Available ${available}` testId="available"
@@ -471,7 +476,13 @@ fn publish_request_adoption() {
         ),
         ("root", root_state()),
         ("controls", controls()),
-        ("shared-edits", drafts(&mutation(FIXTURE), "")),
+        (
+            "shared-edits",
+            drafts(&mutation(FIXTURE), "")
+                .replace("input=edit", "input=edit submit=keep")
+                .replace("kept = draft", "kept = kept + draft")
+                .replace(r#"button press=see testId="see":"#, "column:"),
+        ),
         ("stored", drafts(FIXTURE, " persist")),
         ("guarded", guarded_list()),
         ("lazy", lazy()),
@@ -560,6 +571,13 @@ fn publish_request_adoption() {
             request::prepare(&app).unwrap_or_else(|errors| panic!("{errors:?}"))
         };
         assert_eq!(site.join("regions").is_dir(), files, "{name}");
+        if name == "shared-edits" {
+            let home = fs::read_to_string(site.join("index.html")).unwrap();
+            assert!(
+                !home.contains("d.held=[]"),
+                "the list has no press or submit"
+            );
+        }
         for (page, value, left_out) in [
             ("answered", "Lamp 7", 0),
             ("text", TEXT, 0),

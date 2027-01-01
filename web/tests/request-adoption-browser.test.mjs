@@ -42,9 +42,9 @@ beforeAll(async () => {
     const policy = policies[published];
     assert.ok(policy, kind + ' needs a recorded policy for ' + published);
     response.writeHead(200, {'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store', 'content-security-policy': policy});
-    const html = read(file);
+    const html = read(served === 'fallback' ? join(kind, published) : file);
     if (!paused(kind)) return void response.end(html);
-    const cut = html.indexOf('<script type="application/json" data-exact-answers');
+    const cut = served === 'fallback' ? html.indexOf('<script', html.indexOf('<main')) : html.indexOf('<script type="application/json" data-exact-answers');
     assert.ok(cut >= 0, 'expected the answer block before activation');
     pause.then(() => response.end(html.slice(cut)));
     response.write(html.slice(0, cut));
@@ -131,6 +131,30 @@ test('a deferred script keeps an edit on a field added by the answer', () => vis
   await reads('draft', 'ab/');
 }, {session: 'lazy-controls'}));
 
+for (const gesture of ['Keep', 'Enter']) test(gesture + ' before the shared boot keeps the draft without navigating', () => visit(async (page, reads, resume) => {
+  const field = page.getByLabel('Draft');
+  await field.fill('ab');
+  if (gesture === 'Keep') await page.getByRole('button', {name: 'Keep'}).click();
+  else {
+    await page.evaluate(() => window.addEventListener('submit', e => window.submission = e, {capture: true, once: true}));
+    await field.press('Enter');
+    assert.equal(await page.evaluate(() => window.submission?.defaultPrevented), true);
+  }
+  await field.fill('cd');
+  resume();
+  await page.waitForLoadState('networkidle');
+  assert.equal(await page.getByTestId('draft').textContent(), 'cd/ab');
+}, {session: 'shared-edits'}), 30000);
+
+test('the published fallback keeps a route choice but skips a resource choice', () => visit(async (page, reads, resume) => {
+  await page.getByLabel('Here').press('Space');
+  await page.getByLabel('Available').press('Space');
+  resume();
+  await page.waitForLoadState('networkidle');
+  assert.equal(await page.getByTestId('here').textContent(), 'Here true');
+  assert.equal(await page.getByTestId('available').textContent(), 'Available false');
+}, {session: 'controls', page: 'fallback'}), 30000);
+
 test('a press waiting for a shared script reads the draft at the press', () => visit(async (page, reads, resume) => {
   const loading = Promise.withResolvers(), start = Promise.withResolvers();
   await page.route('**/regions/**', async route => {
@@ -145,12 +169,14 @@ test('a press waiting for a shared script reads the draft at the press', () => v
     await field.fill('ab');
     await page.getByText('Keep', {exact: true}).click();
     await field.fill('cd');
+    await field.press('Enter');
+    await field.fill('ef');
   } finally {
     start.resolve();
   }
   await page.waitForLoadState('networkidle');
-  assert.equal(await page.getByTestId('draft').textContent(), 'cd/ab');
-}, {session: 'shared-edits'}));
+  assert.equal(await page.getByTestId('draft').textContent(), 'ef/abcd');
+}, {session: 'shared-edits'}), 30000);
 
 test('a reload ignores text restored without an edit in an answer-added field', () => visit(async (page, reads, resume) => {
   resume();
