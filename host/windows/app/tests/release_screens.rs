@@ -83,7 +83,11 @@ mod authored {
         let folder = dir.path().join("modules/screen-capture");
         let mut provider = Provider::default();
         let take = |p: &mut Provider| p.take(dir.path(), &folder);
-        assert!(take(&mut provider).err().unwrap().contains("answer call"));
+        let hint = take(&mut provider).err().unwrap();
+        assert!(
+            hint.contains("answer call") && hint.contains("image") && hint.contains("displays"),
+            "{hint}"
+        );
         let mut bytes = Vec::new();
         png::Encoder::new(&mut bytes, 2, 1)
             .write_header()

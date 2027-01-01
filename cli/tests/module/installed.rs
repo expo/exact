@@ -1434,12 +1434,16 @@ component App:
             .write_image_data(&vec![gray; 720 * 900])
             .unwrap();
     }
-    fs::write(app.join("app.test.contract"),r#"test "two screens":
+    fs::write(
+        app.join("app.test.contract"),
+        r#"test "two screens":
   answer call "captureScreens" with {"displays":[{"image":"left.png","left":-720,"top":0,"scale":1.5,"primary":false},{"image":"primary.png","left":0,"top":0,"scale":1,"primary":true}],"pointerX":-600,"pointerY":40}
   tap "take"
   expect text "bounds" == "-720 1440 -600 40"
   expect text "main" == "0 1"
   expect text "left" == "-720 1.5"
-"#).unwrap();
+"#,
+    )
+    .unwrap();
     run("test --target windows --strict");
 }

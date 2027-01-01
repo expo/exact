@@ -8,6 +8,25 @@ use std::{
     time::{Duration, Instant},
 };
 
+pub(super) fn stage_displays(
+    display: Option<&Path>,
+    data: &Path,
+    vars: &mut Vec<(std::ffi::OsString, std::ffi::OsString)>,
+) -> io::Result<()> {
+    const BOUNDS: &str = "EXACT_TEST_DESKTOP_BOUNDS";
+    vars.retain(|(name, _)| !name.eq_ignore_ascii_case(BOUNDS));
+    if let Some(path) = display {
+        let manifest: serde_json::Value =
+            serde_json::from_slice(&fs::read(path.join("screens.json"))?)?;
+        vars.push((BOUNDS.into(), manifest[0].to_string().into()));
+        for file in fs::read_dir(path)? {
+            let file = file?;
+            fs::rename(file.path(), data.join(file.file_name()))?;
+        }
+    }
+    Ok(())
+}
+
 pub(super) fn display_calls(
     plan: &exact_plan::Plan,
     map: &contract::SourceMap,
@@ -709,6 +728,39 @@ pub(super) fn unchanged(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn stage_displays_keeps_the_private_desktop_name_and_replaces_stale_bounds() {
+        let source = tempfile::tempdir().unwrap();
+        let data = tempfile::tempdir().unwrap();
+        let files = [
+            (
+                "screens.json",
+                "[[-720,0,1440,900],[-600,40],[[[0,0,720,900],1],[[-720,0,0,900],1.5]]]",
+            ),
+            ("0.png", "primary"),
+            ("1.png", "left"),
+        ];
+        for (name, bytes) in files {
+            fs::write(source.path().join(name), bytes).unwrap();
+        }
+        let desktop = ("EXACT_TEST_DESKTOP".into(), "ExactTest-private".into());
+        let mut vars = vec![
+            desktop.clone(),
+            ("exact_test_desktop_bounds".into(), "stale".into()),
+        ];
+        stage_displays(Some(source.path()), data.path(), &mut vars).unwrap();
+        let bounds = (
+            "EXACT_TEST_DESKTOP_BOUNDS".into(),
+            "[-720,0,1440,900]".into(),
+        );
+        assert_eq!(vars, [desktop.clone(), bounds]);
+        for (name, bytes) in files {
+            assert_eq!(fs::read(data.path().join(name)).unwrap(), bytes.as_bytes());
+        }
+        stage_displays(None, data.path(), &mut vars).unwrap();
+        assert_eq!(vars, [desktop]);
+    }
 
     fn frame(change: impl FnOnce(&mut serde_json::Value)) -> Frame {
         serde_json::from_value(frame_json(change)).unwrap()

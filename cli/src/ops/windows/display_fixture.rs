@@ -32,8 +32,12 @@ impl Provider {
 
     fn take(&mut self, directory: &Path, folder: &Path) -> Result<Snapshot, String> {
         self.release()?;
-        let bytes=fs::read(directory.join("screens.json")).map_err(|_| {
-            r#"captureScreens requires `answer call "captureScreens" with {"image":"display.png"}` first in the test."#.to_string()
+        let bytes = fs::read(directory.join("screens.json")).map_err(|_| {
+            concat!(
+                r#"Start the test with `answer call "captureScreens" with {"image":"display.png"}` "#,
+                "or supply displays, pointerX and pointerY for multiple screens."
+            )
+            .to_string()
         })?;
         let ([left, top, width, height], [pointer_x, pointer_y], rows): Desktop =
             serde_json::from_slice(&bytes).map_err(|e| e.to_string())?;
