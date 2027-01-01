@@ -48,7 +48,7 @@ internal fun ExactFieldHost.applyFieldCommand(id: Int, blur: Boolean) {
 /** `focus("id")` and `blur()`, for a field or for an element of [canvas] that takes keys. */
 internal fun ExactFieldHost?.moveFocus(canvas: ExactCanvasView?, id: Int, blur: Boolean, choice: Boolean = false) = inOrder(id) {
     this?.applyFieldCommand(id, blur)
-    if (FOCUS_GROUPS && !blur && canvas?.focusGroupButton(id) == true) {
+    if (FOCUS_GROUPS && !blur && canvas?.focusGroupButton(id, choice) == true) {
         if (CHOICE_KEYS && choice) canvas.followChoice(id)
         return@inOrder
     }

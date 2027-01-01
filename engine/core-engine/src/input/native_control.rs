@@ -21,8 +21,8 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             if kind == NativeEvent::ControlChange {
                 if let Some(key) = value.strip_prefix("choice ") {
                     use exact_scene::Role;
-                    let scene = self.view.scene.snapshot();
-                    if matches!(scene.role(target.node), Some(Role::Treeitem | Role::Option)) {
+                    let role = self.view.scene.snapshot().role(target.node);
+                    if matches!(role, Some(Role::Treeitem | Role::Option)) {
                         return self.move_choice(target.node, key);
                     }
                 }

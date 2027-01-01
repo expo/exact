@@ -62,6 +62,7 @@ func choiceList(_ scene: Snapshot, _ root: UInt32, _ stop: FocusStop) -> Bool {
     prefix.target = stop
   } else {
     prefix.target = nil
+    prefix.text = ""
   }
   if windowChoices, typing || key == "Home" || key == "End" || key == "PageUp" || key == "PageDown",
     choiceList(scene, group.id, stop)

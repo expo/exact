@@ -1201,11 +1201,11 @@ component App:
 
 On the web, in a [virtualized listbox](../../@main/web/ELEMENTS-AND-STYLES.md#text-dates-images-and-lists), put `role="option"` on the root of each row. End and typing can reach options outside the visible window.
 
-For a native virtualized list, put `role="listbox"` on the list and `role="option"` on the focusable button or pressable box at the root of each row. For a tree, use `role="tree"` and `role="treeitem"`. A choice nested inside another box participates only while mounted.
+For a native listbox, put `role="listbox"` on a `list` with `virtualized=true`. Give the loop one root element, a focusable button or pressable box with `role="option"`. For a tree, use `role="tree"` and `role="treeitem"`. A choice nested inside another box participates only while mounted.
 
-With the choice at the row root, Home and End reach the first and last available rows. Page Up and Page Down move by one viewport with a row of overlap. These keys and typing skip disabled rows and rows with a different role, even outside the window. The list scrolls the destination into view and gives it keyboard focus.
+With this row structure, Home and End reach the first and last available choices. Where supported, Page Up and Page Down move by one viewport with a row of overlap. These keys and typing skip disabled rows and rows with a different role, even outside the window. The list scrolls the destination into view and gives it keyboard focus.
 
-Typing searches from the next row and wraps once. The next letter of a longer prefix checks the current match first. Each key checks at most 4,096 rows. Give the item an `aria-label` or a plain text title. A row whose name needs a mounted subtree, such as a button containing several text elements, needs an explicit label to participate in this search.
+Typing starts at the next row and wraps once. The next letter of a longer prefix checks the current match first. Each letter checks at most 4,096 rows and stops at the first match. Use `aria-label`, a plain title or a single unconditional text child. Give conditional or compound titles an explicit label. The search skips a name it cannot read without mounting the row.
 
 Write the keys yourself for virtualized trees on the web. A field that controls a popup keeps its own keys. Other roles, including `treegrid` and `menubar`, still need app keys. To avoid the `lower-role-keys` warning, handle the keys with `keydown` on the group or a member. If another element names the listbox or tree in `aria-controls`, handle the keys on that element. If the group uses `aria-activedescendant`, handle the keys on the group and update the active item’s id.
 

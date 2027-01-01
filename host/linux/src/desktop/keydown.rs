@@ -213,6 +213,7 @@ fn attach(state: &WindowState, escape: Rc<screen::Escape>, initial: u64) -> Watc
                     }
                     // An action around a toolbar or a grid hears its keys after the focus has moved.
                     let repeat = stroke.repeat;
+                    let destination = Cell::new(None);
                     let moves = |presses| {
                         let key = event.downcast_ref::<gdk::KeyEvent>()?;
                         let window = weak.upgrade()?;
@@ -222,7 +223,11 @@ fn attach(state: &WindowState, escape: Rc<screen::Escape>, initial: u64) -> Watc
                                 &window,
                                 key.keyval(),
                                 event.modifier_state(),
-                                groups::By { presses, repeat },
+                                groups::By {
+                                    presses,
+                                    repeat,
+                                    heard: Some(&destination),
+                                },
                                 &input,
                             ),
                         )
@@ -234,10 +239,11 @@ fn attach(state: &WindowState, escape: Rc<screen::Escape>, initial: u64) -> Watc
                     };
                     if moved {
                         // A list seek can retire the widget before GTK receives the new frame.
-                        let seek = inside.typed.borrow_mut().pending();
-                        if let Some(seek) = seek {
+                        if let Some((seek, typing)) = destination.take() {
                             let Ok(at) = seek.await else { continue };
-                            inside.typed.borrow_mut().follow(at);
+                            if typing {
+                                inside.typed.borrow_mut().follow(at);
+                            }
                             node = Some(at);
                         }
                     }

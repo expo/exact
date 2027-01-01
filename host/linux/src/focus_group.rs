@@ -216,7 +216,7 @@ impl Items for Choices {
 enum Match {
     Here(At),
     #[cfg(all(target_os = "linux", feature = "desktop"))]
-    Seeking(futures_channel::oneshot::Receiver<At>),
+    Seeking(At, futures_channel::oneshot::Receiver<At>),
 }
 
 /// The start of a label, while a person types it without a pause.
@@ -230,25 +230,18 @@ pub(crate) struct Typed {
 
 impl Typed {
     pub fn follow(&mut self, at: At) {
-        self.at = Some(Match::Here(at));
+        if self.time.is_some() {
+            self.at = Some(Match::Here(at));
+        }
     }
 
     #[cfg(all(target_os = "linux", feature = "desktop"))]
     pub fn seek(&mut self) -> futures_channel::oneshot::Sender<At> {
         let (reply, result) = futures_channel::oneshot::channel();
-        self.at = Some(Match::Seeking(result));
-        reply
-    }
-
-    #[cfg(all(target_os = "linux", feature = "desktop"))]
-    pub fn pending(&mut self) -> Option<futures_channel::oneshot::Receiver<At>> {
-        match self.at.take() {
-            Some(Match::Seeking(reply)) => Some(reply),
-            other => {
-                self.at = other;
-                None
-            }
+        if let Some(Match::Here(from)) = self.at {
+            self.at = Some(Match::Seeking(from, result));
         }
+        reply
     }
 
     const PAUSE: Duration = Duration::from_millis(700);
@@ -260,7 +253,10 @@ impl Typed {
         let at = match self.at.as_mut() {
             Some(Match::Here(at)) => Some(*at),
             #[cfg(all(target_os = "linux", feature = "desktop"))]
-            Some(Match::Seeking(reply)) => reply.try_recv().ok().flatten(),
+            // A second letter can arrive while the first still owns the old focus.
+            Some(Match::Seeking(from, reply)) => {
+                reply.try_recv().ok().map(|at| at.unwrap_or(*from))
+            }
             None => None,
         };
         if !soon || at != Some(focused) || self.text == letter {
@@ -430,5 +426,31 @@ impl<T> Group<T> {
             self.selected = Some(self.stops.len());
         }
         self.stops.push(target);
+    }
+}
+
+#[test]
+fn only_typing_follows_a_list_seek() {
+    let at = (1, 1);
+    let choices = Choices {
+        keys: Keys::default(),
+        items: vec![Item {
+            at,
+            name: "Zoom".into(),
+            state: 0,
+            branch: None,
+            off: false,
+            row_root: true,
+        }],
+    };
+    let mut typed = Typed::default();
+    for key in ["Home", "End", "PageUp", "PageDown"] {
+        choices.window_key(at, "z", false, &mut typed).unwrap();
+        assert_eq!(
+            choices.window_key(at, key, false, &mut typed),
+            Some((key.into(), false))
+        );
+        typed.follow((2, 1));
+        assert!(typed.at.is_none() && typed.text.is_empty());
     }
 }

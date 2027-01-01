@@ -285,7 +285,7 @@ fn virtual_pages_stop_at_the_ends() {
   view:
     list virtualized=true role="listbox" height=20 estimated-item-height=40:
       for i in range({count}) key=i:
-        button i.toString() height=40 role="option" disabled=(i > 0)
+        button (i == 0 ? "Zebra" : i.toString()) height=40 role="option" disabled=(i > 0)
 "#
         ))
         .unwrap();
@@ -298,9 +298,14 @@ fn virtual_pages_stop_at_the_ends() {
             .into_iter()
             .find(|&n| scene.role(n) == Some(exact_scene::Role::Option));
         assert_eq!(first.is_some(), count != 0);
-        for key in ["PageDown", "PageUp"] {
+        for key in ["PageDown", "PageUp", "ze"] {
             assert_eq!(
-                engine.seek_choice(first.unwrap_or(0), key, false, exact_scene::choices::starts),
+                engine.seek_choice(
+                    first.unwrap_or(0),
+                    key,
+                    key == "ze",
+                    exact_scene::choices::starts
+                ),
                 None
             );
         }

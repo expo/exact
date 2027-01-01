@@ -266,7 +266,7 @@ impl Groups {
         window: &Window,
         name: &str,
         held: gdk::ModifierType,
-        by: By,
+        by: By<'_>,
         input: &Sender<Action>,
     ) -> Option<bool> {
         let shift = held == gdk::ModifierType::SHIFT_MASK;
@@ -278,7 +278,13 @@ impl Groups {
         let stops = &group.group.stops;
         let seek = items.window_key(node(stops[at]), name, shift, &mut self.typed.borrow_mut());
         if let Some((text, typing)) = seek {
-            let reply = self.typed.borrow_mut().seek();
+            let reply = if let Some(heard) = by.heard {
+                let (reply, result) = futures_channel::oneshot::channel();
+                heard.set(Some((result, typing)));
+                reply
+            } else {
+                self.typed.borrow_mut().seek()
+            };
             let _ = input.send(Action::Choice(stops[at], text, typing, reply));
             window.set_focus_visible(true);
             return Some(true);
@@ -320,7 +326,7 @@ impl Groups {
         window: &Window,
         key: gdk::Key,
         mods: gdk::ModifierType,
-        by: By,
+        by: By<'_>,
         input: &Sender<Action>,
     ) -> bool {
         let Some(name) = keydown::editing_name(key) else {
@@ -403,9 +409,13 @@ impl Groups {
     }
 }
 
+type Destination = Cell<Option<(futures_channel::oneshot::Receiver<Node>, bool)>>;
+
 /// How a key comes to a group.
 #[derive(Clone, Copy)]
-pub(super) struct By {
+pub(super) struct By<'a> {
+    /// A listener needs the destination even when the key ends a prefix.
+    pub heard: Option<&'a Destination>,
     /// The key can press an item or a radio button. An action of the app can first prevent that.
     pub presses: bool,
     /// The key stays down.
@@ -439,6 +449,7 @@ impl Keys {
             let window = keys.widget().and_downcast::<Window>();
             let window = window.filter(|_| !arrows.heard.get());
             let by = By {
+                heard: None,
                 presses: true,
                 repeat: down.replace(Some(code)) == Some(code),
             };

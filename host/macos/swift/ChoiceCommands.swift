@@ -32,9 +32,18 @@ extension MacKeyGroups {
     if input == "PageUp" || input == "PageDown", !choiceList(scene, group.id, stop) {
       return false
     }
-    return choiceMove(
-      host, scene, group, stop, input, event.timestamp, repeating: event.isARepeat,
-      focus: { focus($0, host) }, press: { _ = host.performAccessiblePress(stop.id) })
+    guard
+      choiceMove(
+        host, scene, group, stop, input, event.timestamp, repeating: event.isARepeat,
+        focus: { focus($0, host) }, press: { _ = host.performAccessiblePress(stop.id) })
+    else { return false }
+    if macOrderedKeys && windowChoices && choiceList(scene, group.id, stop),
+      host.shortcutInput.holdListener(host, { _ = $0.dispatchMacKeyEvent(event, toWorld: false) })
+    {
+      return true
+    }
+    _ = host.dispatchMacKeyEvent(event, toWorld: false)
+    return true
   }
 }
 
@@ -46,6 +55,9 @@ extension MacKeyGroups {
   let target = ExactSceneTarget(
     revision: scene.header.revision, node: stop.id, generation: stop.generation)
   let kind = SceneNativeEvent.controlchange.rawValue
+  if macOrderedKeys {
+    return host.shortcutInput.postFocus(session, target, scene, kind, value)
+  }
   if postAppNativeEvent(session, target, kind, value, scene) || !macCoreOffMain {
     host.take()
   }

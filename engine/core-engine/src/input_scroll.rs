@@ -38,8 +38,28 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             return None;
         }
         let (session, slot) = self.mounted_node(focused)?;
+        let skip_disabled = !cfg!(exact_android_canvas);
         let (list, at) =
-            session.choice_position(slot, key, typing, !cfg!(exact_android_canvas), starts)?;
+            session.choice_position(slot, key, typing, skip_disabled, starts, |node| {
+                use exact_scene::{flag, state, Authored};
+                let scene = self.view.scene.snapshot();
+                let unavailable = state::HIDDEN
+                    | if skip_disabled {
+                        state::ARIADISABLED
+                    } else {
+                        0
+                    };
+                scene.role(node) == scene.role(focused)
+                    && !scene.inert(node)
+                    && !scene.display_none(node)
+                    && scene
+                        .item(node)
+                        .is_some_and(|item| item.node.flags & flag::DISABLED == 0)
+                    && !scene
+                        .row::<Authored>(node)
+                        .is_some_and(|(a, _)| a.state & unavailable != 0)
+                    && (!typing || scene.name(node).is_some_and(|name| starts(&name, key)))
+            })?;
         self.view.forget_frames();
         let session = self.session.as_mut()?;
         let row = session.reveal_position(list, at).ok()??;

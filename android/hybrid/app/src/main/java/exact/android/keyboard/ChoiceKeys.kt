@@ -60,6 +60,7 @@ internal open class ChoiceKeys {
     }
 
     fun endLabel() {
+        text = ""
         found = 0 to 0
     }
 }
