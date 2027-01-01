@@ -191,6 +191,26 @@ fn seeded_an_element_hears_a_press_in_the_field_that_has_the_focus() {
     );
 }
 
+/// The window sends no `Cancel` when this press gives a field the focus.
+#[test]
+fn seeded_a_button_that_moves_the_focus_to_a_field_keeps_its_press() {
+    let source = page(
+        r#"      button press=go pointerdown=ask pointerup=up pointercancel=lost width=100 height=30:
+        text "Ask"
+      input id="code" testId="code" aria-label="Code" value="" width=100 height=30"#,
+    );
+    let source = source.replace(
+        "  action go:",
+        "  action ask:\n    focus(\"code\")\n  action go:",
+    );
+    let mut display = open(&source);
+    send(&mut display, [MouseDown(10, 10, NONE), Expose]);
+    assert_eq!(display.host.focus(), display.host.find("code"));
+    send(&mut display, [MouseUp(10, 10, NONE)]);
+    let log = display.host.text("log").unwrap();
+    assert_eq!(log, "up 10,10 press ");
+}
+
 #[test]
 fn seeded_a_down_after_a_capture_listener_has_its_end() {
     let source = r##"component App:
@@ -201,6 +221,9 @@ fn seeded_a_down_after_a_capture_listener_has_its_end() {
     log = `${log}${what} ${e.target} ${e.offsetX},${e.offsetY}; `
   action say(what: string):
     log = `${log}${what}; `
+  action stop:
+    log = `${log}stop; `
+    stopPropagation()
   view:
     column width=300 height=400:
       column width=100 height=40 pointerdowncapture=hear("around") pointerdown=hear("down") pointerup=say("up"):
@@ -213,6 +236,8 @@ fn seeded_a_down_after_a_capture_listener_has_its_end() {
       column width=300 height=40 pointerdowncapture=hear("around") pointerdown=hear("down") pointerup=say("up"):
         box id="second" width=300 height=40 pointerup=say("inner"):
           input id="level" type="range" value=50 aria-label="Level" width=150 height=40
+      column width=300 height=40 pointerdowncapture=stop pointerdown=hear("down") pointerup=say("up"):
+        button "Off" disabled=true pointerdown=say("own down") pointerup=say("own up") width=150 height=40
       text log testId="log"
       button press=clear testId="clear" position="absolute" top=380 left=0 width=40 height=20:
         text "x"
@@ -228,6 +253,8 @@ fn seeded_a_down_after_a_capture_listener_has_its_end() {
         ((20, 140), "around level 20,20; down level 20,20; inner;"),
         // The box holds the press and hears its end.
         ((200, 100), "around first 200,20; down first 200,20; inner;"),
+        // As in Chromium, a listener that stops the down stops no up.
+        ((20, 180), "stop; own up;"),
     ] {
         assert_eq!(press_at(&mut display, at), log);
     }

@@ -540,12 +540,30 @@ pub(super) fn hear_early(
         };
         let events = gtk4::EventControllerLegacy::new();
         events.set_propagation_phase(gtk4::PropagationPhase::Capture);
-        let (tx, pressed) = (tx.clone(), RefCell::default());
+        let pressed = Rc::new(RefCell::<Option<Pressed>>::default());
+        // A list or a menu that opens takes the pointer. GTK then cancels the gestures of the window
+        // and sends it no event, also not of the release. The press ends where it began.
+        let gesture = GestureDrag::new();
+        gesture.set_propagation_phase(gtk4::PropagationPhase::Capture);
+        let (to, ended) = (tx.clone(), pressed.clone());
+        gesture.connect_cancel(move |_, _| {
+            if let Some(Pressed {
+                target, contact, ..
+            }) = ended.take()
+            {
+                let edge = ContactEdge::EarlyCancel;
+                let contact = Contact { edge, ..contact };
+                let _ = to.send(Action::Contact(target, Box::new(contact)));
+            }
+        });
+        root.add_controller(gesture);
+        let tx = tx.clone();
         events.connect_event(move |events, event| {
             if let Some(root) = events.widget() {
                 let told = early(&root, event, &pressed).or_else(|| {
-                    let edge = early_end(event, pressed.borrow().as_ref()?)?;
-                    pressed.take()?.at(&root, event, edge)
+                    let mut pressed = pressed.borrow_mut();
+                    let pressed = pressed.take_if(|pressed| pressed.lifts(event))?;
+                    pressed.lifted(&root, event)
                 });
                 if let Some((target, contact)) = told {
                     let _ = tx.send(Action::Contact(target, Box::new(contact)));
@@ -566,32 +584,28 @@ pub(super) fn hear_early(
 struct Pressed {
     holder: Holder,
     target: Target,
+    contact: Contact,
     /// The widget that places the target. The press can remove it.
     widget: glib::WeakRef<Widget>,
 }
 
 impl Pressed {
     /// The end of the press. The pointer can be outside the window.
-    fn at(self, root: &Widget, event: &gdk::Event, edge: ContactEdge) -> Option<(Target, Contact)> {
+    fn lifted(self, root: &Widget, event: &gdk::Event) -> Option<(Target, Contact)> {
         let widget = self.widget.upgrade().filter(|w| w.is_ancestor(root));
         let (target, widget) = match widget {
             Some(widget) => (self.target, widget),
             None => shown(&gesture::pick(root, event, gtk4::PickFlags::INSENSITIVE)?)?,
         };
+        let edge = ContactEdge::EarlyUp;
         let contact = forms::contact(&widget, event)?;
         Some((target, Contact { edge, ..contact }))
     }
-}
 
-/// How an event ends a press.
-fn early_end(event: &gdk::Event, pressed: &Pressed) -> Option<ContactEdge> {
-    use gdk::EventType::*;
-    let held = || forms::holder(event).as_ref() == Some(&pressed.holder);
-    match event.event_type() {
-        ButtonRelease | TouchEnd if held() => Some(ContactEdge::EarlyUp),
-        TouchCancel if held() => Some(ContactEdge::EarlyCancel),
-        GrabBroken => Some(ContactEdge::EarlyCancel),
-        _ => None,
+    fn lifts(&self, event: &gdk::Event) -> bool {
+        use gdk::EventType::{ButtonRelease, TouchEnd};
+        matches!(event.event_type(), ButtonRelease | TouchEnd)
+            && forms::holder(event).as_ref() == Some(&self.holder)
     }
 }
 
@@ -622,6 +636,7 @@ fn early(
     pressed.replace(Some(Pressed {
         holder: forms::holder(event)?,
         target,
+        contact,
         widget: widget.downgrade(),
     }));
     Some((target, Contact { edge, ..contact }))

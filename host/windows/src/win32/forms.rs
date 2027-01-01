@@ -299,7 +299,8 @@ impl Editor {
         }))
     }
 
-    /// Whether `hwnd` is the field and takes over the press that the page heard.
+    /// Whether `hwnd` is the field, and the mouse still holds the press that the page heard. The
+    /// field takes the mouse over and tells its end, or the window keeps the mouse and does.
     #[cfg(feature = "pointers")]
     pub unsafe fn takes_over(&self, hwnd: isize) -> bool {
         let field = self

@@ -219,3 +219,61 @@ fn seeded_a_disabled_button_hears_the_end_of_its_press_in_a_real_window() {
         "contacts::tests::controls::seeded_a_disabled_button_hears_the_end_of_its_press_in_a_real_window";
     in_window(name, contract::compile(DISABLED).unwrap(), press_disabled());
 }
+
+const ENDS: &str = r#"component App:
+  state log = ""
+  action clear:
+    log = ""
+  action say(what: string):
+    log = `${log}${what}; `
+  action stop:
+    log = `${log}stop; `
+    stopPropagation()
+  view:
+    column width=400 height=400:
+      text "Page" width=100 height=40
+      column pointerdowncapture=say("around") width=300 height=40:
+        button "Off" disabled=true pointerdown=say("down") pointerup=say("up") pointercancel=say("cancel") width=100 height=40
+      column pointerdowncapture=stop pointerdown=say("down") pointerup=say("up") width=300 height=40:
+        button "Still" disabled=true pointerdown=say("own down") pointerup=say("own up") width=100 height=40
+      column pointerdowncapture=say("around") pointerdown=say("down") pointerup=say("up") width=200 height=60:
+        scroll width=200 height=60:
+          box width=180 height=300
+      select aria-label="Size" value="s" width=100 height=40:
+        option "Small" value="s"
+        option "Large" value="l"
+      button "Clear" press=clear width=100 height=40
+      text `Log ${log}.`
+"#;
+
+/// The ends of a press that no widget of GTK hears.
+async fn press_ends() {
+    let hand = Hand::opened("Page").await;
+    // A list that opens takes the pointer, and GTK tells the window nothing of the release.
+    cleared(&hand).await;
+    hand.key("shift+Tab").await;
+    at(&hand, 40., [20., 20.], &["mousedown", "1"]).await;
+    logs(&hand, "around; down; ").await;
+    hand.key("space").await;
+    logs(&hand, "around; down; cancel; ").await;
+    hand.run(&["mouseup", "1"]).await;
+    hand.key("Escape").await;
+    cleared(&hand).await;
+    // As in Chromium, a listener that stops the down stops no up.
+    at(&hand, 80., [20., 20.], &["click", "1"]).await;
+    logs(&hand, "stop; own up; ").await;
+    cleared(&hand).await;
+    // The capture listener and what it goes with hear a press on a scroll bar too.
+    at(&hand, 120., [197., 20.], &["click", "1"]).await;
+    at(&hand, 120., [20., 20.], &["click", "1"]).await;
+    logs(&hand, "around; down; up; around; down; up; ").await;
+    hand.0.close();
+}
+
+#[test]
+#[ignore = "requires an isolated X11 display with xdotool"]
+fn seeded_a_press_that_gtk_keeps_from_its_element_has_one_end_in_a_real_window() {
+    let name =
+        "contacts::tests::controls::seeded_a_press_that_gtk_keeps_from_its_element_has_one_end_in_a_real_window";
+    in_window(name, contract::compile(ENDS).unwrap(), press_ends());
+}
