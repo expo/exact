@@ -374,9 +374,22 @@ page made. A file on another origin needs that server's
 
 An app's own source or module named `loadModel` or `unloadModel` keeps its
 meaning. A function that only `app.ts` exports cannot have that name and a
-literal first argument. Other hosts do not load models into a running world yet,
-and `exact check` refuses the call there. In an app for those hosts as well, put
-the `send` under `if page.platform == "web":`, where `page` is `exactPage()`.
+literal first argument.
+
+iOS, macOS and Android [load a converted model from a direct HTTPS
+URL](SPATIAL.md#load-an-upload-into-a-running-renderer) with the same two calls.
+That section says what the game and the build need. On these hosts, declare the
+mutation as `shape bool` and pass a full `https://` URL. A path such as
+`/uploads/fox.model` fails.
+
+`exact check` refuses the calls for tvOS, Linux and Windows. In an app for those
+hosts as well, put each `send` under a test that names the hosts that load models,
+where `page` is `exactPage()`:
+
+```text
+if page.platform == "web" || page.platform == "ios" || page.platform == "macos" || page.platform == "android":
+  send shown = loadModel("world", "stage", url)
+```
 
 **From a page's own script,** the handle that `mount` or `open` returns has
 `loadModel(place, bytes)` and `unloadModel(place)`. Each promise settles as the
@@ -425,8 +438,9 @@ component App:
 The list comes with the answer that says the model is drawn, in the order of the
 file. It is empty for a model with no animations and after `unloadModel`. A load
 that is refused leaves the old model in place, and its list too. Only the web
-answers with the list. For Android, keep a mutation of `shape bool` and choose
-between the two by the `platform` field of `exactPage()`.
+answers with the list and runs `sendGameMessage`. For iOS, macOS and Android,
+keep a mutation of `shape bool` and guard `LoadedModel` sends and
+`sendGameMessage` by the `platform` field of `exactPage()`.
 
 The game plays the one that the app names. The [animated
 preview](../fixtures/model-preview/animated/src/lib.rs) is a whole game for this
