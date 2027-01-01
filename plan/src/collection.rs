@@ -79,6 +79,9 @@ use exact_sort::SmallSort;
 
 include!(concat!(env!("OUT_DIR"), "/collection.rs"));
 
+/// A poll can run a mutation handler only in an archive with the kept mutation reader.
+pub const KEPT_MUTATIONS: bool = cfg!(exact_kept_mutations);
+
 // Collection bodies inline components. The product selects cursor resources separately
 // from these source, default and routing tables.
 const BODY_TABLES: u128 = table_id::BASE_MASK

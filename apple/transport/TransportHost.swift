@@ -8,7 +8,7 @@ final class TransportOwner {
   var persistKept = false
   private var keptWriteSeq: UInt64 = 0
   fileprivate let keptQueue = DispatchQueue(label: "exact.kept.io", qos: .utility)
-  #if DEVELOPMENT
+  #if LAUNCH_OBSERVATION
     var launch: LaunchObservation?
   #endif
 
@@ -153,7 +153,7 @@ func installAppTransport(_ screen: ScreenController, _ view: SessionView) {
     return
   }
   view.installTransport(owner, persistKept: primarySingle)
-  #if DEVELOPMENT
+  #if LAUNCH_OBSERVATION
     observeLaunchTransport(owner)
   #endif
 }
@@ -186,7 +186,7 @@ func openWindowless(_ view: SessionView, _ raw: UnsafeMutableRawPointer) -> Bool
 }
 
 func pumpAppTransport(_ view: SessionView) {
-  #if DEVELOPMENT
+  #if LAUNCH_OBSERVATION
     view.transport?.launch?.opened = sinceProcessStart()
   #endif
   view.transport?.carrier.pump()

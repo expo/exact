@@ -1430,11 +1430,27 @@ component App:
             ..Default::default()
         };
         let mut swift = String::new();
-        hooks.link_origin_requests(
-            transport::should_link(true, false, &plan),
-            false,
-            &mut swift,
+        hooks.link_origin_requests(transport::should_link(true, false, &plan), &mut swift);
+        let mut header = String::new();
+        hooks
+            .link_images(
+                &CoreArchivePlan::default(),
+                false,
+                false,
+                &mut header,
+                &mut swift,
+            )
+            .unwrap();
+        assert_eq!(
+            header.contains("bool exact_origin_view_image_sizes("),
+            image
         );
+        assert_eq!(
+            swift.contains("let exact_images_sizes = exact_origin_view_image_sizes"),
+            image
+        );
+        assert_eq!(swift.contains("takeEarlyTransport()"), http);
+        assert!(!swift.contains("readLaunchAudit"));
         let (_, args) = origin_product::command(
             dir.path(),
             (catalogue::target(true), false),
@@ -1444,6 +1460,8 @@ component App:
         .unwrap();
         assert_eq!(swift.contains("installTransport"), http);
         assert_eq!(args.iter().any(|arg| arg == "requests"), http);
-        assert_eq!(args.join(" ").contains("exact_canvas_images"), image);
+        let flags = args.join(" ");
+        assert_eq!(flags.contains("exact_canvas_images"), image);
+        assert!(!flags.contains("exact_kept_mutations"));
     }
 }

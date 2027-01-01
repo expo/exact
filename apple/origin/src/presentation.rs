@@ -646,7 +646,10 @@ mod windows {
     });
 
     entry!(exact_origin_view_take_window_intent(s, url: *mut *const u8, url_len: *mut usize, target: *mut *const u8, target_len: *mut usize, reuse: *mut bool, epoch: *mut u64) -> u32 {
-        let intent = s.call(|engine| Ok(engine.pop_window_intent())).flatten();
+        let intent = s.started.engine.0.pop_window_intent();
+        if exact_plan::collection::KEPT_MUTATIONS {
+            s.post_released();
+        }
         exact_apple_session::window::write_window_intent_out(&mut s.started.io, intent, url, url_len, target, target_len, reuse, epoch)
     });
 }

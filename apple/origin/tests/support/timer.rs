@@ -52,7 +52,8 @@ pub(super) fn mounted_with_wakes(
     let path = temp.path().canonicalize().unwrap().join("timer");
     let (wake, wakes) = mpsc::channel();
     let plan = app.plan.plan();
-    let requests = !plan.modules.is_empty() || plan.app_sources().next().is_some();
+    let requests =
+        !plan.modules.is_empty() || plan.app_sources().next().is_some() || !plan.fetches.is_empty();
     let router = app.plan.plan().router.is_some();
     let mut starting = crate::start_with_registry(
         app.envelope.clone(),
@@ -1195,5 +1196,133 @@ fn the_first_worker_sample_can_write_to_the_opening_collection() {
             view.pump();
         }
         exact_origin_view_free(raw);
+    }
+}
+
+#[cfg(feature = "windows")]
+#[test]
+fn a_kept_refusal_reaches_the_writer_on_the_entry_that_adopts_it() {
+    use exact_collection_door::Collections;
+    use exact_engine_api::{Reply, ShownInputs};
+    use std::time::Instant;
+
+    let app = clock_fixture(
+        r#"type Note = { id: string, title: string }
+source buy() -> string:
+  url "https://shop.example/orders/{operation}"
+  method "POST"
+collection notes: Note key id origin:
+  order (id)
+component App:
+  state reason = ""
+  mutation bought as shape string
+    keep 5m
+    on failed(e):
+      reason = e.code
+      write notes.put(Note(id="one", title=e.code))
+  action buy:
+    send bought = buy()
+  view:
+    column:
+      button "Buy" press=buy testId="buy"
+      list virtualized=true height=200 estimated-item-height=48:
+        for note in notes:
+          row height=48:
+            text note.title
+"#,
+    );
+    for entry in ["post", "http", "window", "shown", "pump"] {
+        let (raw, dir, wakes) = mounted_with_wakes(&app);
+        let view = unsafe { &mut *raw.cast::<Presentation>() };
+        view.started
+            .app()
+            .set_kept_folder(dir.path().join("orders"));
+        let end = Instant::now() + Duration::from_secs(10);
+        let wait = || {
+            wakes
+                .recv_timeout(end.saturating_duration_since(Instant::now()))
+                .unwrap_or_else(|e| panic!("{entry} waiting for the worker: {e}"));
+        };
+        extern "C" fn now() -> f64 {
+            50_000.
+        }
+        unsafe {
+            assert!(exact_origin_view_live_clock(raw, now));
+            open(raw, true);
+        }
+        let view = unsafe { &mut *raw.cast::<Presentation>() };
+        while view.started.engine.0.collection_opening() {
+            wait();
+            view.pump();
+        }
+        let button = unsafe {
+            let revision = Box::from_raw(exact_origin_view_take(raw).cast::<Revision>());
+            target(raw, &revision, "buy")
+        };
+        let view = unsafe { &mut *raw.cast::<Presentation>() };
+        assert!(view.post_input(button, Event::Press { node: button.node }));
+        assert!(view.run_engine());
+        let engine = &mut view.started.engine.0;
+        let work = loop {
+            if let Some(work) = engine.take_work().pop() {
+                break work;
+            }
+            wait();
+        };
+        let refusal = Reply::Response {
+            status: 400,
+            headers: vec![],
+            body: vec![],
+        };
+        engine.deliver(&work.capability, refusal);
+        let identity = engine.shown_identity();
+        loop {
+            wait();
+            let view = unsafe { &mut *raw.cast::<Presentation>() };
+            match entry {
+                "post" => assert!(view.post_navigation(Event::Clock { by_ms: Some(0.) })),
+                "http" => {
+                    view.call(|engine| Ok(engine.take_work())).unwrap();
+                }
+                "window" => unsafe {
+                    windows::exact_origin_view_take_window_intent(
+                        raw,
+                        &mut ptr::null(),
+                        &mut 0,
+                        &mut ptr::null(),
+                        &mut 0,
+                        &mut false,
+                        &mut 0,
+                    );
+                },
+                "shown" => {
+                    let engine = &mut view.started.engine.0;
+                    let before = engine.next_turn_index();
+                    assert_eq!(
+                        engine.post_shown(
+                            identity,
+                            button.revision,
+                            button.generation,
+                            Event::Press { node: button.node }
+                        ),
+                        Verdict::Queued
+                    );
+                    assert_eq!(before, engine.next_turn_index());
+                    view.run_engine();
+                }
+                _ => view.pump(),
+            }
+            let view = unsafe { &mut *raw.cast::<Presentation>() };
+            let engine = &mut view.started.engine.0;
+            if engine.slot("reason") == Some(&Value::str("error")) {
+                assert_eq!(engine.unsaved(), 1, "{entry} lost the refusal");
+                assert!(
+                    engine.take_collection_work().is_empty(),
+                    "{entry} left the edit unposted"
+                );
+                break;
+            }
+        }
+        unsafe { exact_origin_view_free(raw) };
     }
 }

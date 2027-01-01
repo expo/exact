@@ -39,7 +39,7 @@ impl Collecting {
 
     /// Taking a window intent also checks the shared app for kept replies.
     pub fn pop_window_intent(&mut self) -> Option<WindowIntent> {
-        self.turn(CoreEngine::pop_window_intent)
+        self.kept_turn(CoreEngine::pop_window_intent)
     }
 
     forward_methods! { Collecting;

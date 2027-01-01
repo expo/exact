@@ -189,10 +189,6 @@ pub(super) fn link(
     }];
     let mut launch_marks = false;
     let mut multiple_scenes = false;
-    let audit_launch = match action {
-        BuildAction::LinkWithLaunchAudit(source) => Some(source),
-        _ => None,
-    };
     let default_world = default_world(&app_worlds).unwrap_or("world");
     let hooks = if let Some(((plan, map), bytes, vector_data)) = compiled {
         let vectors = vector_data.is_some();
@@ -1285,7 +1281,7 @@ pub(super) fn link(
         );
         let transport = account_origin::transport(transport, origin.as_ref());
         let launch_transport = transport::should_link(transport, reloadable, &plan);
-        hooks.link_origin_requests(launch_transport, audit_launch.is_some(), &mut registry);
+        hooks.link_origin_requests(launch_transport, &mut registry);
         let live_reads = reloadable || plan.has_live_sources();
         let account_live = live_reads && account;
         sources.swift(
@@ -1295,11 +1291,11 @@ pub(super) fn link(
         sources.swift(account_live, "transport/ReplyProtocol");
         sources.swift(account_live, "account-origin/swift/AccountOriginProtocol");
         hooks.link_source_pictures(&mut header, &mut registry, account);
-        launch_marks = development && launch_transport;
+        launch_marks = development && launch_transport && !hooks.local_collection;
         if !embedded {
             registry += &swift_hooks::launch_hooks(
                 launch_marks,
-                audit_launch.is_some(),
+                matches!(action, BuildAction::LinkWithLaunchAudit(_)),
                 launch_transport,
                 hooks.local_collection && simulator_checks,
                 simulator_checks,
@@ -1416,7 +1412,7 @@ pub(super) fn link(
         sources.push(root().join("apple/swift/Reference.swift"));
         swift_hooks::SwiftHooks::without_a_plan(typography, native_hints, is_resident)
     };
-    publication::add_launch_sources(&mut sources, &out, options, launch_marks, audit_launch)?;
+    publication::launch_sources(&mut sources, &out, options, launch_marks, &hooks, &action)?;
     let keeps = simulator_dev
         && matches!(
             action,

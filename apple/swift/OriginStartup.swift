@@ -152,6 +152,8 @@ class OriginStartup: UIViewController, UIWindowSceneDelegate {
   // The store is already open while a ready scene waits for a positive layout.
   var collectionSession: UnsafeMutableRawPointer? { mounted?.session ?? pendingReadySession }
   var identity: UInt64 { 1 }
+  var openingIdentity: UInt64 { UInt64(attempt) }
+  var isFirstScene: Bool { true }
 
   func distribute(_ raw: UnsafeMutableRawPointer, viewport: (size: CGSize, font: Float), id: Int)
     -> Bool

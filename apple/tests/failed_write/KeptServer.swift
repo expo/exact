@@ -10,7 +10,7 @@ import ImageIO
   )!
   static let cover: Data = {
     let context = CGContext(
-      data: nil, width: 512, height: 512, bitsPerComponent: 8,
+      data: nil, width: 512, height: 256, bitsPerComponent: 8,
       bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(),
       bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue)!
     let bytes = NSMutableData()
@@ -49,11 +49,19 @@ import ImageIO
     }
     let report = URL(fileURLWithPath: CommandLine.arguments[1])
     let lock = NSLock()
+    var statuses = 0
     var ids = [String]()
     var orders = Set<String>()
     let server = LocalServer { peer, request in
       if request.path == "/status" {
-        answer(peer, Data(#""Online""#.utf8))
+        statuses += 1
+        try! Data(String(statuses).utf8).write(
+          to: report.appendingPathExtension("count"), options: .atomic)
+        if (try? String(contentsOf: report, encoding: .utf8)) == "offline" {
+          answer(peer, Data(), status: "503 Service Unavailable")
+        } else {
+          answer(peer, Data("\"Online \(statuses)\"".utf8))
+        }
         return false
       }
       if request.path.hasPrefix("/refuse/") {

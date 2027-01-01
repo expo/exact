@@ -2,6 +2,15 @@
 use super::*;
 
 impl Collecting {
+    /// Posting and polling can adopt a saved reply and run its handler.
+    pub(super) fn kept_turn<T>(&mut self, input: impl FnOnce(&mut CoreEngine) -> T) -> T {
+        if exact_plan::collection::KEPT_MUTATIONS {
+            self.turn(input)
+        } else {
+            input(&mut self.engine)
+        }
+    }
+
     /// Whether a write is refused because no window of the collection has been published. Start a
     /// subscription whose first sample can write only after that.
     pub fn collection_opening(&self) -> bool {

@@ -116,13 +116,15 @@ impl Certified {
         let count = started.pump();
         // A single pump can settle turns in several views, including idle ones.
         started.engine.each(|window| {
-            #[cfg(any(exact_root_settings, exact_kept_mutations))]
-            window.0.take_shared_settings();
+            if cfg!(exact_root_settings) || exact_plan::collection::KEPT_MUTATIONS {
+                window.0.take_shared_settings();
+            }
             window.0.forget_turns(window.0.next_turn_index());
         });
         // Adopting a kept answer can run a handler that writes to the collection.
-        #[cfg(exact_kept_mutations)]
-        started.post_released();
+        if exact_plan::collection::KEPT_MUTATIONS {
+            started.post_released();
+        }
         count
     }
 
@@ -136,7 +138,7 @@ impl Certified {
         !self.engine.owner().engine.read_landed(id)
     }
 
-    pub(super) fn app(&self) -> &ExactApp {
+    pub(super) fn app(&self) -> &Arc<ExactApp> {
         &self.engine.1.app
     }
 

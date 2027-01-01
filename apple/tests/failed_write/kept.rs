@@ -639,22 +639,23 @@ fn ios_device_kept_writes() {
 }
 
 #[test]
-#[ignore = "builds and relaunches a collection on the assigned simulator"]
+#[ignore = "uses the assigned simulator. Assign an iPad to check two scenes"]
 fn ios_collection_requests() {
     use exact_apple_tool::build;
     let stage = tempfile::tempdir().unwrap();
     let dir = stage.path();
+    let server = Server::start(dir);
     let source = app(
         dir,
         &format!("local-{}", std::process::id()),
-        include_str!("collection.contract"),
+        &include_str!("collection.contract").replace("https://shop.example", &server.origin),
     );
     let phone = Simulator {
         id: std::env::var("EXACT_TEST_BOOTED_SIMULATOR").unwrap(),
         app: build::build_app_with_launch_audit(
             build::Options {
                 simulator: true,
-                development: true,
+                development: false,
                 reference: false,
             },
             "collection-requests",
@@ -665,21 +666,24 @@ fn ios_collection_requests() {
     };
     phone.uninstall();
     phone.install();
-    let server = Server::start(dir);
-    let launch = || phone.launch(&["--transport-origin", &server.origin]);
+    let requests = || fs::read_to_string(server.report.with_extension("json.count")).unwrap();
     let documents = phone.read("Documents").unwrap();
-    let shows = |pid, scene, title: &str| {
+    let shows = |pid, scene, title: &str, status: &str| {
         let path = documents.join(format!("{pid}-{scene}"));
-        let text = until(title, || {
+        let mut last = String::new();
+        until(title, || {
             let text = fs::read_to_string(&path).ok()?;
+            if last != text {
+                println!("{pid} scene {scene}: {text}");
+                last = text.clone();
+            }
             (text.contains(title)
                 && !text.contains("Saving")
-                && text.contains("Online")
+                && text.contains(status)
+                && text.contains("image 40.0x20.0 text 20.0+24.0")
                 && text.contains("pixels 128"))
             .then_some(text)
-        });
-        println!("{pid} scene {scene}: {text}");
-        text.contains("iPad")
+        })
     };
     let press = |name: &str| {
         let tmp = documents.join("next");
@@ -692,21 +696,45 @@ fn ios_collection_requests() {
             (!phone.runs(pid)).then_some(())
         });
     };
-    let first = launch();
+    assert!(phone.app.bundle.join("launch.exls").exists());
+    let first = phone.launch(&[]);
     press("Add");
-    let ipad = shows(first, 1, "One");
+    let first_view = shows(first, 1, "One", "Online 1");
+    assert_eq!(requests(), "1");
+    assert!(first_view.contains("primary"));
+    let ipad = first_view.contains("iPad");
     if ipad {
         press("Another");
-        shows(first, 2, "One");
+        let other = shows(first, 2, "One", "Online 2");
+        assert!(!other.contains("primary"));
+        assert_eq!(requests(), "2");
+    } else {
+        eprintln!("Single window only. Assign an iPad simulator to check two scenes.");
     }
     press("Buy");
-    shows(first, 1, "Failed: error");
+    shows(first, 1, "Failed: error", "Online 1");
     if ipad {
-        shows(first, 2, "Failed: error");
+        shows(first, 2, "Failed: error", "Online 2");
     }
+    let saved = |answer: &str| {
+        until(answer, || {
+            let data = fs::read(phone.read("Library/Caches/exact-kept.bin")?).ok()?;
+            data.windows(answer.len())
+                .any(|s| s == answer.as_bytes())
+                .then_some(())
+        });
+    };
+    saved("Online 1");
     end(first);
-    let second = launch();
-    shows(second, 1, "Failed: error");
+    fs::write(&server.report, "offline").unwrap();
+    let second = phone.launch(&["--repeat-start"]);
+    let restored = shows(second, 2, "Offline", "Online 1");
+    assert!(restored.contains("primary") && restored.contains("Failed: error"));
+    fs::write(&server.report, "online").unwrap();
+    press("Reload");
+    let updated = if ipad { "Online 4" } else { "Online 3" };
+    shows(second, 2, "Failed: error", updated);
+    saved(updated);
     press("Wait");
     let server_saw = |status: &str| {
         until(status, || {
@@ -717,7 +745,7 @@ fn ios_collection_requests() {
     press("Remove");
     server_saw("cancelled");
     until("the removed row releases its picture", || {
-        let text = fs::read_to_string(documents.join(format!("{second}-1"))).ok()?;
+        let text = fs::read_to_string(documents.join(format!("{second}-2"))).ok()?;
         (text.contains("released") && !text.contains("pixels")).then_some(())
     });
     end(second);

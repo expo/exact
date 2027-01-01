@@ -879,16 +879,17 @@ let exact_session_take_renewed = exact_origin_view_take_renewed
 }
 
 impl swift_hooks::SwiftHooks {
-    pub(super) fn link_origin_requests(&mut self, transport: bool, audit: bool, out: &mut String) {
+    pub(super) fn link_origin_requests(&mut self, transport: bool, out: &mut String) {
         self.origin_requests = self.local_collection && transport;
-        if !self.origin_requests {
-            return;
+        if self.origin_requests {
+            *out += r#"func stagesKeptAnswers(_: SessionView) -> Bool { true }
+@MainActor func installOriginTransport(_ scene: OriginStartup, _ view: SessionView) {
+  let primary = scene.isFirstScene
+  let delegate = UIApplication.shared.delegate as? TransportAppDelegate
+  let early = primary ? delegate?.takeEarlyTransport() : nil
+  view.installTransport(early ?? TransportOwner(), persistKept: primary)
+}
+"#;
         }
-        out.push_str("func stagesKeptAnswers(_: SessionView) -> Bool { true }\n");
-        out.push_str("@MainActor func installOriginTransport(_: OriginStartup, _ view: SessionView) {\n  view.installTransport(persistKept: view.identity == 1)\n");
-        if audit {
-            out.push_str("  readLaunchAudit(view)\n");
-        }
-        out.push_str("}\n");
     }
 }
