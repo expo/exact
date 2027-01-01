@@ -121,6 +121,8 @@ pub mod shape;
 mod surfaces;
 #[cfg(feature = "canvas-capture")]
 pub use canvas_capture::CanvasRead;
+#[cfg(feature = "app-windows")]
+pub mod app_windows;
 #[cfg(all(feature = "appearance", any(windows, test)))]
 mod colours;
 #[cfg(all(feature = "system-theme", any(windows, test)))]
@@ -345,6 +347,7 @@ fn require_grant(manifest: &serde_json::Value, grant: &str) -> Result<(), String
 }
 
 /// Only checked plans can reach CreateWindowExW.
+#[cfg_attr(feature = "app-windows", derive(Clone))]
 pub struct Program {
     app: Arc<ExactApp>,
     needs_wake: bool,
@@ -362,8 +365,11 @@ pub struct Program {
     tray: Option<bool>,
     #[cfg(all(windows, feature = "tray"))]
     bar: Option<win32::bar::Menus>,
-    next: AtomicU64,
+    next: Arc<AtomicU64>,
     url: String,
+    /// Another window of the app opened this one.
+    #[cfg(feature = "app-windows")]
+    later: bool,
     #[cfg(all(windows, feature = "directwrite"))]
     directwrite: bool,
 }
@@ -397,6 +403,19 @@ impl Program {
     pub fn with_directwrite(mut self) -> Self {
         self.directwrite = true;
         self
+    }
+
+    /// The same app, for one of its windows. The first one alone has its tray icons.
+    #[cfg(feature = "app-windows")]
+    pub fn window(&self, seat: &app_windows::Seat) -> Self {
+        let mut program = self.clone();
+        program.url = seat.url().into();
+        program.later = !seat.first();
+        #[cfg(all(windows, feature = "tray"))]
+        if program.later {
+            program.tray = None;
+        }
+        program
     }
 
     pub fn app(&self) -> &Arc<ExactApp> {
@@ -686,10 +705,12 @@ impl Program {
             ("close", 0) => false,
             #[cfg(feature = "resident")]
             ("close" | "focus" | "hideWindow" | "requestFullscreen" | "exitFullscreen", 0) => false,
+            #[cfg(feature = "app-windows")]
+            ("openWindow", 1 | 2) => false,
             #[cfg(feature = "shell")]
             ("showModal" | "close", 1) => false,
             #[cfg(feature = "tray")]
-            ("showPopover" | "togglePopover", 2 | 3) | ("hidePopover", 1) => false,
+            ("showPopover", 2..=4) | ("togglePopover", 2 | 3) | ("hidePopover", 1) => false,
             ("scrollIntoView", 7) if cfg!(feature = "list-seek") => false,
             #[cfg(feature = "range-text")]
             ("setRangeText", 2 | 4 | 5) if C::INPUTS != 0 => false,
@@ -739,9 +760,14 @@ impl Program {
             use exact_core_plan::{node_bindings, vocab::PropId, BindingKey};
             node_bindings(&plan, node).any(|b| b.is_prop(PropId::Target))
         };
-        if (plan.nodes.iter()).any(|n| {
-            targets(&n) && !exact_core_plan::opens_browser(&plan, &n, &["https://", "http://"])
-        }) {
+        let opens = |node: &exact_plan::NodesRow| {
+            #[cfg(feature = "app-windows")]
+            use exact_core_plan::opens_apart as opens;
+            #[cfg(not(feature = "app-windows"))]
+            use exact_core_plan::opens_browser as opens;
+            opens(&plan, node, &["https://", "http://"])
+        };
+        if (plan.nodes.iter()).any(|n| targets(&n) && !opens(&n)) {
             return Err("Windows preview opens only web addresses with a link target".into());
         }
         let admitted = admitted?;
@@ -769,8 +795,10 @@ impl Program {
             tray,
             #[cfg(all(windows, feature = "tray"))]
             bar,
-            next: AtomicU64::new(1),
+            next: Arc::new(AtomicU64::new(1)),
             url: url.into(),
+            #[cfg(feature = "app-windows")]
+            later: false,
             #[cfg(all(windows, feature = "directwrite"))]
             directwrite: false,
         })
@@ -1140,6 +1168,16 @@ impl<C: Sources> Display<C> {
         };
         #[cfg(not(all(windows, feature = "uniform")))]
         let prepare = |_: &mut _| ();
+        #[cfg(feature = "app-windows")]
+        let prepare = {
+            let later = program.later;
+            move |engine: &mut _| {
+                prepare(engine);
+                if later {
+                    display::host::siblings::root_alone(engine);
+                }
+            }
+        };
         #[cfg(feature = "share")]
         let prepare = {
             let share = exact_core_plan::share_required(program.app.plan());
@@ -1251,6 +1289,10 @@ impl<C: Sources> Display<C> {
         };
         #[cfg(any(feature = "fields", feature = "follow-end"))]
         let mut host = host;
+        #[cfg(all(windows, feature = "tray"))]
+        if let Some(labels) = labels.as_ref().filter(|_| host.points_at_text()) {
+            host.draws_text(Box::new(labels.measurer()));
+        }
         #[cfg(feature = "follow-end")]
         host.scroll_scale(dpi as f32 / 96.);
         Ok(Self {

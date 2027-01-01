@@ -204,12 +204,35 @@ pub(super) fn prune_empty_guard_arms(nodes: &mut Vec<Node>, props: &BTreeSet<Str
     go(nodes, props, &mut Vec::new());
 }
 
+/// A popover or a grouped list can constrain descendants even through an ordinary box.
+#[derive(Clone, Copy, PartialEq)]
+pub(super) enum WrapperParent {
+    Ordinary,
+    Other,
+    Restricted,
+}
+
+impl WrapperParent {
+    fn inside(self, tag: &str, attrs: &ElementAttrs) -> Self {
+        if self == Self::Restricted || tag == "dl" || attrs.popover || attrs.grouped {
+            return Self::Restricted;
+        }
+        match tag {
+            "view" | "column" | "row" | "main" | "section" | "header" | "footer" | "nav"
+            | "article" | "aside" => Self::Ordinary,
+            _ => Self::Other,
+        }
+    }
+}
+
 /// The attributes of an element at one use, and what they say about it.
 struct ElementAttrs {
     attrs: Vec<Attr>,
     nav_key: bool,
     tabpanel: bool,
     virtualized: bool,
+    popover: bool,
+    grouped: bool,
 }
 
 /// Inline an element. The stack holds this frame under every view site below
@@ -240,11 +263,13 @@ pub(super) fn inline_element(
         ctx.tabs = false;
     }
     let popover = ctx.popover_child;
-    ctx.popover_child = ctx.compiled_sites.is_some() && is_popover(attrs);
+    ctx.popover_child = ctx.compiled_sites.is_some() && made.popover;
     let blocked = ctx.row_blocked;
     ctx.row_blocked |= made.virtualized;
     let virtual_panel = ctx.virtual_panel;
     ctx.virtual_panel |= made.tabpanel && made.virtualized;
+    let parent = ctx.wrapper_parent;
+    ctx.wrapper_parent = parent.inside(tag, &made);
     // @ref LLP 1075.003 §9.14 — a tab panel's contents are made
     // when its tab is first selected: they are one arm, which
     // owns child state unless a root request or timer needs it.
@@ -264,6 +289,7 @@ pub(super) fn inline_element(
         ctx.in_element = in_element;
         children
     };
+    ctx.wrapper_parent = parent;
     ctx.virtual_panel = virtual_panel;
     ctx.row_blocked = blocked;
     ctx.popover_child = popover;
@@ -278,6 +304,8 @@ fn element_attrs(attrs: &[Attr], check_panel: bool, subst: &mut Subst<'_, Expr>)
         nav_key: false,
         tabpanel: false,
         virtualized: false,
+        popover: false,
+        grouped: false,
     };
     // A literal through the type ascriptions typed expansion
     // puts on a prop's argument (`expand_typed`), so both
@@ -317,7 +345,11 @@ fn element_attrs(attrs: &[Attr], check_panel: bool, subst: &mut Subst<'_, Expr>)
             let (cleared, own) = (Box::new(value), Box::new(subst_expr(own, subst)));
             value = Expr::Ternary(Box::new(Expr::Bool(true, a.span)), cleared, own, a.span);
         }
-        if a.name == "navigationKey" {
+        if a.name == "popover" {
+            made.popover = true;
+        } else if a.name == "listStyle" {
+            made.grouped = !matches!(literal(&value), Expr::Str(s, _) if s == "none");
+        } else if a.name == "navigationKey" {
             made.nav_key = true;
         } else if a.name == "virtualized" && !matches!(literal(&value), Expr::Bool(false, _)) {
             made.virtualized = true;
@@ -453,6 +485,13 @@ pub(super) fn inline_fill(
         }
         ctx.begin_draw();
     }
+    let call = ctx.fill_call(&fill, slot_name, nodes);
+    if let Some(call) = &call {
+        if ctx.repeat_call(call, None, out) {
+            return;
+        }
+        ctx.begin_draw();
+    }
     let hidden = ctx.provides.split_off(fill.provider_depth);
     if slot_name.is_none() {
         ctx.provides.extend_from_slice(&fill.exposes);
@@ -477,6 +516,9 @@ pub(super) fn inline_fill(
     ctx.fill = outer_fill;
     ctx.instance = outer_instance;
     ctx.path = outer_path;
+    if let Some(call) = call {
+        ctx.end_call(call, &body);
+    }
     if let Some(draws) = &fill.draws {
         if let Some(drawn) = ctx.end_draw(&body) {
             draws
@@ -559,7 +601,10 @@ pub(super) fn inline_compiled_use(
         Vec::new()
     } else {
         let before = ctx.lifted_work();
+        // The retained body determines the parent of this fill.
+        let parent = std::mem::replace(&mut ctx.wrapper_parent, WrapperParent::Restricted);
         let fill = inline_children(children, 0, subst, ctx);
+        ctx.wrapper_parent = parent;
         ctx.check_fill(name, span, before);
         fill
     };
