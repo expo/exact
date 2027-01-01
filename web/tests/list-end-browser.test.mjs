@@ -505,7 +505,16 @@ test('a list that cannot hold its end is refused, and others carry none of its c
           view height=50:
             text i.toString()
 `;
+  const beside = `component App:
+  view:
+    column:
+      list virtualized=true listStyle="none" height=200 estimated-item-height=50:
+        view height=1
+        for i in range(60) key=i:
+          text i.toString() height="50%"
+`;
   const refused = [
+    [beside, 'a window to place a fixed view beside the loop'],
     [grown, 'grows with its page'],
     [apps.measured.replace(measured, 'height="50%"'), 'draws every row'],
     [apps.measured.replace('scrollFollowEnd=true', 'scrollFollowEnd=(next > 3)'), '`true` or `false`'],

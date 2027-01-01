@@ -897,7 +897,7 @@ impl Lowerer<'_> {
             if !virtualized {
                 return err("lower-list-virtualized", "`keep-mounted` names rows a virtualized list keeps mounted wherever its window is; it goes on `list virtualized=true`, whose rows are the only ones that unmount", keep.span);
             }
-            self.check_row_keys(keep, children, scope)?;
+            self.check_row_keys(keep, contract_syntax::inline::window_body(children), scope)?;
         }
         if let Some(bind) = literal(attrs, "bind").filter(|_| tag == "list") {
             if !virtualized {

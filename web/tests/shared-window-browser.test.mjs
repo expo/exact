@@ -5,7 +5,7 @@ import {join} from 'node:path';
 import {documentFor} from './routes-publication.mjs';
 import {press, prose, publishedPages, text} from './support/published-pages.mjs';
 
-const {newPage, publish, published} = publishedPages(process.env.EXACT_WINDOW_BROWSER ?? 'chromium');
+const {newPage, publish, published, holdScripts} = publishedPages(process.env.EXACT_WINDOW_BROWSER ?? 'chromium');
 
 const indent = (text, by) => text.replaceAll('\n', '\n' + ' '.repeat(by));
 const labels = `for i in range(count) key=i:
@@ -384,6 +384,54 @@ const checkEnds = async page => {
 };
 for (const size of ['height', 'min-height'])
   published(`fixed views at both ends scroll outside rows with ${size}`, 'fixed-ends-' + size, marked(size), '/', checkEnds);
+
+// The HTML holds the views of a list on the page, and of a shared body with and without rows.
+const adopted = `type Port = { visibleKeys: number[] }
+type Seen = { scroll: Port? }
+component App:
+  state count = 100
+  resource seen = exactGeometry("rows") as shape Seen
+  action clear:
+    count = 0
+  view:
+    column:
+      button "Clear" press=clear
+      text (match seen.scroll { case some(p) => p.visibleKeys.join(","), case none => "none" }) testId="seen"
+      list id="rows" virtualized=true listStyle="none" height=90 estimated-item-height=30:
+        view height=120 testId="mark"
+        for i in range(count) key=i:
+          text \`Row \${i}\` height=30
+        view height=10 testId="mark"
+      Feed():
+        for i in range(count) key=i:
+          button \`First \${i}\` min-height=30
+      Feed():
+        for i in range(0) key=i:
+          button \`Second \${i}\` min-height=30
+component Feed():
+  slot
+  view:
+    list virtualized=true listStyle="none" height=90 estimated-item-height=30:
+      view height=1 testId="mark"
+      children
+      view height=1 testId="mark"
+`;
+published('the script keeps the fixed views of the HTML, whose keys are not visible keys', 'window-adopted', adopted, '/', async page => {
+  const start = holdScripts();
+  page.reload({waitUntil: 'commit'}).catch(() => {});
+  await page.waitForFunction(() => document.querySelectorAll('[data-testid=mark]').length === 6);
+  await page.evaluate(() => { window.served = [...document.querySelectorAll('[data-testid=mark]')]; });
+  start();
+  await page.waitForFunction(() => document.querySelector('[data-testid=seen]').textContent !== 'none');
+  await settle(page);
+  const kept = () => page.evaluate(() => served.map(node => node.isConnected));
+  expect(await kept()).toEqual(Array(6).fill(true));
+  await page.evaluate(() => document.getElementById('rows').scrollTo({top: 180, behavior: 'instant'}));
+  await page.waitForFunction(() => document.querySelector('[data-testid=seen]').textContent === '2,3,4');
+  await press(page, 'Clear');
+  await settle(page);
+  expect(await kept()).toEqual(Array(6).fill(true));
+});
 
 // In each pair, one list has stateful rows and the other has plain text.
 // Both alternate between 36 and 40 px.

@@ -964,6 +964,18 @@ fn a_fixed_view_beside_a_virtual_loop_is_web_only() {
             assert_eq!(errors.unwrap()[0].0, "lower-collection-template");
         }
     }
+    let kept = WINDOW.to_owned() + " keep-mounted=[1]";
+    let source = feeds(2, &kept, LABELS);
+    let marked = source.replace("children", "view height=1\n        children");
+    for [plain, marked] in std::iter::zip(refusals(&source), refusals(&marked)).map(<[_; 2]>::from)
+    {
+        let [plain, marked] = [plain, marked].map(|errors| {
+            let (id, message, _) = errors.unwrap().swap_remove(0);
+            (id, message)
+        });
+        assert_eq!(plain.0, "lower-attr-type");
+        assert_eq!(marked, plain);
+    }
 }
 
 #[test]

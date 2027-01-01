@@ -4,6 +4,8 @@ function windowRows(node,row){
   /*restores{*//*patch-items{*/if(restoringWindow){for(const [i,slot]of node._bakedSlots??[])windowPatchItem(slot,/*widgets{*/windowPlaced(rows,i,row.windowWidget)/*}else{*/rows[i]/*}widgets*/);return;}/*}else{*/if(restoringWindow)return;/*}patch-items*//*}else{*//*}restores*/let state=windowLists.get(node);
   if(!state){
     /*marks{*/if(row.windowBefore&&!node.firstElementChild)node.append(document.createElement('div'),document.createElement('div'),document.createElement('div'));
+    // The HTML names a shared body's views without the call. With the row's key a patch keeps them.
+    else if(row.windowBefore)for(const [box,[mark]]of [[node.firstElementChild,row.windowBefore],[node.lastElementChild,row.windowAfter]])if(mark)box.firstElementChild.dataset.k=mark.key;
     // A visible footer must not anchor the port when rows arrive above it.
     if(row.windowBefore)node.lastElementChild.style.overflowAnchor='none';
     /*}else{*//*}marks*/const rail=/*marks{*/row.windowBefore?node.children[1]:/*}else{*//*}marks*//*baked{*/node.firstElementChild||/*}else{*//*}baked*/node.appendChild(document.createElement('div'));

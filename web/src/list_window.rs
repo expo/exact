@@ -443,7 +443,7 @@ fn admit(
             .next()
             .map_or(region.order, |(_, slot)| slot.order)
     });
-    let padded = padded || between.is_some() || leftward && has_style(node, PaddingRight);
+    let padded = padded || leftward && has_style(node, PaddingRight);
     if document {
         (one_of(node, Display, &["block"])
             && one_of(node, MaxHeight, &["none"])
@@ -1175,7 +1175,9 @@ pub(crate) fn marks(plan: &Plan) -> bool {
 }
 
 pub(crate) fn padded(plan: &Plan) -> bool {
-    windows(plan).values().any(|w| w.padded || w.loose())
+    windows(plan)
+        .values()
+        .any(|w| w.padded || w.between.is_some() || w.loose())
 }
 
 pub(crate) fn holds_end(plan: &Plan) -> bool {
@@ -1347,7 +1349,7 @@ window_flags! {
     measured_element => window.measured && !window.document,
     // Home and End scroll no strip.
     end_keys => window.measured && !window.document && !window.across,
-    padded => window.padded,
+    padded => window.padded || window.between.is_some(),
     pub marks => window.between.is_some(),
     pub across => window.across,
     pub leftward => window.leftward,
