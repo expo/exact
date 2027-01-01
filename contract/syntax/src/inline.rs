@@ -191,6 +191,9 @@ pub struct Expanded {
     /// Whether places share the nodes of a fill, with one set of names and instances. Lowering
     /// expands such a page again, because each place needs its own.
     pub repeats: bool,
+    /// Whether the arms of a settled layout share its children, which hold no instance. See
+    /// [`Self::own_layouts`].
+    pub settled_layouts: bool,
     /// Whether the page has so many `thunks` that an expansion for the checks, which do not read
     /// them, has none.
     pub thunks_left_out: bool,
@@ -755,6 +758,7 @@ fn expand_once<'a>(
         shared: Default::default(),
         repeated: 0,
         repeats: false,
+        settled_layouts: false,
         thunks_left_out: false,
         popover_child: false,
         in_element: false,
@@ -848,6 +852,7 @@ fn expand_once<'a>(
         too_large: false,
         certain: ctx.certain,
         repeats: ctx.repeats,
+        settled_layouts: ctx.settled_layouts,
         thunks_left_out: ctx.thunks_left_out,
         times: ctx.times,
         shared: ctx.shared,
@@ -996,6 +1001,8 @@ struct Ctx<'a> {
     popover_child: bool,
     /// Whether the current site is a child of an element of the same component and region arm.
     in_element: bool,
+    /// [`Expanded::settled_layouts`].
+    settled_layouts: bool,
     /// Only check the enclosing elements here. Another arm expands their child list.
     checking_wrapper: bool,
     wrapper_parent: vnext::WrapperParent,
@@ -1148,7 +1155,10 @@ fn inline_nodes(nodes: &[Node], subst: &mut Subst<'_, Expr>, ctx: &mut Ctx<'_>) 
             ctx.checked = Some(view.get(out.len()..).unwrap_or_default());
         }
         let (n, choice) = match n {
-            Node::Children { .. } if ctx.checking_wrapper => continue,
+            Node::Children { .. } if ctx.checking_wrapper => {
+                ctx.count_outlet();
+                continue;
+            }
             Node::When { .. } if ctx.fill.is_some() => arms::wrapper(n, subst, ctx),
             _ => (n, arms::Choice::Both),
         };

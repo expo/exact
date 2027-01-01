@@ -229,6 +229,10 @@ fn wraps(nodes: &[Node], c: &Component) -> bool {
         }
 }
 
+pub(super) fn wraps_twice(then: &[Node], otherwise: &[Node], c: &Component) -> bool {
+    wraps(then, c) && wraps(otherwise, c)
+}
+
 /// The deepest outlet in a choice of elements whose attributes open no
 /// scope for the fill. Even a hidden outlet can exceed the depth limit.
 pub(super) fn layout_depth(nodes: &[Node]) -> Option<usize> {
@@ -377,7 +381,7 @@ pub(super) fn wrapper<'n>(
     let index = ctx.component_index[name.as_str()];
     let component = &ctx.file.components[index];
     let ordinary = ctx.wrapper_parent == vnext::WrapperParent::Ordinary;
-    let simple = ordinary && wraps(then, component) && wraps(otherwise, component);
+    let simple = ordinary && wraps_twice(then, otherwise, component);
     let depth = if ordinary
         && ctx.mode.places() == Places::Checked
         && !ctx.mode.prunes()
@@ -413,6 +417,28 @@ pub(super) fn wrapper<'n>(
         Some(true) => (&then[0], Choice::Both),
         Some(false) => (&otherwise[0], Choice::Both),
         None => (node, check.map_or(Choice::Both, Choice::Check)),
+    }
+}
+
+impl Ctx<'_> {
+    /// Count an outlet that another arm fills. The limits on copies and sites hold for the places
+    /// on the page, however many of them share nodes. [`elements`] admitted only elements.
+    #[inline(never)]
+    pub(super) fn count_outlet(&mut self) {
+        let fill = self.fill.clone().expect("a layout has a fill");
+        if self.too_many_sites() || self.overdrawn(fill.instance, &fill.nodes) {
+            return;
+        }
+        for node in Node::walk(&fill.nodes) {
+            if self.too_many_sites() || self.sites == ahead::LOOK_AHEAD && self.look_ahead() {
+                return;
+            }
+            self.sites += 1;
+            self.repeated += 1;
+            if self.sites >= self.count_at && self.count(node.span()) {
+                return;
+            }
+        }
     }
 }
 
@@ -500,7 +526,7 @@ pub(super) fn inline_when(
             _ => None,
         }) {
             check_with(other, children);
-            ctx.repeats = true;
+            ctx.settled_layouts = true;
         }
     }
     push_when(opened, then, otherwise, span, out);

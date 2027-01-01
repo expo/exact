@@ -89,10 +89,9 @@ impl<'a> Walk<'_, 'a> {
                 Node::Children { .. } => self.fill(None, at, (calls, sites))?,
                 Node::Slot { name, .. } => self.fill(name.as_deref(), at, (calls, sites))?,
                 // Only the expansion knows the argument that can remove this branch.
-                Node::When { .. }
-                    if !at.names_only
-                        && super::arms::layout_depth(std::slice::from_ref(node)).is_some() =>
-                {
+                Node::When {
+                    then, otherwise, ..
+                } if !at.names_only && super::arms::wraps_twice(then, otherwise, at.component) => {
                     return Err(None)
                 }
                 // The expansion refuses what nests deeper.
