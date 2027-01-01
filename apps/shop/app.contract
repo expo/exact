@@ -1,4 +1,4 @@
-use normalize as normalizeItemCode from "local/item-code"
+use normalizeItemCode from "local/item-code"
 use item-entry from "local/item-entry"
 use { Icon, BackIcon, ProductCard, MiniCard, Skeleton, ErrorState, Spinner } from "./parts.contract"
 use ProductScreen from "./product.contract"

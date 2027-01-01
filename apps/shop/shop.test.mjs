@@ -66,7 +66,7 @@ describe('shop publication', () => {
   beforeAll(async () => {
     out = mkdtempSync(join(tmpdir(), 'shop-publications-'));
     const seeded = join(out, 'seeded-app');
-    cpSync(app, seeded, {recursive: true});
+    cpSync(app, seeded, {recursive: true, filter: path => !path.endsWith('/.exact')});
     let contract = readFileSync(join(seeded, 'app.contract'), 'utf8');
     // The seed lets another reach of the end retry a failed page.
     for (const resource of ['collectionPages', 'searchPages']) {
@@ -75,7 +75,7 @@ describe('shop publication', () => {
       contract = contract.replace(more, `${more}    retry ${resource}\n`);
     }
     writeFileSync(join(seeded, 'app.contract'), contract);
-    const exact = webPublisher();
+    const exact = webPublisher(process.env.EXACT_BIN);
     for (const [mode, source] of [['release', app], ['development', app], ['seeded', seeded]]) {
       const site = join(out, mode);
       const args = ['--static-web', 'build', source, '--out', site];
@@ -88,7 +88,7 @@ describe('shop publication', () => {
         port: 0,
         fetch(request) {
           const path = new URL(request.url).pathname;
-          if (/^\/regions\/[\w-]+\.js$/.test(path)) return new Response(Bun.file(join(site, path)));
+          if (path.startsWith('/assets/') || /^\/regions\/[\w-]+\.js$/.test(path)) return new Response(Bun.file(join(site, path)));
           if (/^\/exact-modules\.[0-9a-f]{12}\.mjs$/.test(path) || /^\/exact-pkg\/local\/[a-z-]+\/[a-f0-9]{64}\.mjs$/.test(path)) {
             return new Response(Bun.file(join(site, path)));
           }
