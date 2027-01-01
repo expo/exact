@@ -104,7 +104,7 @@ component App:
         button "Close without saving" press=discard
 ```
 
-On macOS and Linux, a root component can ask whether any mounted editor has a pending save. Declare the Boolean under `collect:` and read it in the action bound to `beforeunload`. Each editor reports its own value.
+On macOS and Linux, a root component can ask whether any mounted editor has a pending save. Declare the Boolean under `collect:` and read it in the action bound to `beforeunload`. Each editor reports a Boolean expression of its own state, props or mutation status. Read layout in an action and save the result in state before reporting it.
 
 ```contract
 source save() -> bool:
@@ -131,7 +131,7 @@ component Editor:
     button "Save" press=commit
 ```
 
-Only a `beforeunload` event collects reports. Calling the same action from a button reads the default, false. Windows supports the guard when the host enables `before-unload`.
+Only the action bound to `beforeunload` can read `saving`. To use it in a helper, pass it as an argument, as in `check(saving)`. Calling the same action from a button reads the default, false. Windows supports the guard when the host enables `before-unload`.
 
 Put `report:` on the component that owns the list. A component inside a `for` row cannot report directly. Use `items.some(…)` in the owner's report.
 

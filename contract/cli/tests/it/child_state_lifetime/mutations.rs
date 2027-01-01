@@ -703,3 +703,127 @@ fn mounted_reports_only_on_close() {
     assert_eq!(r.slot("blocked"), Some(&Value::Bool(false)));
     assert!(blocked(&mut r));
 }
+
+#[test]
+fn mounted_reports_are_pure_in_fixed_and_conditional_children() {
+    let arm = PANELS.replace("      Editor(report=false)\n", "");
+    let fixed = arm.replace("      if open:\n  ", "");
+    for source in [arm, fixed] {
+        let source = source.replace("column before", "column id=\"box\" before");
+        for read in [
+            "frame(\"box\").width > 0",
+            "measure(\"box\").height > 0",
+            "langOf(\"box\") == \"fr\"",
+            "match scrollMetrics(\"box\") { case some(m) => m.scrollTop > 0, case none => false }",
+        ] {
+            let error = contract::compile(&source.replace("dirty && report", read)).unwrap_err();
+            assert_eq!(error.id, "type-geometry-outside-action", "{error}");
+        }
+    }
+}
+
+#[test]
+fn mounted_reports_reject_data_rows_in_panels() {
+    for row in [
+        "list role=\"tabpanel\" id=\"panel\" virtualized=true height=144 estimated-item-height=48:\n        for item in range(2) key=item:",
+        "for item in range(2) key=item:\n        column role=\"tabpanel\" id=`panel-${item}`:",
+    ] {
+        let source = PANELS.replace("column before", "column navigationKey=\"none\" navigationBack=\"back\" before")
+            .replace("if open:\n  ", &format!("{row}\n    "));
+        let error = contract::compile(&source).unwrap_err();
+        assert!(error.message.contains("items.some"), "{error}");
+    }
+}
+
+#[test]
+fn mounted_reports_keep_tabs_under_a_condition() {
+    let source = collecting(TABS).replace("  collect:", "  state shown = true\n  collect:");
+    let (head, rest) = source.split_once("      for t in").unwrap();
+    let (tabs, tail) = rest.split_once("component Editor").unwrap();
+    let source = format!(
+        "{head}      if shown:\n        for t in{}component Editor{tail}",
+        tabs.replace("\n        ", "\n          ")
+    );
+    let mut r = boot(&source);
+    r.act("open", vec![Value::str("one")]).unwrap();
+    press(&mut r, "one").unwrap();
+    assert!(blocked(&mut r));
+}
+
+#[test]
+fn mounted_reports_hide_internal_names() {
+    let dir = crate::folder::Folder::new();
+    let path = dir.join("app.contract");
+    std::fs::write(&path, PANELS).unwrap();
+    let symbols = contract::symbols_json(&path, None).unwrap();
+    assert!(
+        !symbols.contains("@collect:") && !symbols.contains("@report:"),
+        "{symbols}"
+    );
+    for name in ["App", "Editor", "before", "dirty"] {
+        let why = contract::why_path_json(&path, name, None).to_string();
+        for prefix in ["@collect:", "@report:", "@read:"] {
+            assert!(!why.contains(prefix), "{why}");
+        }
+    }
+}
+
+#[test]
+fn mounted_reports_name_conflicts() {
+    for source in [
+        PANELS.replace("state open", "state saving = false\n  state open"),
+        PANELS
+            .replace("action before:", "action before(saving: bool):")
+            .replace("=before:", "=before(true):"),
+    ] {
+        let error = contract::compile(&source).unwrap_err();
+        assert_eq!(error.id, "type-duplicate-name", "{error}");
+        assert!(error.message.contains("saving"), "{error}");
+    }
+}
+
+#[test]
+fn mounted_reports_shadow_unimported_data_in_either_file() {
+    let dir = crate::folder::Folder::new();
+    std::fs::write(dir.join("flag.json"), "false").unwrap();
+    std::fs::write(
+        dir.join("lib.contract"),
+        "data saving: bool from \"./flag.json\"\nfn one() -> number = 1\n",
+    )
+    .unwrap();
+    let path = dir.join("app.contract");
+    for member in ["action before:\n    blocked = saving", "state open = true"] {
+        std::fs::write(
+            dir.join("part.contract"),
+            format!("members App\n  {member}\n"),
+        )
+        .unwrap();
+        let src = PANELS
+            .replace(member, "members \"./part.contract\"")
+            .replace(
+                "component App:",
+                "use one from \"./lib.contract\"\ncomponent App:\n  state num = one()",
+            );
+        std::fs::write(&path, src).unwrap();
+        assert!(blocked(&mut boot_plan(
+            contract::compile_path(&path).unwrap()
+        )));
+    }
+}
+
+#[test]
+fn mounted_reports_follow_the_arm_even_when_a_task_keeps_state() {
+    let source = PANELS.replace("      Editor(report=false)\n", "").replace(
+        "  state dirty",
+        "  action ring:\n    dirty = false\n  task bell mount:\n    after(100, ring)\n  state dirty",
+    );
+    for source in [
+        source.clone(),
+        source.replace("if open:\n        Editor(report=true)", "match (open ? \"open\" : \"closed\"):\n        case \"open\":\n          Editor(report=true)\n        case _:\n          text \"Closed\""),
+    ] {
+        let mut r = boot(&source);
+        assert!(blocked(&mut r));
+        r.act("report", vec![]).unwrap();
+        assert!(!blocked(&mut r));
+    }
+}

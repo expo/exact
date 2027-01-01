@@ -463,9 +463,7 @@ impl Parser<'_> {
         if let Some((value, edit, span)) = binding {
             c.binding = Some(Box::new(c.binding_pair(&value, &edit, span)?));
         }
-        if c.members.lines.is_empty() {
-            c.bind_collectors();
-        }
+        c.bind_collectors(None);
         self.finish(cm, crate::cst::SyntaxKind::ComponentDecl);
         Ok(c)
     }

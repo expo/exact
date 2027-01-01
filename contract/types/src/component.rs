@@ -702,7 +702,8 @@ impl Scope {
                     .collect(),
             );
         }
-        self.enter_action();
+        // A report has an action body for lowering, but may only read pure expressions.
+        self.action = !action.name.starts_with("@read:");
     }
 
     fn push_name(&mut self, name: (String, Ref, Ty)) {

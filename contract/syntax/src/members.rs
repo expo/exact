@@ -134,14 +134,18 @@ pub fn splice(host: &mut Component, at: Splice, block: Component) {
 }
 
 impl Component {
-    /// Bind each collector once in each close action after all its members are present.
-    pub fn bind_collectors(&mut self) {
+    /// Bind the host's collectors before file scoping can resolve a read to imported data.
+    pub fn bind_collectors(&mut self, host: Option<&Component>) {
         use crate::{Expr, Node, Stmt};
-        if !self.states.iter().any(|s| s.name.starts_with("@collect:")) {
+        let (states, view) = match host {
+            Some(c) => (&c.states, &c.view),
+            None => (&self.states, &self.view),
+        };
+        if !states.iter().any(|s| s.name.starts_with("@collect:")) {
             return;
         }
         let mut handlers = std::collections::BTreeSet::new();
-        for node in Node::walk(&self.view) {
+        for node in Node::walk(view) {
             let Node::Element { attrs, .. } = node else {
                 continue;
             };
@@ -155,7 +159,7 @@ impl Component {
             if !handlers.contains(&action.name) {
                 continue;
             }
-            for slot in &self.states {
+            for slot in states {
                 if let Some(name) = slot.name.strip_prefix("@collect:") {
                     action.body.insert(
                         0,

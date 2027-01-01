@@ -129,28 +129,43 @@ fn embedded_session_cannot_review_application_quit() {
 }
 
 #[test]
-fn beforeunload_links_reports_only_for_collectors() {
+fn beforeunload_links_reports_only_when_it_can_read_them() {
     let config = MacosAppConfig::defaults_for("review");
-    let source = include_str!("../mail/unload.contract");
-    for collect in [false, true] {
-        let src = if collect {
-            source
-                .replace(
-                    "  state leaving",
-                    "  collect:\n    unsaved: bool = any\n  state leaving",
-                )
-                .replace("if dirty:", "if unsaved:")
-        } else {
-            source.to_owned()
-        };
+    let source = r#"component App:
+  collect:
+    dirty: bool = any
+  action before:
+    if dirty:
+      preventDefault()
+  view:
+    column beforeunload=before:
+      Draft()
+component Draft:
+  report:
+    dirty = true
+  view:
+    text "Draft"
+"#;
+    for (handler, report) in [(true, true), (true, false), (false, true)] {
+        let mut src = source.to_owned();
+        if !handler {
+            src = src
+                .replace(" beforeunload=before", "")
+                .replace("if dirty:", "if false:");
+        }
+        if !report {
+            src = src.replace("  report:\n    dirty = true\n", "");
+        }
         let plan = contract::compile(&src).unwrap();
         let (_, args) = exact_macos::build::preview_recipe_args(&plan, &config, true).unwrap();
-        assert!(args
-            .iter()
-            .any(|arg| arg.contains("exact_mac_before_unload")));
+        assert_eq!(
+            args.iter()
+                .any(|arg| arg.contains("exact_mac_before_unload")),
+            handler
+        );
         assert_eq!(
             args.iter().any(|arg| arg.contains("exact_mac_reports")),
-            collect
+            handler && report
         );
     }
 }
