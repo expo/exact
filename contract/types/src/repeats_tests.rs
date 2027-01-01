@@ -128,14 +128,21 @@ fn the_view_check_reads_a_shared_list_again_under_a_different_binding() {
     assert_eq!(ids, ["type-condition"]);
 }
 
-/// `calls` nested calls of `Frame` around one label. Each call settles the choice among four arms.
-fn settled_frames(calls: usize) -> String {
-    let mut source = String::from("component App:\n  view:\n    column:\n");
-    for depth in 0..calls {
-        source += &format!("{}Frame(n=1):\n", "  ".repeat(3 + depth));
+/// One label inside `settled` calls of `Frame`, which each settle a choice among four arms, inside
+/// `live` calls of `Pick`, which choose between two arms as the page runs.
+fn settled_frames(live: usize, settled: usize) -> String {
+    let mut source = String::from("component App:\n  state on = true\n  view:\n    column:\n");
+    for depth in 0..live + settled {
+        let call = if depth < live {
+            "Pick(on=on, n=1)"
+        } else {
+            "Frame(n=1)"
+        };
+        source += &format!("{}{call}:\n", "  ".repeat(3 + depth));
     }
-    let pad = "  ".repeat(3 + calls);
+    let pad = "  ".repeat(3 + live + settled);
     source += &format!("{pad}row:\n{pad}  text \"label\"\n");
+    source += "component Pick(on: bool, n: number):\n  slot\n  view:\n    if on && n == 1:\n      row:\n        children\n    else:\n      column:\n        children\n";
     source += "component Frame(n: number):\n  slot\n  view:\n";
     for (arm, test) in ["if n == 0", "elif n == 1", "elif n == 2", "else"]
         .iter()
@@ -154,7 +161,7 @@ fn settled_frames(calls: usize) -> String {
 #[test]
 fn a_settled_layout_shares_its_label_only_while_it_is_checked() {
     use contract_syntax::inline::expand_checked_selective;
-    let file = contract_syntax::parse(&settled_frames(1)).unwrap();
+    let file = contract_syntax::parse(&settled_frames(0, 1)).unwrap();
     let (expanded, errors) = expand_checked_selective(&file, true, &Default::default(), true);
     assert!(errors.is_empty(), "{errors:?}");
     let labels = |nodes: Vec<&contract_syntax::Node>| {
@@ -178,16 +185,18 @@ fn a_settled_layout_shares_its_label_only_while_it_is_checked() {
     assert_eq!(labels(contract_syntax::Node::walk_once(view).collect()), 4);
 }
 
-/// The sixth call makes 4,096 places, one of them the first. The seventh passes the limit.
+/// The sixth call makes 4,096 places, one of them the first. The seventh passes the limit, which
+/// the count ahead of the expansion finds. A choice that it cannot decide leaves the limit to the
+/// expansion.
 #[test]
 fn a_settled_layout_keeps_the_limit_on_copies() {
-    for (calls, accepted) in [(6, true), (7, false)] {
-        let file = contract_syntax::parse(&settled_frames(calls)).unwrap();
+    for (live, settled, accepted) in [(0, 6, true), (0, 7, false), (10, 1, true), (11, 1, false)] {
+        let file = contract_syntax::parse(&settled_frames(live, settled)).unwrap();
         let errors = |r: Result<super::Checked<'_>, _>| r.err().unwrap_or_default();
         let full = errors(super::check_all(&file, false, |_| false, None));
         let shared = errors(super::check_all_with_holes(&file, false, |_| false, None).0);
-        assert_eq!(full.is_empty(), accepted, "{full:?}");
-        assert_eq!(shared, full);
+        assert_eq!(full.is_empty(), accepted, "{live} {settled}: {full:?}");
+        assert_eq!(shared, full, "{live} {settled}");
     }
 }
 
@@ -195,7 +204,7 @@ fn a_settled_layout_keeps_the_limit_on_copies() {
 #[test]
 fn a_settled_layout_keeps_the_limit_on_sites() {
     let excess = |limit, shared| {
-        let mut file = contract_syntax::parse(&settled_frames(1)).unwrap();
+        let mut file = contract_syntax::parse(&settled_frames(0, 1)).unwrap();
         contract_syntax::budget::Budget::attach(&mut file, Some(limit), None, |_| None);
         if shared {
             drop(super::check_all_with_holes(&file, false, |_| false, None));

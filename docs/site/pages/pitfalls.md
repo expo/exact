@@ -692,7 +692,7 @@ component Frame(wide: bool):
       children
 ```
 
-When each call chooses a layout, you can keep a separate class for each look. Here the first pass expands the Help link once, under `Small`. The compiler still checks the other classes at the lines where you wrote them.
+When each call chooses a layout, you can keep a separate class for each look. Here the first pass expands the Help link once, under `Small`. The compiler still checks the other classes at the lines where you wrote them. On the progress line, `sites` counts the link in every arm and `held` counts it once.
 
 ```contract
 style Small:
