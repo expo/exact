@@ -221,7 +221,7 @@ fn drive<
     #[cfg(feature = "models")]
     let model_wake = notices.wake();
     #[cfg(feature = "models")]
-    let pictures = host.models.clone();
+    let pictures = host.model_pictures();
     #[cfg(debug_assertions)]
     let dev_prepare = readings.prepare();
     #[cfg(debug_assertions)]

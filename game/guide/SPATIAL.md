@@ -975,7 +975,7 @@ component App:
       text match failure(shown) { case some(why) => why.message, case none => (shown ?? false) ? "Loaded" : "Empty" }
 ```
 
-Each canvas has its own places. Use a separate mutation for the first canvas if both can load at once. A later request for the same place cancels the earlier download. Each file has 30 seconds and 96 MiB. The server must return HTTP 200 without redirecting.
+Each canvas has its own places. You can reveal a mounted canvas and load a model in the same action. A new request fails if the canvas is still hidden after the action. Use a separate mutation for the first canvas if both can load at once. A later request for the same place cancels the earlier download. Each file has 30 seconds and 96 MiB. The server must return HTTP 200 without redirecting.
 
 The mutation returns `true` for a load and `false` for a clear after the display takes a frame with the change. A skipped frame leaves the reply pending. On devices without presentation times the host keeps drawing until the first changed frame leaves the GPU’s three in-flight slots. Home keeps the model. Removing the canvas ends its requests, even if another canvas takes the same name.
 
@@ -1021,7 +1021,7 @@ class PreviewButtons {
 }
 ```
 
-Each callback receives `(shown, error)` once. Check the error first and post UI changes to the main thread. A second press cancels the previous download for that place. A change already submitted to the world can draw before its replacement. Two places can have pending requests. The worker handles them in order, allowing 30 seconds and 96 MiB per download. Serve the bundle with HTTP 200 and no redirect. Keep the controller across Home and return. Call `requests.close()` when removing the preview, before destroying its surface.
+Each callback receives `(shown, error)` once. Check the error first and post UI changes to the main thread. A second press cancels the previous download for that place. A change already submitted to the world can draw before its replacement. Two places can have pending requests. The worker handles them in order, allowing 30 seconds and 96 MiB per download. Serve the bundle with HTTP 200 and no redirect. Keep the controller across Home and return. When removing the preview, call `requests.close()` and then `surface.onDestroy()`. Closing the controller answers pending requests immediately. A worker already waiting for a frame stays blocked until the surface presents it or is destroyed.
 
 With a JDK installed, check the Java calls and the preview's frame replies from the repository root.
 

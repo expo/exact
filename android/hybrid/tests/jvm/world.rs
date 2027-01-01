@@ -19,6 +19,7 @@ fn motion_answers_reach_the_game_page() {
             .arg(std::env::join_paths([&android, &stdlib]).unwrap())
             .arg(root.join("app/src/main/java/exact/android/world/ExactWorldHost.kt"))
             .arg(root.join("app/src/main/java/exact/android/world/WorldModels.kt"))
+            .arg(root.join("app/src/main/java/exact/android/OwnerGate.kt"))
             .arg(root.join("app/src/main/java/exact/android/ExactWorldPostQueue.kt"))
             .arg(root.join("tests/jvm/url/Native.kt"))
             .arg(root.join("tests/jvm/world"))
@@ -28,12 +29,17 @@ fn motion_answers_reach_the_game_page() {
     );
 
     let source = r#"component App:
+  state visible = false
+  state mounted = true
   mutation answer as shape string
   mutation preview as shape bool
   mutation clear as shape bool
   action change:
+    visible = !visible
     send preview = loadModel("other", "stage", "https://example.org/test.model")
     send clear = unloadModel("world", "front")
+  action remove:
+    mounted = false
   action ask:
     postMessage("a", "other")
     postMessage("b", "other")
@@ -43,7 +49,9 @@ fn motion_answers_reach_the_game_page() {
   view:
     column:
       canvas surface=world() width=80 height=48 testId="world"
-      canvas surface=other() width=80 height=48 testId="other"
+      if mounted:
+        canvas surface=other() opacity=(visible ? 1 : 0) width=80 height=48 testId="other"
+      button "Remove" press=remove testId="remove"
       button "Shake" press=ask testId="ask"
       button "Change" press=change testId="change"
       text match failure(preview) { case some(why) => why.message, case none => (preview ?? false) ? "loaded" : "blank" }
@@ -68,6 +76,7 @@ fn motion_answers_reach_the_game_page() {
     .unwrap();
     let mut mirror = wire::Mirror::default();
     mirror.apply(&session.take_and_acknowledge_delta().unwrap());
+    let remove = mirror.by_test_id("remove").unwrap();
     let ask = mirror.by_test_id("ask").unwrap();
     let change = mirror.by_test_id("change").unwrap();
     let world = mirror.by_test_id("world").unwrap();
@@ -86,7 +95,9 @@ fn motion_answers_reach_the_game_page() {
             .arg(mirror.nodes[&other].generation.to_string())
             .arg(mirror.nodes[&world].generation.to_string())
             .arg(change.to_string())
-            .arg(mirror.nodes[&change].generation.to_string()),
+            .arg(mirror.nodes[&change].generation.to_string())
+            .arg(remove.to_string())
+            .arg(mirror.nodes[&remove].generation.to_string()),
         "java WorldMotionTest",
     );
 }

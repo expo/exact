@@ -101,7 +101,7 @@ pub struct AndroidFrameHost<
     outputs: VecDeque<Output>,
     dropped: u64,
     #[cfg(feature = "models")]
-    pub(crate) models: exact_game_hosted::ModelPictures,
+    models: exact_game_hosted::ModelPictures,
     first: FirstPicture,
     _device: std::marker::PhantomData<D>,
 }
@@ -168,6 +168,12 @@ impl<D: Device, E: FrameExecutor<D>, S: AndroidSurfaceOps<D>, C: AndroidClocks, 
             first: None,
             _device: std::marker::PhantomData,
         }
+    }
+
+    /// Pass these receipts to the world when reserving its model places.
+    #[cfg(feature = "models")]
+    pub fn model_pictures(&self) -> exact_game_hosted::ModelPictures {
+        self.models.clone()
     }
 
     /// Takes the kept outputs, oldest first.

@@ -33,8 +33,13 @@ class FieldPlacement {
 class KeyCanvas
 interface MotionOwner
 
+internal fun Native.runOnCores(mask: Long) {}
+internal typealias FieldSettlement = (Int, Boolean, Boolean) -> Unit
+
 class ExactActivity(val sessionHandle: Long) : android.app.Activity() {
     val owner = java.util.concurrent.Executor { it.run() }
+    internal var ownerSettleWaiters: ArrayList<OwnerSettleWaiter>? = null
+    var lastIssuedFlightSeq = 1L
     var replies = 0
     fun drainOwner() { replies++ }
 }
@@ -91,18 +96,29 @@ object WorldMotionTest {
             }
             check(answered && expected in drain()) { "Expected $expected for sensor $sensor" }
             if (sensor == true) {
+                val other = root.views.single { it.game === target }
+                val node = page.scene.nodes.getValue(args[4].toInt())
+                node.alpha = 0f
+                check(root.viewTreeObserver.draw() && other.visibility == android.view.View.INVISIBLE)
                 fun change() {
                     check(Native.press(session, revision, args[8].toInt(), args[9].toInt(), 2))
+                    val delta = ByteBuffer.wrap(checkNotNull(Native.takeDelta(session))).order(ByteOrder.LITTLE_ENDIAN)
+                    revision = delta.long
+                    val seq = Native.inFlightSeq(session)
+                    activity.lastIssuedFlightSeq = seq
                     host.turned(session, null)
+                    node.alpha = 1f - node.alpha
+                    check(Native.acknowledgeDelta(session, seq, revision, delta.int))
+                    activity.ownerSettleWaiters?.takeReadyOnNoDelta(seq, false, false)
+                        ?.forEach { it() }
                 }
                 change()
+                check(target.reply != null) { "a send missed the canvas revealed in the same turn" }
                 val first = root.views.single { it.game.canvas == "world" }.game
                 check(first.request == "front null" && target.request == "stage https://example.org/test.model")
                 check(activity.replies == 0)
                 first.reply!!.finish(false, null)
                 check("cleared" in drain())
-                val other = root.views.single { it.game === target }
-                val node = page.scene.nodes.getValue(args[4].toInt())
                 node.shownWidth = 1f
                 check(root.viewTreeObserver.draw())
                 check(activity.replies == 1 && target.reply != null) { "clipping cancelled an accepted load" }
@@ -114,20 +130,26 @@ object WorldMotionTest {
                 check(root.viewTreeObserver.draw())
                 target.reply!!.finish(true, null)
                 check("loaded" in drain())
-                node.alpha = 0f
-                check(root.viewTreeObserver.draw() && other.visibility == android.view.View.INVISIBLE)
                 change()
-                check("the game is not ready" in drain())
+                check(target.reply == null) { "a send reached a canvas hidden in the same turn" }
+                check("Show the game canvas" in drain())
+                check(root.viewTreeObserver.draw() && other.visibility == android.view.View.INVISIBLE)
                 first.reply!!.finish(false, null)
                 drain()
-                node.alpha = 1f
-                check(root.viewTreeObserver.draw() && other.visibility == android.view.View.VISIBLE)
                 change()
+                check(target.reply != null) { "a send missed the canvas revealed in the same turn" }
                 host.show(rows.array().copyOf(25))
                 check("the canvas left the page" in drain() && activity.replies == 5)
                 first.reply!!.finish(false, null)
-                change()
-                check("the game is not ready" in drain())
+                drain()
+                check(Native.press(session, revision, args[8].toInt(), args[9].toInt(), 3))
+                drain()
+                check(Native.press(session, revision, args[10].toInt(), args[11].toInt(), 4))
+                drain()
+                host.turned(session, null)
+                activity.ownerSettleWaiters?.takeReadyOnNoDelta(0, false, false)?.forEach { it() }
+                val message = drain()
+                check("closed before the request finished." in message && "not ready" !in message)
             }
             host.onDestroy()
             Native.destroy(session)

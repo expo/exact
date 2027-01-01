@@ -9,6 +9,10 @@ use std::io::{self, Read};
 #[path = "../../asset-bake/tests/models/mod.rs"]
 mod files;
 
+#[cfg(feature = "models")]
+#[path = "support/frame_host.rs"]
+mod support;
+
 fn mount_with(
     pictures: Option<exact_game_hosted::ModelPictures>,
 ) -> (Made<DeviceEvent>, Models, NoticeWake) {
@@ -32,8 +36,21 @@ fn mount_with(
 
 #[test]
 fn the_registered_preview_answers_once_on_each_picture() {
-    let pictures = exact_game_hosted::ModelPictures::default();
-    let (made, models, wake) = mount_with(cfg!(feature = "models").then_some(pictures.clone()));
+    #[cfg(feature = "models")]
+    let mut host = exact_game_android::AndroidFrameHost::unsaved(
+        exact_game_mount::Forecast::new(std::num::NonZeroU64::new(16_666_667).unwrap()).unwrap(),
+        support::NoWindow,
+        support::Clocks {
+            monotonic: 0,
+            boottime: 0,
+        },
+        exact_android_shell::LaunchClock::start(|| (0, 0)),
+    );
+    #[cfg(feature = "models")]
+    let pictures = Some(host.model_pictures());
+    #[cfg(not(feature = "models"))]
+    let pictures = None;
+    let (made, models, wake) = mount_with(pictures);
     let Made::Ready { mut world, .. } = made else {
         panic!("fresh preview")
     };
@@ -102,17 +119,28 @@ fn the_registered_preview_answers_once_on_each_picture() {
             );
             #[cfg(feature = "models")]
             if answer.picture.is_some() {
-                use exact_gpu_device::Presentation;
-                pictures.receipt(clock.began, &Presentation::PresentSkipped);
+                use exact_game_mount::{FrameHost, FrameTiming, Output, Reading, TargetKind};
+                use exact_gpu_device::{Presentation, SubmissionId};
+                let mut receipt = |began: HostTime, outcome| {
+                    host.output(Output::Reading(Reading::Picture {
+                        id: SubmissionId(began.0),
+                        update: FrameTiming {
+                            clock: FrameClock { began, ..clock },
+                            kind: TargetKind::Display,
+                        },
+                        outcome,
+                    }));
+                };
+                receipt(clock.began, Presentation::PresentSkipped);
                 let shown = Presentation::Presented { at: time };
                 if clock.began.0 > 0 {
-                    pictures.receipt(HostTime(clock.began.0 - 1), &shown);
+                    receipt(HostTime(clock.began.0 - 1), shown.clone());
                 }
                 assert_eq!(reply.try_recv(), Err(std::sync::mpsc::TryRecvError::Empty));
                 if expected {
-                    pictures.receipt(clock.began, &shown);
+                    receipt(clock.began, shown);
                 } else {
-                    pictures.receipt(clock.began, &Presentation::NotReported);
+                    receipt(clock.began, Presentation::NotReported);
                     assert_eq!(reply.try_recv(), Err(std::sync::mpsc::TryRecvError::Empty));
                     for later in 1..=3 {
                         let next = FrameClock {
@@ -122,7 +150,7 @@ fn the_registered_preview_answers_once_on_each_picture() {
                         };
                         time += period;
                         assert!(world.frame(next, &mut frame).unwrap().picture.is_some());
-                        pictures.receipt(next.began, &Presentation::NotReported);
+                        receipt(next.began, Presentation::NotReported);
                         if later < 3 {
                             assert_eq!(reply.try_recv(), Err(std::sync::mpsc::TryRecvError::Empty));
                         }

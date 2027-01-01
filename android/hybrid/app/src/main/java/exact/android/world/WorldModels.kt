@@ -44,19 +44,27 @@ internal fun drainModels(session: Long, root: FrameLayout?, find: (Int, Int) -> 
                 }
             }
         }
-        root.post {
-            val controller = if (fields.size < 4) null else find(fields[1].toInt(), fields[2].toInt())
+        if (fields.size < 4) {
+            // The engine supplies the failure for a missing or expired target.
+            reply.finish(false, null)
+            continue
+        }
+        // The owner drains sends before it posts the scene that can reveal their canvas.
+        val waiting = activity.ownerSettleWaiters
+            ?: ArrayList<OwnerSettleWaiter>(2).also { activity.ownerSettleWaiters = it }
+        waiting.add(OwnerSettleWaiter(activity.lastIssuedFlightSeq, followUpAllowed = false) {
+            val controller = find(fields[1].toInt(), fields[2].toInt())
             if (controller == null) {
-                reply.finish(false, "the game is not ready")
-                return@post
+                reply.finish(false, "Show the game canvas before loading or clearing a model.")
+                return@OwnerSettleWaiter
             }
             val url = try {
                 fields.getOrNull(4)?.let { URL(it) }
             } catch (_: MalformedURLException) {
                 reply.finish(false, "Supply an HTTPS model URL.")
-                return@post
+                return@OwnerSettleWaiter
             }
             controller.send(fields[3], url, reply)
-        }
+        })
     }
 }

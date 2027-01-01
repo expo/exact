@@ -124,8 +124,9 @@ internal class ExactWorldHost {
         else if (state == STATE_AWAITING_SCENE) show(ByteArray(0))
         if (WORLD_MODELS) drainModels(session, root) { node, generation ->
             val mount = mounted.find { it.canvas.node == node && it.canvas.generation == generation }
-            if (mount == null || mount.canvas !in wanted || mount.view.visibility != android.view.View.VISIBLE) null
-            else mount.controller(mount.game)
+            if (mount == null || mount.canvas !in wanted) return@drainModels null
+            mount.place(page)
+            if (mount.view.visibility == android.view.View.VISIBLE) mount.controller(mount.game) else null
         }
     }
 
