@@ -282,10 +282,10 @@ pub fn embedded_swift_mapped(
     reject_if!(exact_core_plan::native_tables::root_before_unload(plan) != Ok(false)
         || exact_core_plan::calls_command(plan, "cancelClose") =>
         "Remove beforeunload and cancelClose() from the embedded session. They require a standalone app.");
+    EmbeddedSwift::check_inputs(app, plan)?;
     if let Some((_, message)) = delivery::check_mac(plan, app, false) {
         return Err(message);
     }
-    EmbeddedSwift::check_inputs(app, plan)?;
     let config = MacosAppConfig::load(app)?;
     reject_if!(config.picture_cache.is_some() =>
         "Remove host.macos.pictureCache or build a standalone app. An embedded session supplies its own transport.");
