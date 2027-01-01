@@ -245,6 +245,7 @@ fn prepare_inner(
     app: &Path,
     compiled: &exact_plan::Plan,
     map: &contract::SourceMap,
+    (admitted, manifest_bytes, title): (&contract::Manifest, &[u8], &str),
     graph: &contract::SourceGraph,
     resolve: &mut ResolveInput,
 ) -> Result<Prepared, Box<Diagnostic>> {
@@ -256,8 +257,6 @@ fn prepare_inner(
     }
     let edit_measure = census.edit_only;
     let timed = || edit_measure.then(edit_timing::start).flatten();
-    let (admitted, manifest_bytes, title) =
-        build_inputs::admit(options, census, app, compiled, map, timed())?;
     let manifest = &admitted.json;
     let authored = compiled;
     census.restored = web_persist::restored(compiled);

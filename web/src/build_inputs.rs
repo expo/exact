@@ -40,8 +40,6 @@ impl OpenStage {
 pub(super) fn admit<'a>(
     options: &Build,
     census: &mut census::Census,
-    app: &Path,
-    compiled: &exact_plan::Plan,
     map: &'a contract::SourceMap,
     reading: Option<std::time::Instant>,
 ) -> Result<(&'a contract::Manifest, &'a [u8], &'a str), Box<Diagnostic>> {
@@ -86,13 +84,6 @@ pub(super) fn admit<'a>(
         "select admitted manifest",
         || json!({"bytes":manifest_bytes.len()}),
     );
-    admission::account_sources(compiled, map, app, manifest)?;
-    let mut addresses = address_check::diagnostics(compiled, map, app)
-        .map_err(input_error("Repair the plan expression or URL template"))?;
-    if let Some(last) = addresses.pop() {
-        census.additional_refusals = addresses;
-        return Err(last.into());
-    }
     Ok((admitted, manifest_bytes, title))
 }
 
@@ -131,8 +122,7 @@ pub(super) fn installed_sources(
                 .components()
                 .any(|part| part == std::path::Component::ParentDir)
             {
-                *path = path
-                    .canonicalize()
+                *path = resolve_input(path)
                     .map_err(|e| invalid(e.to_string(), "Restore the linked package input"))?;
             }
             let relative = path.strip_prefix(root).map_err(|_| {
@@ -152,6 +142,19 @@ pub(super) fn installed_sources(
             "Keep sources inside the app or a linked workspace dependency",
         ))?;
     Ok(Some(published))
+}
+
+fn resolve_input(path: &Path) -> std::io::Result<PathBuf> {
+    match path.canonicalize() {
+        // An absent platform sibling still has a parent to check for containment.
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            let (Some(dir), Some(file)) = (path.parent(), path.file_name()) else {
+                return Err(e);
+            };
+            Ok(dir.canonicalize()?.join(file))
+        }
+        result => result,
+    }
 }
 
 pub(super) struct Sources<'a> {

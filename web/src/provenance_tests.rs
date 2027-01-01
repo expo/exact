@@ -641,10 +641,25 @@ fn linked_contract_inputs_keep_the_installed_name_and_hash_member_edits() {
     refused();
 }
 
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
 mod scoped_workspace {
     use super::*;
-    use std::{fs, os::unix::fs::symlink};
+    use std::fs;
+
+    fn link_dir(target: &Path, link: &Path) {
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(target, link).unwrap();
+        #[cfg(windows)]
+        {
+            let result = std::process::Command::new("cmd.exe")
+                .args(["/d", "/c", "mklink", "/j"])
+                .arg(link)
+                .arg(target)
+                .output()
+                .unwrap();
+            assert!(result.status.success(), "{result:?}");
+        }
+    }
 
     fn linked(source: &str) -> (tempfile::TempDir, crate::Build) {
         let (dir, mut request) = fixture(
@@ -668,7 +683,7 @@ mod scoped_workspace {
         .unwrap();
         fs::write(ui.join("package.json"), r#"{"name":"@me/ui"}"#).unwrap();
         fs::write(ui.join("src/label.contract"), source).unwrap();
-        symlink(&ui, app.join("node_modules/@me/ui")).unwrap();
+        link_dir(&ui, &app.join("node_modules/@me/ui"));
         request.app = app;
         request.development = false;
         (dir, request)
@@ -677,7 +692,7 @@ mod scoped_workspace {
     #[test]
     fn release_receipt_survives_relocation_and_relative_imports() {
         let publish = || {
-            let (dir, request) = linked("use Part from \"../part.contract\"\ncomponent Label:\n  view:\n    column:\n      Part()\n");
+            let (dir, request) = linked("use Part from \"../part.contract\" by platform\ncomponent Label:\n  view:\n    column:\n      Part()\n");
             fs::write(
                 dir.path().join("packages/ui/part.contract"),
                 "component Part:\n  view:\n    text \"Hello\"\n",
@@ -705,6 +720,7 @@ mod scoped_workspace {
                     "{inputs:?}"
                 );
             }
+            assert!(!inputs.contains_key("node_modules/@me/ui/part.web.contract"));
             assert!(inputs
                 .keys()
                 .all(|key| !Path::new(key).is_absolute() && !key.contains("..")));
@@ -728,6 +744,50 @@ mod scoped_workspace {
             "{range:?}"
         );
         assert_eq!(range.line, 3);
+        check_range(&request, "hideWindow", 3);
+    }
+
+    fn check_range(request: &crate::Build, message: &str, line: usize) {
+        let entry = request.app.join("app.contract");
+        let findings = crate::check_source(&entry, &fs::read_to_string(&entry).unwrap());
+        let range = findings
+            .iter()
+            .find(|d| d.message.contains(message))
+            .and_then(|d| d.range.as_ref())
+            .unwrap_or_else(|| panic!("{findings:?}"));
+        assert_eq!(
+            Path::new(&range.file),
+            Path::new("node_modules/@me/ui/src/label.contract")
+        );
+        assert_eq!(range.line, line);
+    }
+
+    #[test]
+    fn check_locates_an_inert_scroll_handler_in_the_install() {
+        let (_dir, request) = linked(
+            r#"component Label:
+  state moving = false
+  action grab:
+    moving = true
+  view:
+    scroll height=100 scrolldragstart=grab:
+      text (moving ? "Moving" : "Still")
+"#,
+        );
+        check_range(&request, "scrolldragstart", 6);
+    }
+
+    #[test]
+    fn missing_manifest_precedes_a_bad_workspace_link() {
+        let (dir, request) = linked("component Label:\n  view:\n    text \"Hello\"\n");
+        fs::remove_file(request.app.join("app.json")).unwrap();
+        fs::write(
+            dir.path().join("package.json"),
+            r#"{"workspaces":["apps/*"]}"#,
+        )
+        .unwrap();
+        let result = build(&request);
+        assert_eq!(result.findings[0].message, "Cannot read app.json");
     }
 
     #[test]
@@ -755,7 +815,7 @@ mod scoped_workspace {
         let scope = request.app.join("node_modules/@me");
         let redirected = dir.path().join("outside");
         fs::rename(&scope, &redirected).unwrap();
-        symlink(redirected, scope).unwrap();
+        link_dir(&redirected, &scope);
         assert_ne!(build(&request).exit_code, 0);
     }
 }
