@@ -28,6 +28,8 @@ pub(super) struct Presentation {
     identity: ShownIdentity,
     #[cfg(feature = "app-modules")]
     modules: Box<Modules>,
+    #[cfg(feature = "requests")]
+    requests: Box<requests::Requests>,
     error: String,
     output: Vec<u8>,
     #[cfg(any(test, feature = "timer"))]
@@ -96,6 +98,8 @@ impl Presentation {
             started,
             #[cfg(feature = "app-modules")]
             modules: Box::default(),
+            #[cfg(feature = "requests")]
+            requests: Box::default(),
             error: String::new(),
             output: Vec::new(),
             #[cfg(any(test, feature = "timer"))]
@@ -127,13 +131,14 @@ impl Presentation {
         wall: impl FnOnce() -> Option<W>,
     ) -> bool {
         let sampled = self.sampler();
+        let kept = self.saved_answers();
         #[cfg(test)]
         let seed = self.clock.seed;
         let opened = self.call(|engine| {
             let (zero, sampler) = sampled?;
             let opened = super::clock::open_live(
                 engine,
-                &location(url, len)?,
+                (&*location(url, len)?, &*kept),
                 sampler,
                 wall,
                 #[cfg(test)]
@@ -151,6 +156,14 @@ impl Presentation {
             }
         }
         opened.is_some()
+    }
+
+    /// What the host saved of `keep` resources, for the launch.
+    fn saved_answers(&mut self) -> Vec<u8> {
+        #[cfg(feature = "requests")]
+        return std::mem::take(&mut self.requests.kept);
+        #[cfg(not(feature = "requests"))]
+        Vec::new()
     }
 
     /// The session clock's reading of an arrival now, on a timed origin with a lent clock.
@@ -422,7 +435,7 @@ mod modules {
     impl Presentation {
         // A sample can write rows, and a timer can commit even when it cancels
         // the sample. Settle those turns before taking more calls.
-        fn module_turn<T>(
+        pub(super) fn module_turn<T>(
             &mut self,
             run: impl FnOnce(&mut ModuleCalls, &mut exact_apple_session::CoreEngine) -> T,
         ) -> (T, bool) {
@@ -484,6 +497,10 @@ mod modules {
     });
 }
 
+#[cfg(feature = "requests")]
+#[path = "requests.rs"]
+mod requests;
+
 // The collection envelope has already been decoded when the view mounts.
 #[cfg(any(exact_app_library, feature = "script"))]
 #[no_mangle]
@@ -513,6 +530,26 @@ pub unsafe extern "C" fn exact_origin_app_calls_pump(
     worker: *mut c_void,
     raw: *mut c_void,
 ) -> bool {
+    pump_calls(worker, raw, false)
+}
+
+#[cfg(all(exact_app_library, exact_app_streams))]
+#[no_mangle]
+pub unsafe extern "C" fn exact_origin_app_calls_pump_frame(
+    worker: *mut c_void,
+    raw: *mut c_void,
+) -> bool {
+    pump_calls(worker, raw, true)
+}
+
+#[cfg(any(exact_app_library, feature = "script"))]
+unsafe fn pump_calls(worker: *mut c_void, raw: *mut c_void, flush_latest: bool) -> bool {
+    fn settle(s: &mut Presentation, before: u64) {
+        s.started.engine.0.settle(before);
+        s.post_released();
+        s.prune();
+    }
+
     let Some(s) = raw.cast::<Presentation>().as_mut() else {
         return false;
     };
@@ -522,37 +559,35 @@ pub unsafe extern "C" fn exact_origin_app_calls_pump(
         take(&mut inbox);
         s.modules.pending.append(&mut inbox);
     });
-    let plan = s.started.engine.0.engine().shared_plan();
     let result = exact_apple_session::mac_calls::exchange_origin_calls(
         worker,
-        &plan,
         s,
-        |s, cap| s.started.engine.0.engine().accepts_reply(cap),
-        |s, answers| {
-            let engine = &mut s.started.engine.0;
-            let before = engine.next_turn_index();
-            for (cap, reply) in answers {
-                let _ = engine.engine_mut().deliver(&cap, reply);
-            }
-            engine.settle(before);
-            s.post_released();
-            s.prune();
-            #[cfg(feature = "app-modules")]
-            {
-                if s.started.engine.0.collection_opening() {
-                    return Ok(Vec::new());
-                }
-                Ok(s.modules.pending.take_ordinary())
-            }
-            #[cfg(not(feature = "app-modules"))]
-            {
-                Ok(exact_engine_api::Calls::take_calls(
-                    s.started.engine.0.engine_mut(),
-                ))
-            }
-        },
+        flush_latest,
+        |s| s.started.engine.0.engine_mut(),
+        settle,
+        |s| Ok(s.take_worker_calls()),
     );
     result.is_ok()
+}
+
+#[cfg(any(exact_app_library, feature = "script"))]
+impl Presentation {
+    fn take_worker_calls(
+        &mut self,
+    ) -> Vec<exact_engine_api::Call<<exact_apple_session::CoreEngine as Engine>::Capability>> {
+        // The first sample can write a row as soon as the worker receives the call.
+        if self.started.engine.0.collection_opening() {
+            return Vec::new();
+        }
+        #[cfg(all(feature = "app-modules", feature = "data-actor"))]
+        return self
+            .module_turn(|calls, engine| calls.worker_calls(engine))
+            .0;
+        #[cfg(all(feature = "app-modules", not(feature = "data-actor")))]
+        return self.modules.pending.take_ordinary();
+        #[cfg(not(feature = "app-modules"))]
+        exact_engine_api::Calls::take_calls(self.started.engine.0.engine_mut())
+    }
 }
 
 include!("../../src/origin_view.rs");
@@ -650,7 +685,8 @@ entry!(exact_origin_view_set_modal_bounds(s, group: u32, width: f32, height: f32
 });
 
 entry!(exact_origin_view_open(s, url: *const u8, len: usize) -> bool {
-    s.call(|engine| super::clock::open_location(engine, &location(url, len)?)).is_some()
+    let kept = s.saved_answers();
+    s.call(|engine| super::clock::open_location(engine, (&*location(url, len)?, &*kept))).is_some()
 });
 
 // A refused publication can leave the engine opening with no more answers due.
@@ -672,8 +708,9 @@ entry!(exact_origin_view_refresh_wall_clock(s) -> bool {
 });
 
 entry!(exact_origin_view_open_wall(s, url: *const u8, len: usize) -> bool {
+    let kept = s.saved_answers();
     s.call(|engine| {
-        super::clock::open_wall(engine, &location(url, len)?, || (std::time::SystemTime::now(), 0.))
+        super::clock::open_wall(engine, (&*location(url, len)?, &*kept), || (std::time::SystemTime::now(), 0.))
     })
     .is_some()
 });
