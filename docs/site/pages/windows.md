@@ -132,9 +132,9 @@ component Editor:
     button "Save" press=commit
 ```
 
-Only the action bound to `beforeunload` can read `saving`. To use it in a helper, pass it as an argument, as in `check(saving)`. Calling the same action from a button reads the default, false. Windows supports the guard when the host enables `before-unload`.
+Only the action bound to `beforeunload` can read `saving`. To use it in a helper, pass it as an argument, as in `check(saving)`. Calling the same action from a button reads the default, false. `exact check windows` refuses `beforeunload`. A custom Windows host can support it by enabling the [`before-unload` feature](https://github.com/expo/exact/blob/main/host/windows/README.md#protect-a-draft-on-close) of `exact-windows`.
 
-Put `report:` on the component that owns the list. A component inside a `for` row cannot report directly. Use `items.some(…)` in the owner's report.
+Put `report:` on the component that owns the list. A component inside a `for` row cannot report directly, except in a navigation's tab panels (outside any inner data loop). For other rows, use `items.some(…)` in the owner's report.
 
 With no reports, `saving` is false. Visits to the same address count separately. A sheet covering an editor or a switch to another tab keeps the editor's report while it stays mounted. Popping the page removes its report as soon as navigation commits. If a write must block Quit after the page is gone, let the app own the write.
 
@@ -163,7 +163,7 @@ Each window has its own `nav`, state and tasks. The host and the kind of [collec
 
 - **Mac.** The main window and any unnamed windows share a local `origin` collection. Use `openWindow` or an internal link with `target="_blank"`. `exact check macos` refuses links that open named windows, such as `target="compose"` or Settings. A collection declared with `from` instead of `origin` runs in one window.
 - **Mac or iPad, app with accounts.** The windows [share the account's records](#share-an-account-between-windows).
-- **iPhone and iPad, local collection.** The app has one window. `exact check ios` refuses `routes` and `openWindow` beside the collection.
+- **iPad, local collection.** The windows share a local collection, unless the app uses `callEvents`, which shows a collection in one window only.
 - **Android.** One window at a time holds the records. A second window shows an error and closes when the person dismisses it.
 - **Linux.** An app with a local collection or an account collection has one window, and `exact check linux` refuses `openWindow` in it. Windows without a collection [share the app's reminders](platforms/linux.md#show-reminders-from-several-windows).
 
