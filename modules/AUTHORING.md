@@ -3851,11 +3851,12 @@ provider can run a child with `std::process::Command` on an
 `exact_app::blocking` worker. For a Windows call that needs the window,
 borrow `windows_hwnd()` inside `exact_app::platform::main_thread`.
 
-A stream method takes the sender last. Use `Stream<T>` for the latest
-sample. On an `EveryStream<T>`, await `send` for lossless delivery or
-use `push_recent` to displace the oldest queued sample when a loss-tolerant
-stream fills. Use `on_close` to release a subscription when the screen
-stops listening.
+In Rust, Swift and Kotlin, a stream method takes the sender last. Use
+`Stream<T>` for the latest sample. With `EveryStream<T>`, the declaration
+sets the queue depth and decides what happens when it fills. For
+`lossless(2)`, `send` waits for space. For `loss-tolerant(2)`, `send`
+replaces the oldest pending sample. In Rust, use `on_close` to release a
+subscription when the screen stops listening.
 
 ### Implement a host adapter in Rust
 
