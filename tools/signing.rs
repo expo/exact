@@ -200,8 +200,7 @@ pub(crate) struct Signed {
 /// Signs for the binary that `bootstrap` belongs to, under the newest root of the record in
 /// `dir`. `before` has the sequence and the newest root of the release that this one replaces,
 /// and the release also carries the roots that lead on from there. The sequence is 0 if no app
-/// can have taken that release. Without `seq`, it takes the
-/// first sequence that is open.
+/// can have taken that release. Without `seq`, it takes the first sequence that is open.
 pub(crate) fn sign_manifest(
     dir: &Path,
     bootstrap: &[u8],
