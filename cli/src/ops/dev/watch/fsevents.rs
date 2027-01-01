@@ -58,15 +58,18 @@ impl Events {
                 description: ptr::null(),
             };
             const NO_DEFER: u32 = 2;
+            const WATCH_ROOT: u32 = 4;
             const FILE_EVENTS: u32 = 16;
+            // Include saves made while the service is registering the stream.
+            let since = FSEventsGetCurrentEventId();
             let stream = FSEventStreamCreate(
                 ptr::null(),
                 changed,
                 &context,
                 paths,
-                u64::MAX,
+                since,
                 0.01,
-                NO_DEFER | FILE_EVENTS,
+                NO_DEFER | WATCH_ROOT | FILE_EVENTS,
             );
             release(context.info);
             CFRelease(paths);
@@ -227,6 +230,7 @@ unsafe extern "C" {
     ) -> Handle;
     fn CFRelease(value: Handle);
     fn dispatch_get_global_queue(priority: isize, flags: usize) -> Handle;
+    fn FSEventsGetCurrentEventId() -> u64;
     fn FSEventStreamCreate(
         allocator: Handle,
         callback: Callback,
