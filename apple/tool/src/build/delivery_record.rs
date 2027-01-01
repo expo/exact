@@ -453,7 +453,7 @@ pub(in crate::build) fn record_links(
     let record = BuildRecord {
         reads_script: hooks.checks_script(),
         app_http: Some(origin.map_or_else(|| hooks.ibex_http(), |app| app.actor_http)),
-        compiled_sources: Some(hooks.compiled_sources(dir)?),
+        compiled_sources: Some(app_code::compiled_sources(hooks.app_code, dir)?),
         direct_functions: if direct {
             Some(
                 app_code::direct::inspect(dir)?

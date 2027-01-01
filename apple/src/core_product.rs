@@ -501,13 +501,13 @@ pub unsafe extern "C" fn exact_apple_check_update(
             return Err("empty update plan".into());
         }
         let bytes = core::slice::from_raw_parts(bytes, len);
-        #[cfg(exact_update_collection)]
+        #[cfg(all(exact_delivery_check, exact_update_collection))]
         let input = required_links::account_update(bytes)?;
-        #[cfg(exact_update_collection)]
+        #[cfg(all(exact_delivery_check, exact_update_collection))]
         let (plan, links) = (&input, required_links::account_links(&input));
-        #[cfg(not(exact_update_collection))]
+        #[cfg(not(all(exact_delivery_check, exact_update_collection)))]
         let input = decode::<INSPECTION_TABLES>(bytes, false)?;
-        #[cfg(not(exact_update_collection))]
+        #[cfg(not(all(exact_delivery_check, exact_update_collection)))]
         let (plan, links) = (input.plan(), LINKS.in_column(COLUMN));
         let host = if cfg!(exact_check_update) {
             exact_core_plan::AdmissionHost::AppKit
