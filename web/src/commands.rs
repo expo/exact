@@ -1005,6 +1005,48 @@ pub(crate) fn transactional(plan: &Plan) -> bool {
     selection.dialog && !(selection.ordered() || plan.facts.scoped_dialog.get())
 }
 
+/// Whether a reveal can meet percentage scroll padding, alone or in a calculation.
+fn reveal_padding(plan: &Plan) -> (bool, bool) {
+    use exact_kernel_style::StyleId::*;
+    // An embedding page can supply scroll padding on an ancestor of the app.
+    if plan.facts.route_options.embedded {
+        return (true, true);
+    }
+    let mut percent = false;
+    let mut math = false;
+    for (_, node) in plan.view_nodes() {
+        for b in
+            crate::plan::bindings(plan, &node).filter(|b| b.kind == exact_plan::BindingKind::Style)
+        {
+            let id = exact_kernel_style::StyleId::from_bit(b.id.into());
+            if !matches!(
+                id,
+                Some(
+                    ScrollPaddingTop | ScrollPaddingRight | ScrollPaddingBottom | ScrollPaddingLeft
+                )
+            ) {
+                continue;
+            }
+            // Ask the style printer for its possible values, including the units of templates.
+            let mut scope = crate::expr::Scope::at_arm(plan, node.arm);
+            scope.numeric_style = id;
+            scope.optional_style = true;
+            scope.string_choices = true;
+            let choices = crate::expr::finite(plan, b.expr, &scope, &mut |value| {
+                if let Some(text) = value.as_str().filter(|s| s.contains('%')) {
+                    percent = true;
+                    math |= text.contains('(');
+                }
+                Ok(String::new())
+            });
+            if choices.is_err() || math {
+                return (true, true);
+            }
+        }
+    }
+    (percent, false)
+}
+
 pub(crate) fn wire(
     plan: &Plan,
     mut runtime: String,
@@ -1115,6 +1157,15 @@ pub(crate) fn wire(
             let references = select_template(&references, "form", names.is_some());
             script.push_str(&references.replace("FIELD_NAMES", &names.unwrap_or_default()));
         }
+        let (percent, math) = if selection.seek || selection.reveal_end {
+            reveal_padding(plan)
+        } else {
+            (false, false)
+        };
+        if percent {
+            let px = select_template(include_str!("reveal-px.js"), "math", math);
+            script.push_str(&crate::events::compact_script(&px));
+        }
         if selection.seek {
             script.push_str("const seekByKey=(()=>{");
             script.push_str(include_str!("list-window-item.js"));
@@ -1124,6 +1175,7 @@ pub(crate) fn wire(
             let across = crate::list_window::across(plan);
             // `glides` contains the others.
             for (choice, taken) in [
+                ("percent", percent),
                 ("across", across),
                 ("windows", windows),
                 ("holds-end", holds),
@@ -1139,8 +1191,8 @@ pub(crate) fn wire(
             script.push_str("return seek;})();\n");
         }
         if selection.reveal_end {
-            let end = include_str!("reveal-end.js");
-            let end = select_template(end, "own", selection.own_reveal_end.get());
+            let end = select_template(include_str!("reveal-end.js"), "percent", percent);
+            let end = select_template(&end, "own", selection.own_reveal_end.get());
             script.push_str(&crate::events::compact_script(&end));
         }
         if selection.popover || selection.context {

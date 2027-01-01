@@ -1,4 +1,44 @@
 use super::*;
+
+#[test]
+fn reveals_ship_only_the_scroll_padding_the_page_can_use() {
+    for (padding, percent, math) in [
+        ("", false, false),
+        ("scroll-padding-top=20", false, false),
+        ("scroll-padding-top=(size / 5)", false, false),
+        (
+            r#"scroll-padding-top=(size > 0 ? "10%" : "20%")"#,
+            true,
+            false,
+        ),
+        (r#"scroll-padding-top="10%""#, true, false),
+        (r#"scroll-padding-top="calc(10% + 2px)""#, true, true),
+    ] {
+        let source = format!(
+            r#"component App:
+  state result = ""
+  state size = 100
+  action done(status: string):
+    result = status
+    size = 0
+  action jump:
+    scrollIntoView("rows", 70, then=done)
+  view:
+    column:
+      button "Jump" press=jump
+      text result
+      list id="rows" virtualized=true height=200 {padding}:
+        for i in range(100) key=i:
+          text i.toString() height=40
+"#
+        );
+        let code = crate::expr_tests::build(&source).unwrap();
+        assert!(code.contains("seekByKey"));
+        assert_eq!(code.contains("revealPercent"), percent, "{padding}");
+        assert_eq!(code.contains("revealStyle"), math, "{padding}");
+    }
+}
+
 #[test]
 fn seeded_module_commands_need_one_turn_and_keep_the_retry_argument() {
     let turn = "function turn(body,retry){return retry;}";

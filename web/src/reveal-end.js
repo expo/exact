@@ -69,7 +69,7 @@ function revealShown(node){
 function revealAims(target,block,inline,offset){
   if(!revealShown(target))return null;
   const aims=[],box=target.getBoundingClientRect(),own=getComputedStyle(target);
-  const px=(value,size)=>(parseFloat(value)||0)*(value.endsWith('%')?size/100:1);
+  const px=(value,size)=>/*percent{*/value.includes('%')?revealPercent(value,size):/*}else{*//*}percent*/parseFloat(value)||0;
   const aligned=(now,size,low,high,align)=>{
     if(align==='start')return low;
     if(align==='end')return high-size;

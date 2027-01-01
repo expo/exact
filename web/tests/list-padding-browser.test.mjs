@@ -23,6 +23,47 @@ const place = (page, row) => page.evaluate(row => {
   return box(`row-${row}`) - box('rows');
 }, row);
 
+published('a reveal resolves percentage padding against the current scrollport', 'percent-padding',
+  `component App:
+  state height = 200
+  state result = ""
+  action done(status: string):
+    result = status
+  action jump:
+    result = ""
+    scrollIntoView("rows", 700, block="start", behavior="instant", then=done)
+  action grow:
+    height = 300
+  action mark:
+    result = ""
+    scrollIntoView("mark", block="start", behavior="instant", then=done)
+  view:
+    column width=380:
+      list id="rows" testId="rows" virtualized=true listStyle="none" height=height scroll-padding-top="calc(10% + 4px)" estimated-item-height=40:
+        for i in range(1000) key=i:
+          view testId=\`row-\${i}\` height=40
+      scroll testId="box" height=120 scroll-padding-top="calc(25% - 2px)":
+        view height=400 flex-shrink=0
+        view id="mark" height=200 flex-shrink=0
+      button "Jump" press=jump
+      button "Grow" press=grow
+      button "Mark" press=mark
+      text result testId="result"
+`, '/', async page => {
+    const reveal = async name => {
+      await page.getByRole('button', {name}).click();
+      await page.waitForFunction(() => document.querySelector('[data-testid=result]').textContent);
+      expect(await page.getByTestId('result').textContent()).toBe('arrived');
+    };
+    await reveal('Jump');
+    expect(await place(page, 700)).toBe(24);
+    await page.getByRole('button', {name: 'Grow'}).click();
+    await reveal('Jump');
+    expect(await place(page, 700)).toBe(34);
+    await reveal('Mark');
+    expect(await page.getByTestId('box').evaluate(box => box.scrollTop)).toBe(372);
+  });
+
 for (const [kind, row, behavior] of [['fixed rows', 'estimated-item-height=40', 'instant'],
   ['measured rows', 'estimated-item-height=25', 'instant'], ['a smooth scroll', 'estimated-item-height=40', 'smooth']])
   published(`a keyed reveal keeps scroll-padding clear: ${kind}`, `padding-${kind.replaceAll(' ', '-')}`, page(row, behavior), '/', async page => {
