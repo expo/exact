@@ -9,25 +9,28 @@ import android.text.style.MetricAffectingSpan
 
 internal const val HINT_SIZE = true
 
-// Android centres the hint and the text independently. Give both layouts the
-// editor's vertical metrics while measuring the hint at its own width.
-private class HintSize(private val pixels: Float, private val editor: TextPaint) : MetricAffectingSpan(), LineHeightSpan {
+private class HintSize(
+    private val pixels: Float,
+    private val editor: TextPaint,
+    private val multiline: Boolean,
+) : MetricAffectingSpan(), LineHeightSpan {
     override fun updateDrawState(paint: TextPaint) { paint.textSize = pixels }
     override fun updateMeasureState(paint: TextPaint) { paint.textSize = pixels }
 
     override fun chooseHeight(
         text: CharSequence, start: Int, end: Int, spanstartv: Int, v: Int, fm: Paint.FontMetricsInt,
     ) {
-        editor.getFontMetricsInt(fm)
+        // Share the editor's baseline unless a wrapped hint needs taller lines.
+        if (!multiline || pixels <= editor.textSize) editor.getFontMetricsInt(fm)
     }
 }
 
 internal fun ExactFieldHost.FieldBinding.syncHintSize(node: SceneNode, density: Float) {
     val size = (node.fieldHints?.traits ?: 0) ushr 25
     // The binding still holds the previous traits until syncTraitsAndPolicy.
-    if (hint == node.placeholder && (fieldHints ushr 25) == size) return
+    if (hint == node.placeholder && (fieldHints ushr 25) == size && isMultiline == node.isFieldMultiline) return
     hint = node.placeholder
     view.hint = if (size == 0 || hint.isEmpty()) hint else SpannableString(hint).apply {
-        setSpan(HintSize(size * density, view.paint), 0, length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+        setSpan(HintSize(size * density, view.paint, node.isFieldMultiline), 0, length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
     }
 }

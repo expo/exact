@@ -192,15 +192,6 @@ internal class GrowingEditText(context: Context) : MarkdownEditText(context) {
 
     internal fun syncTightHint(placeholder: String, contentSized: Boolean, tightPx: Int) {
         val current = hint
-        // A sized hint has its own metrics. Only replace the span that sets the line height.
-        val hasHeight = current is Spanned && (!HINT_SIZE ||
-            current.nextSpanTransition(-1, current.length, LineHeightSpan.Standard::class.java) == 0)
-        fun withoutHeight(text: String): CharSequence {
-            if (!HINT_SIZE || current !is Spanned || current.toString() != text) return text
-            return SpannableString(current).apply {
-                getSpans(0, length, LineHeightSpan.Standard::class.java).forEach { removeSpan(it) }
-            }
-        }
         val next = resolveGrowingHintUpdate(
             placeholder = placeholder,
             contentSized = contentSized,
@@ -208,11 +199,11 @@ internal class GrowingEditText(context: Context) : MarkdownEditText(context) {
             appliedTightHintPx = tightHintPx,
             appliedTightHintText = tightHintText,
             currentHint = current,
-            currentHintIsSpanned = hasHeight,
+            currentHintIsSpanned = current is Spanned,
         ) { text, px ->
             val span = tightLineHeightSpan?.takeIf { tightLineHeightPx == px }
                 ?: LineHeightSpan.Standard(px)
-            SpannableString.valueOf(withoutHeight(text)).apply {
+            SpannableString(text).apply {
                 setSpan(span, 0, text.length, Spanned.SPAN_INCLUSIVE_INCLUSIVE)
             }
         }
@@ -224,7 +215,7 @@ internal class GrowingEditText(context: Context) : MarkdownEditText(context) {
             tightHintText = null
         }
         if (next != null) {
-            hint = if (next is String) withoutHeight(next) else next
+            hint = next
         }
     }
 

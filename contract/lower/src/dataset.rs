@@ -1015,7 +1015,7 @@ impl Lowerer<'_> {
                     });
                     continue;
                 }
-                if apple
+                if (apple || self.cx.android_target)
                     && attrs.iter().any(|a| {
                         a.name == "-exact-text-axis"
                             || a.name == "field-sizing"
@@ -1024,7 +1024,7 @@ impl Lowerer<'_> {
                 {
                     self.errors.push(LowerError {
                         id: "lower-attr-tag",
-                        message: "On iOS and macOS, a field sized from its content measures the hint in the editor’s font. Remove `::placeholder font-size` or use a fixed field.".into(),
+                        message: "On iOS, macOS and Android, a field sized from its content measures the hint in the editor’s font. Remove `::placeholder font-size` or use a fixed field.".into(),
                         span: a.span,
                     });
                     continue;

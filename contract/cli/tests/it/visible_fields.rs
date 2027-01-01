@@ -597,7 +597,7 @@ fn a_placeholder_part_colours_a_text_field_and_nothing_else() {
             "",
             "input\n  ::placeholder\n    font-style=\"italic\"",
             "lower-unknown-attr",
-            "style the field itself",
+            "macOS or Android",
         ),
         (
             "style S\n  ::placeholder\n    opacity=0.5\n",
@@ -672,14 +672,14 @@ fn android_accepts_fixed_hint_sizes_for_text_editors() {
     for size in ["1", "16", r#""127px""#] {
         assert!(check("input", size).is_ok(), "{size}");
     }
-    for tag in [
-        "textarea",
-        r#"textarea field-sizing="content""#,
-        r#"input -exact-text-axis="vertical" field-sizing="content""#,
-    ] {
-        assert!(check(tag, "16").is_ok(), "{tag}");
-    }
+    assert!(check("textarea", "16").is_ok());
+    assert!(check(r#"textarea field-sizing="fixed""#, "28").is_ok());
     for (tag, size) in [
+        (r#"textarea field-sizing="content" font-size=14"#, "28"),
+        (
+            r#"input -exact-text-axis="vertical" field-sizing="content""#,
+            "16",
+        ),
         ("input", "0"),
         ("input", "128"),
         ("input", "12.5"),
