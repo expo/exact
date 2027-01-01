@@ -71,9 +71,12 @@ export function publish(app, site, server, files) {
   manifest.dataActor.sources = ['messages', 'connection', 'account', 'resume', 'signIn', 'signOut'];
   // The buttons do what the guide's screen has no control for: a sign-in on top of another or during
   // a sign-out, a reset alone, and a sign-out during a restore or while nobody is signed in.
+  // The texts say why a call failed.
   let contract = swap(blocks('Sign in to Convex', 'contract app.contract')[0], '    column gap=8 padding=16:\n',
-    '    column gap=8 padding=16:\n      button "Enter again" press=again\n      button "Enter wrongly" press=wrongly\n      button "Start over" press=restart\n      button "Leave" press=exit\n      for row in list key=row:\n        text row\n');
+    '    column gap=8 padding=16:\n      button "Enter again" press=again\n      button "Enter wrongly" press=wrongly\n      button "Start over" press=restart\n      button "Leave" press=exit\n      text resumedWhy\n      text enteredWhy\n      for row in list key=row:\n        text row\n');
   contract = swap(contract, '  action exit:\n', '  action again:\n    send entered = signIn("robin", "right")\n  action wrongly:\n    send entered = signIn("robin", "wrong")\n  action restart:\n    nav = reset(nav, path("home"))\n  action exit:\n');
+  contract = swap(contract, '  action exit:\n', ['resumed', 'entered'].map(call =>
+    `  derive ${call}Why = match failure(${call}) { case some(e) => e.message, case none => "" }\n`).join('') + '  action exit:\n');
   mkdirSync(join(app, 'convex/_generated'), { recursive: true });
   cpSync(join(process.env.SDK_MATRIX, 'node_modules/convex'), join(app, 'node_modules/convex'), { recursive: true });
   const written = {

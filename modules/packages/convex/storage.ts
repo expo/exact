@@ -174,7 +174,8 @@ export interface CookieServer<Login extends unknown[]> {
  * origin.
  *
  * The entry in localStorage tells the other tabs who is signed in. It is "+" and the identifier of a
- * session, or "-" and the identifier while its cookie waits for the sign-out.
+ * session, or "-" and the identifier while its cookie waits for the sign-out. "-" alone is a sign-out
+ * before the server said whose cookie it is.
  */
 export function keptInCookie<Login extends unknown[]>(
   name: string, server: CookieServer<Login>
@@ -185,35 +186,71 @@ export function keptInCookie<Login extends unknown[]>(
   // The session that this page follows.
   let own = ""
   let entering: Promise<unknown> | undefined
-  // Whether the server has said that there is no cookie.
-  let empty = false
+  // The entry if localStorage refuses it. Then only the channel has it for the other tabs.
+  let unkept: string | undefined
+  const channel = typeof BroadcastChannel === "undefined" ? undefined : new BroadcastChannel(item)
   // Whether a sign-out of this page could not remove the cookie.
   let stays = false
 
   function entry(): string {
+    if (unkept !== undefined) return unkept
     try { return localStorage.getItem(item) ?? "" } catch { return "" }
   }
   const signedIn = (text = entry()) => text[0] === "+" ? text.slice(1) : ""
 
   function put(text: string) {
-    try { localStorage.setItem(item, text) } catch {
+    if (entry() === text) return
+    try {
+      if (text) localStorage.setItem(item, text)
+      else localStorage.removeItem(item)
+      unkept = undefined
+    } catch {
+      unkept = text
       try { localStorage.removeItem(item) } catch {}
     }
+    channel?.postMessage(unkept)
+  }
+
+  /** Refuses a sign-in whose end would not reach the other tabs. */
+  function connected() {
+    if (channel) return
+    try {
+      localStorage.setItem(item + " check", "")
+      localStorage.removeItem(item + " check")
+    } catch {
+      throw new DOMException("This browser blocks localStorage and has no BroadcastChannel, so "
+        + "a sign-out would not reach the other tabs. `keptInCookie` needs one of them", "NotSupportedError")
+    }
+  }
+
+  /** Sessions without an identifier would all look like the same person's. */
+  function named<Answer extends CookieSession | { refused: string } | null>(answer: Answer): Answer {
+    if (answer && !("refused" in answer) && (typeof answer.id !== "string" || !answer.id)) {
+      throw new DOMException("The session of `keptInCookie` has no `id`. Better Auth puts it in the "
+        + "`sessionId` claim of the token for Convex", "NotSupportedError")
+    }
+    return answer
   }
 
   function enter({ accessToken, id }: CookieSession) {
     put("+" + id)
-    // A browser that cannot keep the entry tells the other tabs nothing.
-    own = signedIn()
-    empty = stays = false
+    own = id
+    stays = false
     return { accessToken, refreshToken: id }
   }
 
   function leave() {
-    try { localStorage.removeItem(item) } catch {}
+    put("")
     own = ""
-    empty = true
     stays = false
+  }
+
+  /** Completes a sign-out that got no answer, unless the cookie has a new owner. */
+  async function finish(init: RequestInit & { signal: AbortSignal }, now: CookieSession | null) {
+    if (!now || !["-", "-" + now.id].includes(entry())) return false
+    await server.signOut(init)
+    if (!init.signal.aborted) leave()
+    return true
   }
 
   const lock = <T>(run: (init: RequestInit & { signal: AbortSignal }) => Promise<T>, ms: number) =>
@@ -233,13 +270,13 @@ export function keptInCookie<Login extends unknown[]>(
     signIn(_, ...login) {
       own = ""
       const run = lock(async init => {
-        // A refused password must not leave the cookie of the sign-in before.
-        const before = signedIn()
-        if (before) put("-" + before)
-        if (entry() || !empty) await server.signOut(init).then(
-          () => { if (!init.signal.aborted) leave() }, () => {})
-        init.signal.throwIfAborted()
-        const answer = await server.signIn(init, ...login)
+        connected()
+        if (entry()[0] === "-") {
+          await server.refresh(init).then(now => finish(init, named(now))).catch(() => {})
+          init.signal.throwIfAborted()
+        }
+        // Its cookie replaces the one before, whoever owns that. A refusal leaves it alone.
+        const answer = named(await server.signIn(init, ...login))
         init.signal.throwIfAborted()
         return "refused" in answer ? answer : enter(answer)
       }, 15_000).finally(() => { if (entering === run) entering = undefined })
@@ -250,13 +287,9 @@ export function keptInCookie<Login extends unknown[]>(
     /** `id` is the session of the connection, or "" at a start. */
     async refresh(_, id) {
       return (await lock(async init => {
-        const now = await server.refresh(init)
-        if (init.signal.aborted) return
-        if (now && entry() === "-" + now.id) {
-          await server.signOut(init)
-          if (!init.signal.aborted) leave()
-          return
-        }
+        connected()
+        const now = named(await server.refresh(init))
+        if (init.signal.aborted || await finish(init, now)) return
         if (now && (!id || now.id === id)) return enter(now)
         if (now) {
           // Somebody else signed in, for example on another site of this server.
@@ -274,10 +307,10 @@ export function keptInCookie<Login extends unknown[]>(
     async signOut(_, id) {
       const mine = id || own
       stays = true
-      if (mine && signedIn() === mine) put("-" + mine)
+      if (mine ? signedIn() === mine : !entry()) put("-" + mine)
       own = ""
       await lock(async init => {
-        const now = await server.refresh(init)
+        const now = named(await server.refresh(init))
         if (init.signal.aborted) return
         const later = signedIn()
         if (now && (mine ? now.id !== mine : later)) {
@@ -307,6 +340,8 @@ export function keptInCookie<Login extends unknown[]>(
       share(_, shared) {
         page = shared
         watch(look, signal)
+        channel?.addEventListener("message", ({ data }) => { unkept = data; look() }, { signal })
+        signal.addEventListener("abort", () => channel?.close())
         return auth as Auth<any>
       },
     },

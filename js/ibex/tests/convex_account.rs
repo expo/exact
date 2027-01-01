@@ -953,6 +953,24 @@ fn a_convex_sign_out_during_a_resume_ends_the_session() {
     }
 }
 
+/// The device kept the token readable until the restore had read it.
+#[test]
+#[ignore = "needs the guide's app at CONVEX_ACCOUNT"]
+fn a_convex_sign_out_during_a_resume_needs_no_second_read() {
+    let mut w = World::new();
+    w.sign_in();
+    w.network = Network::Down;
+    w.restart();
+    *w.store.unavailable.lock().unwrap() = true;
+    w.network = Network::Up;
+    w.start("signOut", &[]);
+    w.advance(3000.);
+    assert!(w.session_ended);
+    assert!(w.saw("EUNAVAILABLE_LOCKED"), "the device still has the token");
+    assert!(w.live().is_empty());
+    assert_eq!(w.actor.take_diagnostics(), []);
+}
+
 #[test]
 #[ignore = "needs the guide's app at CONVEX_HTTP"]
 fn a_convex_write_belongs_to_one_sign_in() {

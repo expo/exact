@@ -1094,7 +1094,7 @@ async function refresh(init: RequestInit) {
   if (!answer) return null
   const accessToken = String(answer.token)
   const claims = accessToken.split(".")[1].replace(/-/g, "+").replace(/_/g, "/")
-  return { accessToken, id: String(JSON.parse(atob(claims)).sessionId) }
+  return { accessToken, id: JSON.parse(atob(claims)).sessionId }
 }
 
 export const cookieAuth: CookieServer<[email: string, password: string]> = {
@@ -1119,11 +1119,13 @@ const client = convexAccount(import.meta.env.CONVEX_URL, keptInCookie("messages"
 - **Serve the page and the auth server from the same site over HTTPS,** such as `app.example.com` and `auth.example.com`, or send `/api/auth` of the page's own origin to the auth server. Browsers can block the cookie of another site, such as `convex.site`. Set the cookie with `HttpOnly`, `Secure` and `SameSite=Lax`.
 - **On another origin, the auth server must allow the page by name.** It answers with `Access-Control-Allow-Origin: https://app.example.com` and `Access-Control-Allow-Credentials: true`, and allows the `content-type` header. For Better Auth, also add the page to `trustedOrigins`. If `app.json` lists origins under [`host.web.csp.connect-src`](../../@main/contract/reference/APP-JSON.md#add-tags-to-every-page), add the auth server there.
 - **Pass `init` to every `fetch`.** It sends the cookie and stops the request when the sign-in ends. Otherwise a late reply could remove the cookie of the next person.
-- **`id` names the session.** It must stay the same when the server replaces the cookie, and must not be a token, because `localStorage` keeps it to tell the other tabs who is signed in.
+- **`id` names the session.** It must stay the same when the server replaces the cookie, and must not be a token, because `localStorage` keeps it to tell the other tabs who is signed in. In the example it is the `sessionId` claim, which Better Auth's [`convex` plugin](https://www.convex.dev/components/better-auth) adds to the token on the server. If you issue the token with Better Auth's own `jwt` plugin, return `sessionId: session.id` from [`jwt.definePayload`](https://www.better-auth.com/docs/plugins/jwt). Without an `id`, `signIn` and `resume` fail, and `failure(resumed)` has a `message` that names the claim.
 - **Return `null` from `refresh` only when nobody is signed in.** If it throws, the package asks again after one second, and then after longer pauses of up to 30 seconds.
 - **Keep `account()` and `resume()` in the root component.** `resume` asks the server at each start, also on a first visit.
 - **Tabs share one sign-in, and one at a time asks for its next token.** Signing out in one tab closes the connection in the others. Before a sign-out, the tab asks the server whose cookie it is. If somebody else has signed in since, their session stays and the tab shows their account.
-- **If a sign-out gets no answer,** `failed(left)` lets the app warn the person, because only the server can remove the cookie. The next start of the page finishes the sign-out before it shows an account.
+- **A new sign-in replaces the cookie,** whoever it belongs to, once the server accepts it. A wrong password changes nothing for the other tabs, and a reload shows the earlier account again. The page cannot end the replaced session, so it lasts on the server until it expires, unless your server ends it at the sign-in.
+- **If the browser refuses to write `localStorage`,** the tabs tell each other over a [`BroadcastChannel`](https://developer.mozilla.org/en-US/docs/Web/API/BroadcastChannel). Without that too, `signIn` and `resume` fail, because a sign-out would not reach the other tabs. [`failure`](contract-grammar.md) gives the app the message to show.
+- **If a sign-out gets no answer,** `failed(left)` lets the app warn the person, because only the server can remove the cookie. The next start of the page finishes the sign-out before it shows an account, unless somebody has signed in on this page since. If the browser also refuses `localStorage`, the next start cannot know of it.
 - **Scripts on the page cannot read the cookie,** but they can still send requests with it while the page is open. Better Auth also returns its session token in the answer to a sign-in. The example drops it.
 - **Use `keptInCookie` only on the web, in a session actor,** as with `keptInStorage`.
 

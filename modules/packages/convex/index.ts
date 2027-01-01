@@ -23,7 +23,10 @@ export type Mutate = <M extends Mutation>(
 /** How a server signs people in. `mutate` calls the deployment before anyone is signed in. */
 export interface Auth<Login extends unknown[]> {
   signIn(mutate: Mutate, ...login: Login): Promise<Tokens | { refused: string }>
-  /** Resolves to null if the session ended. A rejection is tried again later. */
+  /**
+   * Resolves to null if the session ended. A rejection is tried again later, except a
+   * `NotSupportedError`.
+   */
   refresh(mutate: Mutate, refreshToken: string): Promise<Tokens | null>
   /** Ends the session of the token, also if its exchange still runs. */
   signOut(mutate: Mutate, refreshToken: string): Promise<unknown>
@@ -235,6 +238,8 @@ export function convexAccount<Login extends unknown[]>(
   let tokens: Tokens | undefined
   let renewal: Promise<void> | undefined
   let resuming: Promise<boolean> | undefined
+  // The token that `resume` exchanges. The store may not give it a second time.
+  let restoring: Promise<string | null | undefined> | undefined
   // The wait of the last sign-in for its answer.
   let entering: Promise<unknown> | undefined
   // How often a sign-in has ended, to notice a newer one after a wait.
@@ -275,7 +280,8 @@ export function convexAccount<Login extends unknown[]>(
     for (let wait = 1000; ; wait = Math.min(wait * 2, 30_000)) {
       try {
         return await apart(mutate => auth.refresh(mutate, refreshToken))
-      } catch {
+      } catch (error) {
+        if ((error as Error)?.name === "NotSupportedError") throw error
         let timer: ReturnType<typeof setTimeout> | undefined
         const waited = new Promise<true>(resolve => {
           timer = setTimeout(() => resolve(true), wait)
@@ -293,7 +299,7 @@ export function convexAccount<Login extends unknown[]>(
    * `resume` shares its own for the same reason.
    */
   function renew(last: Tokens): Promise<void> {
-    return renewal ??= exchange(last.refreshToken).then(next => {
+    return renewal ??= exchange(last.refreshToken).catch(() => null).then(next => {
       renewal = undefined
       // A sign-out can happen during the wait.
       if (tokens === last) hold(next ?? undefined)
@@ -331,7 +337,8 @@ export function convexAccount<Login extends unknown[]>(
   async function restore(): Promise<boolean> {
     if (client) return accepted
     // If the device cannot read the token, ask for the sign-in.
-    const refreshToken = kept && await until(kept.read().catch(() => null))
+    restoring = kept && until(kept.read().catch(() => null))
+    const refreshToken = await restoring
     if (refreshToken == null) return false
     const next = await exchange(refreshToken)
     if (next) return connect(next)
@@ -349,7 +356,7 @@ export function convexAccount<Login extends unknown[]>(
 
     /** Signs in with the token of an earlier launch, once there is a network. */
     resume(): Promise<boolean> {
-      return resuming ??= restore().finally(() => { resuming = undefined })
+      return resuming ??= restore().finally(() => { resuming = restoring = undefined })
     },
 
     /** Resolves to whether someone is signed in. Rejects without an answer for 15 seconds. */
@@ -374,8 +381,8 @@ export function convexAccount<Login extends unknown[]>(
     async signOut(): Promise<boolean> {
       let was = ends
       // `resume` has a token of its own until the server accepts it.
-      const resumed = kept && resuming && !client
-        ? await within(3000, kept.read()).catch(() => null) : null
+      const resumed = restoring && !client
+        ? await within(3000, restoring).catch(() => null) ?? null : null
       const leaving = client
       const token = tokens?.refreshToken ?? resumed
       if (token !== null && ends === was) {
