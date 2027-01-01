@@ -41,7 +41,10 @@ impl Loader<'_, '_> {
         }
         match (self.cx).try_parse_cached(&mut self.file_load, path, src, source_id) {
             Some(parsed) => parsed.map(|(file, summary)| (file, Some(summary))),
-            None => Ok((contract_syntax::parse_source_partial_raw(src, source_id)?, None)),
+            None => Ok((
+                contract_syntax::parse_source_partial_raw(src, source_id)?,
+                None,
+            )),
         }
     }
 
