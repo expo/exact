@@ -100,49 +100,47 @@ fn an_identifying_argument_of_the_launch_is_named_with_with() {
 
 #[test]
 fn keep_resource_gated_by_is_ok_or_not_pending_warns_1240_002() {
-    let with_is_ok = "type Item = {
-  title: string,
-}
-api a:
-  url \"https://api.example/items\"
-  source list() -> Item[]
-component App:
-  resource items = a.list() else empty() keep
-  view:
-    column:
-      if items is Ok:
-        text \"ready\"
-";
-    let (res, warnings) = contract::compile_warned(with_is_ok);
-    res.unwrap();
-    assert!(
-        warnings
-            .iter()
-            .any(|w| w.id == "lower-keep-gated-by-pending"),
-        "expected lower-keep-gated-by-pending warning for `items is Ok`, got {warnings:?}"
-    );
+    let app = r#"type Reply = { title: string }
+source item() -> Reply:
+  url "https://example.org/item"
 
-    let with_data_check = "type Item = {
-  title: string,
-}
-api a:
-  url \"https://api.example/items\"
-  source list() -> Item[]
 component App:
-  resource items = a.list() else empty() keep
+  resource product = item() as shape Reply else empty() keep
+  derive ready = !pending(product)
+  derive title = product.title
+  derive caption = ready ? title : "…"
   view:
     column:
-      if items.length > 0:
-        text \"ready\"
-";
-    let (res, warnings) = contract::compile_warned(with_data_check);
-    res.unwrap();
-    assert!(
-        !warnings
+"#;
+    for (view, expected) in [
+        ("text product.title\n      text (ready ? \"Ready\" : \"Refreshing\")", 0),
+        ("text product.title\n      text (!pending(product) ? \"Ready\" : \"Refreshing\")", 0),
+        ("text caption", 1),
+        ("if product is Ok:\n        text \"Ready\"", 0),
+        ("if product.title != \"\":\n        text title", 0),
+        ("if ready:\n        text (current(product) ? \"Ready\" : \"…\")", 0),
+        ("if ready:\n        text product.title", 1),
+        ("if pending(product):\n        text \"…\"\n      else:\n        text title", 1),
+        ("if product is Ok:\n        Title(value=title)", 1),
+        ("text (!pending(product) ? product.title : \"…\")", 1),
+        ("text (ready ? title : product.title)", 0),
+        ("text (pending(product) ? title : \"…\")", 0),
+        ("match product:\n        case Ok(p):\n          text p.title\n        case _:\n          text \"…\"", 1),
+        ("text (match product { case Ok(p) => p.title, case _ => \"…\" })", 1),
+        ("text (match product { case Ok(p) => \"Ready\", case _ => \"…\" })", 0),
+    ] {
+        let source = format!("{app}      {view}
+component Title(value: string):
+  view:
+    text value
+");
+        let warnings = warned(&source);
+        let count = warnings
             .iter()
-            .any(|w| w.id == "lower-keep-gated-by-pending"),
-        "unexpected warning when rendering from kept data directly: {warnings:?}"
-    );
+            .filter(|(id, _)| id == "lower-keep-gated-by-pending")
+            .count();
+        assert_eq!(count, expected, "{view}: {warnings:?}");
+    }
 }
 
 #[test]

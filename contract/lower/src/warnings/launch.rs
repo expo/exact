@@ -16,8 +16,10 @@
 
 use crate::repeats::Repeats;
 use crate::LowerError;
-use contract_syntax::{BinOp, Component, Expr, FnDecl, ResourceDecl, Stmt, UnOp};
-use std::collections::BTreeSet;
+use contract_syntax::{
+    BinOp, Component, Expr, FnDecl, MatchPattern, Node, ResourceDecl, Span, Stmt, UnOp,
+};
+use std::collections::{BTreeMap, BTreeSet};
 
 /// The fields of `exactTime()` that differ at every launch.
 const OF_LAUNCH: &[&str] = &["epochAtZero", "seed"];
@@ -222,16 +224,14 @@ pub(super) fn launch_identity(
     }
 }
 
-/// `lower-keep-gated-by-pending` (LLP 1240.002 D4): a `keep` resource seeds commit 0 on relaunch
-/// while its background refresh is still `pending(r)` (`current(r) == false`). Checking
-/// `!pending(r)` (or `r is Ok`, which lowers to `!pending(r) && !failed(r)`) hides the kept answer
-/// until the network reply arrives.
+/// LLP 1240.002 D4. Start at the expanded view so an unused derive cannot
+/// hide a kept answer and component arguments reach the places that use them.
 pub(super) fn keep_gated_by_pending(
     root: &Component,
     repeats: &Repeats,
     out: &mut Vec<LowerError>,
 ) {
-    let kept: BTreeSet<&str> = root
+    let kept: BTreeSet<_> = root
         .resources
         .iter()
         .filter(|r| r.keep && !r.transient)
@@ -240,64 +240,204 @@ pub(super) fn keep_gated_by_pending(
     if kept.is_empty() {
         return;
     }
-    let mut warned = BTreeSet::new();
-    let mut scan = |expr: &Expr| {
-        scan_not_pending_on_kept(expr, &kept, &mut warned, out);
+    let mut check = Kept {
+        kept,
+        bindings: root
+            .derives
+            .iter()
+            .chain(&root.provides)
+            .map(|d| (d.name.as_str(), &d.expr))
+            .collect(),
+        repeats,
+        warned: BTreeSet::new(),
+        out,
     };
-    for d in &root.derives {
-        scan(&d.expr);
-    }
-    for p in &root.provides {
-        scan(&p.expr);
-    }
+    let mut expressions = Vec::new();
     for node in repeats.walk(&root.view) {
-        if let contract_syntax::Node::When { cond, .. } = node {
-            scan(cond);
+        match node {
+            Node::When {
+                cond,
+                then,
+                otherwise,
+                ..
+            } => check.condition(cond, Arm::View(then), Arm::View(otherwise)),
+            Node::MatchArms {
+                outcome: Some(o),
+                arms,
+                span,
+                ..
+            } => check.outcome(
+                &o.name,
+                *span,
+                arms.iter().map(|a| (&a.pattern, Arm::View(&a.body))),
+            ),
+            _ => {}
         }
+        expressions.extend(node.exprs());
     }
-}
-
-fn is_pending_of<'a>(expr: &'a Expr, kept: &BTreeSet<&str>) -> Option<&'a str> {
-    match expr {
-        Expr::Typed(inner, ..) => is_pending_of(inner, kept),
-        Expr::Call(name, args, _) if name == "pending" && args.len() == 1 => {
-            if let Expr::Ident(res, _) = &args[0] {
-                kept.contains(res.as_str()).then_some(res.as_str())
-            } else {
-                None
-            }
-        }
-        _ => None,
-    }
-}
-
-fn scan_not_pending_on_kept(
-    expr: &Expr,
-    kept: &BTreeSet<&str>,
-    warned: &mut BTreeSet<(String, u32)>,
-    out: &mut Vec<LowerError>,
-) {
-    match expr {
-        Expr::Unary(UnOp::Not, inner, span) => {
-            if let Some(res) = is_pending_of(inner, kept) {
-                let name = authored(res);
-                if warned.insert((name.to_owned(), span.line)) {
-                    out.push(LowerError {
-                        id: "lower-keep-gated-by-pending",
-                        message: format!(
-                            "`{name}` says `keep`, so commit 0 holds its last kept answer while the relaunch refresh is still pending; gating rendering on `!pending({name})` or `{name} is Ok` hides the kept first frame until the network replies. Render from `{name}`'s value directly (or check `current({name})` only for a refreshing indicator)"
-                        ),
-                        span: *span,
-                    });
+    let mut seen = BTreeSet::new();
+    while let Some(expr) = expressions.pop() {
+        for e in expr.walk() {
+            match e {
+                Expr::Ident(n, _) if seen.insert(n) => {
+                    expressions.extend(check.bindings.get(n.as_str()).copied())
                 }
-                return;
+                Expr::Ternary(cond, yes, no, _) => {
+                    check.condition(cond, Arm::Value(yes), Arm::Value(no))
+                }
+                Expr::EnumMatch {
+                    outcome: Some(o),
+                    arms,
+                    span,
+                    ..
+                } => check.outcome(
+                    &o.name,
+                    *span,
+                    arms.iter().map(|a| (&a.pattern, Arm::Value(&a.body))),
+                ),
+                _ => {}
             }
-            scan_not_pending_on_kept(inner, kept, warned, out);
         }
-        _ => {
-            for child in expr.operands() {
-                scan_not_pending_on_kept(child, kept, warned, out);
+    }
+}
+
+#[derive(Clone, Copy)]
+enum Arm<'a> {
+    View(&'a [Node]),
+    Value(&'a Expr),
+}
+
+struct Kept<'a, 'b> {
+    kept: BTreeSet<&'a str>,
+    bindings: BTreeMap<&'a str, &'a Expr>,
+    repeats: &'b Repeats,
+    warned: BTreeSet<(String, u32)>,
+    out: &'b mut Vec<LowerError>,
+}
+
+impl<'a> Kept<'a, '_> {
+    fn reads(&self, arm: Arm<'a>, name: &str, payload: &[String]) -> bool {
+        let mut todo = Vec::new();
+        match arm {
+            Arm::View(nodes) => {
+                for node in self.repeats.walk(nodes) {
+                    // An outcome subject selects an arm. Only the arm body can read the answer.
+                    if !matches!(
+                        node,
+                        Node::MatchArms {
+                            outcome: Some(_),
+                            ..
+                        }
+                    ) {
+                        todo.extend(node.exprs());
+                    }
+                }
             }
+            Arm::Value(e) => todo.push(e),
+        }
+        let mut seen = BTreeSet::new();
+        while let Some(e) = todo.pop() {
+            match e {
+                Expr::Ident(n, _) => {
+                    if n == name || payload.contains(n) {
+                        return true;
+                    }
+                    if seen.insert(n) {
+                        todo.extend(self.bindings.get(n.as_str()).copied());
+                    }
+                }
+                Expr::Call(f, ..)
+                    if matches!(f.as_str(), "pending" | "current" | "failed" | "failure") => {}
+                Expr::EnumMatch {
+                    outcome: Some(_),
+                    arms,
+                    ..
+                } => todo.extend(arms.iter().map(|a| &a.body)),
+                _ => todo.extend(e.operands()),
+            }
+        }
+        false
+    }
+
+    fn condition(&mut self, cond: &'a Expr, yes: Arm<'a>, no: Arm<'a>) {
+        // A true conjunction requires both operands. A false disjunction
+        // does too. In the other direction neither operand is required.
+        for (truth, shown, other) in [(true, yes, no), (false, no, yes)] {
+            let mut todo = vec![(cond, truth)];
+            let mut seen = BTreeSet::new();
+            while let Some((e, required)) = todo.pop() {
+                match e {
+                    Expr::Ident(n, _) if seen.insert((n, required)) => {
+                        if let Some(value) = self.bindings.get(n.as_str()) {
+                            todo.push((*value, required));
+                        }
+                    }
+                    Expr::Typed(inner, ..) => todo.push((inner, required)),
+                    Expr::Unary(UnOp::Not, inner, _) => todo.push((inner, !required)),
+                    Expr::Binary(op, a, b, _)
+                        if matches!((op, required), (BinOp::And, true) | (BinOp::Or, false)) =>
+                    {
+                        todo.push((a, required));
+                        todo.push((b, required));
+                    }
+                    Expr::Call(f, args, span) if f == "pending" && !required => {
+                        if let Some(Expr::Ident(name, _)) = args.first() {
+                            if self.kept.contains(name.as_str())
+                                && self.reads(shown, name, &[])
+                                && !self.reads(other, name, &[])
+                            {
+                                self.warn(name, *span);
+                            }
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        }
+    }
+
+    fn outcome(
+        &mut self,
+        name: &str,
+        span: Span,
+        arms: impl Iterator<Item = (&'a MatchPattern, Arm<'a>)>,
+    ) {
+        if !self.kept.contains(name) {
+            return;
+        }
+        let mut ok = None;
+        let mut pending = None;
+        let mut fallback = None;
+        for (pattern, body) in arms {
+            match pattern.variant_name() {
+                Some("Ok") => ok = Some((body, pattern.bindings())),
+                Some("Pending") => pending = Some(body),
+                None => fallback = Some(body),
+                _ => {}
+            }
+        }
+        let Some((answer, payload)) = ok.or_else(|| fallback.map(|body| (body, &[][..]))) else {
+            return;
+        };
+        if self.reads(answer, name, payload)
+            && !pending
+                .or(fallback)
+                .is_some_and(|body| self.reads(body, name, &[]))
+        {
+            self.warn(name, span);
+        }
+    }
+
+    fn warn(&mut self, res: &str, span: Span) {
+        let name = authored(res);
+        if self.warned.insert((name.to_owned(), span.line)) {
+            self.out.push(LowerError {
+                id: "lower-keep-gated-by-pending",
+                message: format!(
+                    "`{name}` says `keep`, so commit 0 holds its last kept answer while the relaunch refresh is still pending; gating rendering on `!pending({name})` or `{name} is Ok` hides the kept first frame until the network replies. Render from `{name}`'s value directly (or check `current({name})` only for a refreshing indicator)"
+                ),
+                span,
+            });
         }
     }
 }
