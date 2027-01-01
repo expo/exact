@@ -1189,7 +1189,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         r.back_top_visit(v)
             .or_else(|| self.tab_return().map(|(visit, _)| visit))
             .or_else(|| {
-                #[cfg(any(exact_native, not(exact_core_product)))]
+                #[cfg(all(not(exact_core_no_std), any(exact_native, not(exact_core_product))))]
                 if self.view.sites.back_guards && self.find_active_back_guard().is_some() {
                     return Some(exact_route::top(&r.router(v)?)?.id);
                 }
