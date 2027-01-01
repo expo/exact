@@ -40,16 +40,24 @@ pub struct CheckJobs {
     pub counts: Option<std::sync::Arc<std::sync::Mutex<Vec<(&'static str, usize)>>>>,
 }
 
-impl CheckJobs {
-    pub(crate) fn projection_workers(&self, available: usize, nodes: usize) -> usize {
-        let workers = self.workers(available);
-        if nodes > 16_384 {
+impl crate::census::Census {
+    pub(crate) fn projection_workers(&self, nodes: usize) -> usize {
+        let available = std::thread::available_parallelism().map_or(1, std::num::NonZeroUsize::get);
+        #[cfg(test)]
+        let available = self.publication_work.available_threads.unwrap_or(available);
+        let large = nodes > crate::build_prepare::LARGE_PLAN;
+        #[cfg(test)]
+        let large = large || self.publication_work.large_plan;
+        let workers = self.jobs.workers(available);
+        if large {
             workers.min(2)
         } else {
             workers
         }
     }
+}
 
+impl CheckJobs {
     pub(crate) fn workers(&self, available: usize) -> usize {
         #[cfg(feature = "worker-counts")]
         let available = if self.counts.is_some() { 8 } else { available };

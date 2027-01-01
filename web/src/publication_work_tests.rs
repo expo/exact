@@ -537,9 +537,12 @@ fn projection_workers_share_style_analysis() {
 
 #[test]
 fn large_plans_limit_projection_workers() {
-    let mut jobs = crate::CheckJobs::default();
-    assert_eq!(jobs.projection_workers(8, 16_384), 8);
-    assert_eq!(jobs.projection_workers(8, 16_385), 2);
-    jobs.limit = std::num::NonZeroUsize::new(1);
-    assert_eq!(jobs.projection_workers(8, 16_385), 1);
+    let mut census = Census::default();
+    std::rc::Rc::get_mut(&mut census.publication_work)
+        .unwrap()
+        .available_threads = Some(8);
+    assert_eq!(census.projection_workers(16_384), 8);
+    assert_eq!(census.projection_workers(16_385), 2);
+    census.jobs.limit = std::num::NonZeroUsize::new(1);
+    assert_eq!(census.projection_workers(16_385), 1);
 }
