@@ -637,3 +637,88 @@ fn ios_device_kept_writes() {
         ends_in(&phone, stage.path(), mode);
     }
 }
+
+#[test]
+#[ignore = "builds and relaunches a collection on the assigned simulator"]
+fn ios_collection_requests() {
+    use exact_apple_tool::build;
+    let stage = tempfile::tempdir().unwrap();
+    let dir = stage.path();
+    let source = app(
+        dir,
+        &format!("local-{}", std::process::id()),
+        include_str!("collection.contract"),
+    );
+    let phone = Simulator {
+        id: std::env::var("EXACT_TEST_BOOTED_SIMULATOR").unwrap(),
+        app: build::build_app_with_launch_audit(
+            build::Options {
+                simulator: true,
+                development: true,
+                reference: false,
+            },
+            "collection-requests",
+            &source.join("app.contract"),
+            &Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/failed_write/CollectionAudit.swift"),
+        )
+        .unwrap(),
+    };
+    phone.uninstall();
+    phone.install();
+    let server = Server::start(dir);
+    let launch = || phone.launch(&["--transport-origin", &server.origin]);
+    let documents = phone.read("Documents").unwrap();
+    let shows = |pid, scene, title: &str| {
+        let path = documents.join(format!("{pid}-{scene}"));
+        let text = until(title, || {
+            let text = fs::read_to_string(&path).ok()?;
+            (text.contains(title)
+                && !text.contains("Saving")
+                && text.contains("Online")
+                && text.contains("pixels 128"))
+            .then_some(text)
+        });
+        println!("{pid} scene {scene}: {text}");
+        text.contains("iPad")
+    };
+    let press = |name: &str| {
+        let tmp = documents.join("next");
+        fs::write(&tmp, name).unwrap();
+        fs::rename(tmp, documents.join("press")).unwrap();
+    };
+    let end = |pid| {
+        phone.signal(pid, "SIGKILL");
+        until("the end of the process", || {
+            (!phone.runs(pid)).then_some(())
+        });
+    };
+    let first = launch();
+    press("Add");
+    let ipad = shows(first, 1, "One");
+    if ipad {
+        press("Another");
+        shows(first, 2, "One");
+    }
+    press("Buy");
+    shows(first, 1, "Failed: error");
+    if ipad {
+        shows(first, 2, "Failed: error");
+    }
+    end(first);
+    let second = launch();
+    shows(second, 1, "Failed: error");
+    press("Wait");
+    let server_saw = |status: &str| {
+        until(status, || {
+            (fs::read_to_string(&server.report).ok()? == status).then_some(())
+        });
+    };
+    server_saw("waiting");
+    press("Remove");
+    server_saw("cancelled");
+    until("the removed row releases its picture", || {
+        let text = fs::read_to_string(documents.join(format!("{second}-1"))).ok()?;
+        (text.contains("released") && !text.contains("pixels")).then_some(())
+    });
+    end(second);
+}

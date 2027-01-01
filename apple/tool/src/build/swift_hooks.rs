@@ -508,6 +508,7 @@ pub(super) struct SwiftHooks {
     /// `host.ios.infoPlist` gives that menu items of its own.
     pub icon_items: bool,
     pub local_collection: bool,
+    pub origin_requests: bool,
     pub button_hints: bool,
     pub pointer_titles: bool,
     pub access_options: bool,

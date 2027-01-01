@@ -18,7 +18,7 @@ notebook-write-stamps = ["projected-order"]
 # The build selects this for an origin whose plan schedules a timer: the wake entries and
 # the live clock they share.
 timer = []
-# The build selects this for a Mac app whose plan sends HTTP requests.
+# The build selects this for an app whose plan sends HTTP requests.
 requests = ["dep:exact-loader"]
 
 [dependencies]

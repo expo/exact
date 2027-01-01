@@ -37,6 +37,11 @@ impl Collecting {
         self.dispatch(|engine| engine.settle_root_state(writes))
     }
 
+    /// Taking a window intent also checks the shared app for kept replies.
+    pub fn pop_window_intent(&mut self) -> Option<WindowIntent> {
+        self.turn(CoreEngine::pop_window_intent)
+    }
+
     forward_methods! { Collecting;
         /// Update a buffered list between frames without dispatching a scroll turn.
         #[cfg(feature = "intersections")]
@@ -69,8 +74,6 @@ impl Collecting {
             &mut self,
             voices: &mut exact_core_engine::sounds::Voices,
         ) -> Vec<exact_core_engine::sounds::Op>;
-        /// The next window that the app asked for, on a host that opens one.
-        pub fn pop_window_intent(&mut self) -> Option<WindowIntent>;
         pub fn take_clipboard_writes(&mut self, emit: impl FnMut(&str));
         pub fn take_delivery_check(&mut self) -> bool;
         /// Drain committed feedback from the collection's current engine.

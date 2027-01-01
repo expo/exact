@@ -116,10 +116,13 @@ impl Certified {
         let count = started.pump();
         // A single pump can settle turns in several views, including idle ones.
         started.engine.each(|window| {
-            #[cfg(exact_root_settings)]
+            #[cfg(any(exact_root_settings, exact_kept_mutations))]
             window.0.take_shared_settings();
             window.0.forget_turns(window.0.next_turn_index());
         });
+        // Adopting a kept answer can run a handler that writes to the collection.
+        #[cfg(exact_kept_mutations)]
+        started.post_released();
         count
     }
 

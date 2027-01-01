@@ -164,13 +164,16 @@ func openAppSession(
     !openedWithoutWindow(view),
     let kept = TransportOwner.readKeptData()
   {
-    return owner.carrier.openKept(location: location, kept: kept)
+    let opened = owner.carrier.openKept(location: location, kept: kept)
+    // A collection stages the saved answers and opens on its own clock.
+    if !stagesKeptAnswers(view) { return opened }
   }
   let bytes = Array(location.utf8)
   return bytes.withUnsafeBufferPointer {
     exact_session_open(session, $0.baseAddress, $0.count)
   }
 }
+@inline(__always) private func stagesKeptAnswers<T>(_: T) -> Bool { false }
 @inline(__always) private func openedWithoutWindow<T>(_: T) -> Bool { false }
 
 func openWindowless(_ view: SessionView, _ raw: UnsafeMutableRawPointer) -> Bool {

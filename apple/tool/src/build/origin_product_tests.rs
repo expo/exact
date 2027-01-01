@@ -238,15 +238,14 @@ fn origin_archive_matches_the_swift_readers() {
             "{paths:?}"
         );
         let args = command(false, false, false, false, false);
-        assert_eq!(args, command(false, true, false, false, false));
         let extended = command(false, false, true, false, false);
         for flag in ["exact_box_edges", "-box-edges"] {
             assert!(!args.iter().any(|arg| arg.contains(flag)));
             assert!(extended.iter().any(|arg| arg.contains(flag)));
         }
-        if native {
+        for selection in [false, true].into_iter().filter(|&on| !on || native) {
             let mut directory = |images| {
-                let args = command(true, images, false, false, false);
+                let args = command(selection, images, false, false, false);
                 assert_eq!(
                     args.iter().any(|arg| arg.contains("exact_canvas_images")),
                     images
@@ -1399,4 +1398,52 @@ fn combobox_requires_the_native_catalogue_even_without_other_controls() -> Resul
     }
     assert!(command("rust").is_err());
     Ok(())
+}
+
+#[test]
+fn local_collection_reads_http_and_images_independently() {
+    let source = r#"source remote() -> Note:
+  url "https://example.org/note"
+component App:
+  resource item = remote()
+"#;
+    for (http, image) in [(false, false), (true, false), (false, true), (true, true)] {
+        let mut text = include_str!("../../tests/origin/outbox.contract").to_string();
+        if http {
+            text = text.replace("component App:\n", source);
+        }
+        if image {
+            text = text.replace(
+                "text n.body",
+                r#"image "https://example.org/cover.png" alt=n.body width=22 height=22"#,
+            );
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("app.contract");
+        fs::write(&path, text).unwrap();
+        let compiled = contract::compile_path_collection_mapped(&path).unwrap();
+        let archive = crate::selection::OriginArchive::for_envelope(&compiled.envelope).unwrap();
+        let (plan, _) = origin::admit_ios_collection(&path, compiled).unwrap();
+        let mut hooks = swift_hooks::SwiftHooks {
+            local_collection: true,
+            images: images::uses_images(&plan),
+            ..Default::default()
+        };
+        let mut swift = String::new();
+        hooks.link_origin_requests(
+            transport::should_link(true, false, &plan),
+            false,
+            &mut swift,
+        );
+        let (_, args) = origin_product::command(
+            dir.path(),
+            (catalogue::target(true), false),
+            ("rust-native", "shown"),
+            (false, archive, &hooks),
+        )
+        .unwrap();
+        assert_eq!(swift.contains("installTransport"), http);
+        assert_eq!(args.iter().any(|arg| arg == "requests"), http);
+        assert_eq!(args.join(" ").contains("exact_canvas_images"), image);
+    }
 }

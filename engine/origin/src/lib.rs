@@ -1302,7 +1302,7 @@ impl Engine for Collecting {
 
     fn post(&mut self, event: Event) -> Verdict {
         let scroll = matches!(event, Event::Scroll { .. });
-        let verdict = self.engine.post(event);
+        let verdict = self.turn(|engine| engine.post(event));
         if scroll && matches!(verdict, Verdict::Accepted | Verdict::Queued) {
             if let Some(mut state) = self.state_mut() {
                 state.take_owed_read();
@@ -1339,7 +1339,7 @@ impl Engine for Collecting {
     }
 
     fn take_work(&mut self) -> Vec<Work<Capability>> {
-        let work = self.engine.take_work().into_iter();
+        let work = self.turn(Engine::take_work).into_iter();
         work.map(wrap_work(|cap, _| Capability::Engine(cap)))
             .chain(
                 self.take_source_work()
