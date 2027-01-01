@@ -28,6 +28,7 @@
   ["shift+Tab", "Apple"],
   ["shift+Tab", "Readme"],
   ["shift+Tab", "Bold"],
+  ["c Enter b", "Bold", "Picked Color"],
   ["@Child", "Child"],
   ["Tab", "Other"],
   ["Tab", "One"],

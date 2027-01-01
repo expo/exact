@@ -59,14 +59,16 @@ fn keys_move_in_groups_on_wayland() {
 #[test]
 fn keys_move_in_listboxes_and_trees_on_wayland() {
     use crate::desktop::groups::choices;
-    // This presenter leaves `direction` and `aria-activedescendant` to GTK, so the groups run left
-    // to right, and a group with one item has keys.
+    // This presenter leaves `direction`, `aria-activedescendant` and `tabindex` to GTK, so the
+    // groups run left to right, a group with one item has keys, and the button that Tab does not
+    // reach is off.
     let source = [
         r#" direction="rtl""#,
         r#" aria-activedescendant="apple""#,
         r#" aria-activedescendant="other""#,
     ];
-    let source = (source.iter()).fold(choices::PAGE.to_owned(), |page, out| page.replace(out, ""));
+    let page = choices::PAGE.replace("tabindex=-1", "disabled=true");
+    let source = (source.iter()).fold(page, |page, out| page.replace(out, ""));
     let mut window = Window::open(&source, 1);
     window.host.window_focus(true);
     window.host.focus(window.find("Before"));

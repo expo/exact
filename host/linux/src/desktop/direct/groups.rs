@@ -5,8 +5,8 @@ use super::*;
 use exact_scene::choices::Choice;
 use std::collections::HashSet;
 
-/// The `KeyboardEvent.key` of a key that moves the focus.
-fn arrow(symbol: u32) -> Option<&'static str> {
+/// The `KeyboardEvent.key` of a key without a letter.
+fn named(symbol: u32) -> Option<&'static str> {
     Some(match symbol {
         HOME => "Home",
         0xff51 => "ArrowLeft",
@@ -14,6 +14,7 @@ fn arrow(symbol: u32) -> Option<&'static str> {
         0xff53 => "ArrowRight",
         0xff54 => "ArrowDown",
         END => "End",
+        0xff0d | 0xff8d => "Enter",
         _ => return None,
     })
 }
@@ -83,7 +84,7 @@ impl Model {
             return false;
         };
         let mut letter = [0; 4];
-        let key = match (arrow(k.symbol), k.text) {
+        let key = match (named(k.symbol), k.text) {
             (Some(key), _) => key,
             (None, Some(c)) => c.encode_utf8(&mut letter),
             _ => return false,
@@ -118,7 +119,7 @@ impl Model {
 
     /// Move the focus within its group. False leaves the key to the focused control.
     pub(super) fn move_in_group(&mut self, symbol: u32, control: bool) -> bool {
-        let Some(step) = arrow(symbol).and_then(crate::focus_group::step) else {
+        let Some(step) = named(symbol).and_then(crate::focus_group::step) else {
             return false;
         };
         let Some(Hit::Control(focused)) = self.focused else {

@@ -59,3 +59,6 @@ component App:
         column role="listbox" aria-label="Lines":
           for n in range(12) key=n:
             button `Line ${n}` role="option" height=30
+      column role="listbox" aria-label="Own":
+        text "Heading" role="option"
+        button "Own" testId="Own" role="option" tabindex=-1

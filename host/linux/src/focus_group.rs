@@ -90,8 +90,15 @@ impl Choices {
             let state = scene.row::<Authored>(node).map_or(0, |(row, _)| row.state);
             let off = around || state & (state::HIDDEN | state::ARIADISABLED) != 0;
             if role == member {
-                let index = companion.node(node).and_then(|m| m.tab_index);
-                reached |= index.is_none_or(|index| index >= 0);
+                let meta = companion.node(node);
+                let kind = Kind::of(item.node.kind);
+                let button = matches!(
+                    kind,
+                    Some(Kind::Button | Kind::Pressable | Kind::Checkbox | Kind::Switch)
+                );
+                let index = meta.and_then(|m| m.tab_index);
+                reached |= (button || meta.is_some_and(|m| m.has_press || m.href.is_some()))
+                    && index.is_none_or(|index| index >= 0);
                 items.push(Item {
                     at: (node, item.node.generation),
                     name: scene.name(node).unwrap_or_default(),
@@ -133,6 +140,10 @@ impl Choices {
             if !c.is_whitespace() && !c.is_control());
         let moves = step(key).is_some() && !shift;
         if !letter && !moves {
+            // A press ends the typed label.
+            if matches!(key, "Enter" | " ") {
+                *typed = Typed::default();
+            }
             return Choice::Ignore;
         }
         let stops: Vec<_> = stops.map(|at| at.0).collect();
