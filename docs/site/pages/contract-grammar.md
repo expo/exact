@@ -18,6 +18,8 @@ To learn the language, start with the [Contract guide](contract.md). Three other
 - [Test and verify an app](testing.md) covers the steps of an `app.test.contract` file.
 - [Compiler diagnostics](../../@main/contract/reference/DIAGNOSTICS.md) explains a refusal by its ID, such as `syntax-tab-indent`.
 
+### Grammar notation
+
 The grammar blocks use these marks:
 
 | Mark | Meaning |
@@ -33,6 +35,8 @@ The grammar blocks use these marks:
 `NAME` is an identifier, `STRING` a quoted string, `NUMBER` a number and `NL` the end of a line. `INDENT` opens a level of indentation and `DEDENT` closes it.
 
 `TAG` names an element and `LENGTH` is a length with its unit. A `literal` is a value written directly. A `value` can also be an expression. A `call` is a name followed by arguments in parentheses, as in `notes()` or `api.save(draft)`.
+
+### Host support
 
 A form can be valid Contract and still be refused by a host. A **Hosts** column in this reference says which hosts accept a form when you run `exact check <host>`. In these tables, "All five" is shorthand for the web, iOS, macOS, Android and Linux; rows that also list Windows name it explicitly or write "All six". See [What Windows shows](platforms/windows.md#what-windows-shows) for the Windows alpha summary. "None yet" means that every host refuses it.
 
