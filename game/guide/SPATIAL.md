@@ -981,11 +981,13 @@ Each canvas has its own places. You can reveal a mounted canvas and load a model
 
 The mutation returns `true` for a load and `false` for a clear after the display takes a frame with the change. A skipped frame leaves the reply pending. On devices without presentation times the host keeps drawing until the first changed frame leaves the GPU’s three in-flight slots. Home keeps the model. Removing the canvas ends its requests, even if another canvas takes the same name.
 
-**List the animations on Android and Linux.** Declare the mutation as `shape LoadedModel` to get the same flag as `shown` and the names and durations in seconds as `clips`, in file order. Each load replaces the list. A still model and a clear both give an empty list. A refused load leaves the previous picture and list in place. iOS and macOS answer only `shape bool` and `exact check` refuses `LoadedModel` there.
+**List and play animations.** Declare the mutation as `shape LoadedModel` to get the same flag as `shown` and the names and durations in seconds as `clips`, in file order. Each load replaces the list. A still model and a clear both give an empty list. A refused load leaves the previous picture and list in place. On iOS, macOS and Android, the animated preview accepts `play` followed by the duration in seconds and the full name, separated by spaces. Tap the second button in the list to play the second clip.
 
 ```contract
 component App:
   mutation model as shape LoadedModel
+  action play(clip: ModelClip):
+    postMessage(`play ${clip.duration} ${clip.name}`, "other")
   action preview(url: string):
     send model = loadModel("other", "stage", url)
   action clear:
@@ -1000,7 +1002,7 @@ component App:
         text "Loading…"
       text match failure(model) { case some(why) => why.message, case none => (model?.shown ?? false) ? "Loaded" : "Empty" }
       for clip in (model?.clips ?? []) key=clip.name:
-        text `${clip.name}, ${clip.duration.toFixed(2)} s`
+        button `${clip.name}, ${clip.duration.toFixed(2)} s` press=play(clip)
 ```
 
 **Load a model in a Linux window.** A Linux window shows one of the [games that the toolchain provides](../trials/linux/README.md), and `exact-game-animated-preview` is the one with a place for a model. Its canvas is named `world` and fills the window, and the controls go inside it. [This page](../trials/linux/preview/app.contract) has a field for the address, both calls and the list of animations.

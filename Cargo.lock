@@ -3881,6 +3881,7 @@ name = "exact-op"
 version = "0.1.0"
 dependencies = [
  "exact-diag",
+ "libc",
  "serde",
  "serde_json",
 ]
