@@ -3863,6 +3863,11 @@ When linking several static libraries with MSVC, make `llvm-nm` and
 These tools keep each library’s helpers private. Blood 0.0.28 on Windows
 can emit only a DLL, so put the app's Blood code in one library.
 
+Kotlin/Native links a Windows app with MinGW. When combining Kotlin
+and Rust, run `rustup target add x86_64-pc-windows-gnu` in the checkout
+so Cargo has the matching Rust standard library. Swift and Blood use
+the Microsoft runtime and cannot share that DLL with Kotlin.
+
 Put the module's compiler settings in `module.json` beside `module.contract`.
 For example, `{"code":{"c":{"libraries":["z"]}}}` links the system library
 `z` to this C provider. Resolve paths from the module directory. Declare
