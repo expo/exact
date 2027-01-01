@@ -499,7 +499,19 @@ fn numeric_css(
             };
             checked_in(plan, value, js, prop, domain)
         };
+        // The leaf adds the paint order to a width above zero, unless the text sets its own.
+        let order = if id == TextStrokeWidth {
+            let one = map(&Value::Number(1.0))?;
+            one.split_once(';')
+                .map_or("", |(_, rest)| rest.trim_end_matches('"'))
+                .to_owned()
+        } else {
+            String::new()
+        };
         let print = |css: String, number: String, unit: &str| match id {
+            _ if !order.is_empty() => {
+                format!("((v)=>(v?'{order}':'')+{css}+v+'{unit}{end}')({number})")
+            }
             // A literal zero is no perspective. The browser reads `0px` as the nearest one.
             Perspective => format!("({css}+((v)=>v?v+'px':'none')({number})+'{end}')"),
             // As for a literal. A browser drops a limit below 1.
