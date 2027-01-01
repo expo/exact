@@ -18,18 +18,10 @@ impl Providers {
     async fn read(&self) -> Result<String, Error> {
         assert_eq!(device::get_info().await?.os, "watchos");
         device::get_network().await?;
+        device::network_changes().next().await.unwrap()?;
         location::geolocation_permission().await?;
         local_auth::can_authenticate().await?;
-        let status = notifications::notification_status().await?;
-        assert!(matches!(
-            status.state.as_str(),
-            "granted" | "denied" | "prompt"
-        ));
-        assert!(notifications::push_subscription().await?.is_none());
-        assert_eq!(
-            notifications::notification_settings().await?.badge_setting,
-            "notSupported"
-        );
+        notifications::unsubscribe_push().await?;
         passkeys::get_client_capabilities(Default::default()).await?;
         assert!(!passkeys::is_supported().await?);
         let state = bluetooth::state().next().await.unwrap()?;
@@ -89,16 +81,25 @@ impl Providers {
         Ok("providers ready".into())
     }
 
-    // Type-check the calls that require a person, without asking for permission on launch.
+    // The simulator can wait indefinitely for notification settings and registration.
+    // Compile those calls alongside the ones that need a person or peripheral.
     #[allow(dead_code)]
-    async fn interactive(&self) -> Result<(), Error> {
+    async fn device_calls(&self) -> Result<(), Error> {
+        location::get_current_position().await?;
+        local_auth::authenticate(Default::default()).await?;
+        bluetooth::request_bluetooth().await?;
+        let _scan = bluetooth::scan(Default::default());
+        let _packets = bluetooth::notifications(Default::default());
+        bluetooth::write(Default::default()).await?;
         sign_in::sign_in_with_apple(Default::default()).await?;
         sign_in::sign_in_with_google(Default::default()).await?;
         notifications::schedule_local(Default::default()).await?;
         notifications::cancel_local(Default::default()).await?;
         notifications::request_notification_permission().await?;
+        notifications::notification_status().await?;
+        notifications::notification_settings().await?;
         notifications::subscribe_push().await?;
-        notifications::unsubscribe_push().await?;
+        notifications::push_subscription().await?;
         media::start_audio_recording().await?;
         media::stop_audio_recording().await?;
         Ok(())
