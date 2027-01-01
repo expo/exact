@@ -127,13 +127,13 @@ fn separate_route_arms_cannot_share_input_slots() {
     assert!(Plan::decode(&plan.encode()).is_err());
 }
 
-fn present(engine: &mut CoreEngine) {
+pub(super) fn present(engine: &mut CoreEngine) {
     if let Some(rev) = engine.take_revision().unwrap() {
         ack(engine, &rev);
     }
 }
 
-fn post(engine: &mut CoreEngine, id: &str, text: Option<&str>) {
+pub(super) fn post(engine: &mut CoreEngine, id: &str, text: Option<&str>) {
     dispatch(engine, id, text);
     present(engine);
 }
@@ -165,7 +165,7 @@ fn lookup(engine: &mut CoreEngine, term: &str) -> exact_core_engine::Capability 
     request.capability
 }
 
-fn reply(body: &str) -> Reply {
+pub(super) fn reply(body: &str) -> Reply {
     Reply::Response {
         status: 200,
         headers: vec![],
@@ -478,7 +478,7 @@ fn edit_one_visit(source: &str) {
 }
 
 #[track_caller]
-fn assert_text(engine: &mut CoreEngine, id: &str, value: &str) {
+pub(super) fn assert_text(engine: &mut CoreEngine, id: &str, value: &str) {
     let Answered::Node(Some(node)) = engine.sync(Question::Find { test_id: id.into() }).unwrap()
     else {
         panic!("missing {id}")
@@ -929,4 +929,70 @@ component Home:
     present(&mut engine);
     assert_text(&mut engine, "detail", "Ready");
     assert!(engine.take_work().is_empty());
+}
+
+#[test]
+fn explicit_stack_keeps_picker_reads_with_the_visit() {
+    let source = r#"
+source lookup(term: string) -> string:
+  url "https://notes.example/search?q={term}"
+
+routes nav:
+  home "/":
+    search "/search"
+    pick "/pick" modal
+
+component App:
+  action pick:
+    nav = push(nav, path("pick"))
+  view:
+    main navigationKey=`${top(nav).id}`:
+      for e in stack(nav) key=e.id:
+        if e.name == "home":
+          text "Home"
+        elif e.name == "search" || e.name == "pick":
+          column navigationKey=`${e.id}`:
+            Picker(visitId=`${e.id}`, open=pick)
+
+component Picker:
+  props:
+    visitId: string
+    open: action
+  state term = ""
+  resource hits = lookup(term) when term != "" as shape string else empty()
+  view:
+    column:
+      input bind=term aria-label="Search" testId=`input-${visitId}`
+      text (pending(hits) ? "waiting" : failed(hits) ? "error" : hits) testId=`result-${visitId}`
+      button "Pick" press=open testId=`pick-${visitId}`
+"#;
+    let mut engine = visit_engine(source);
+    engine.open("/search").unwrap();
+    present(&mut engine);
+    post(&mut engine, "input-1", Some("first"));
+    let first = lookup(&mut engine, "first");
+    assert_eq!(engine.deliver(&first, reply("Notes")), Verdict::Accepted);
+    present(&mut engine);
+    post(&mut engine, "pick-1", None);
+    post(&mut engine, "input-2", Some("second"));
+    let old = lookup(&mut engine, "second");
+    assert_text(&mut engine, "result-2", "waiting");
+    assert_text(&mut engine, "result-1", "Notes");
+    assert_eq!(engine.post(Event::Back), Verdict::Queued);
+    assert_eq!(engine.run(), Verdict::Accepted);
+    present(&mut engine);
+    post(&mut engine, "pick-1", None);
+    assert_text(&mut engine, "result-3", "");
+    post(&mut engine, "input-3", Some("second"));
+    let new = lookup(&mut engine, "second");
+    assert_eq!(engine.deliver(&old, reply("Late")), Verdict::Cancelled);
+    assert_text(&mut engine, "result-3", "waiting");
+    let failure = Reply::Failed {
+        kind: FailureKind::Network,
+        message: "offline".into(),
+    };
+    assert_eq!(engine.deliver(&new, failure), Verdict::Accepted);
+    present(&mut engine);
+    assert_text(&mut engine, "result-3", "error");
+    assert_text(&mut engine, "result-1", "Notes");
 }
