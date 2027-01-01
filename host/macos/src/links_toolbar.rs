@@ -290,12 +290,23 @@ func refreshNavigationInsets(_ host: SessionView, route: UInt32? = nil) {
       hasMenu: snapshotContextMenuTarget(snapshot, id) != nil, symbolPoints: points)
     if scopes { item.detail = "\(node.generation) \(title) \(states) \(Array(snapshot.text(id).utf8))" }
 "#,
-        optional(segments && selected.archive_plan.images, r#"    if item.flags & macSegmentFlag != 0, !symbol.isEmpty, snapshot.childCount(id) > 1 {
-      item.detail = title
-      item.symbolPoints = snapshot.withChildren(id) { children in
-        children.first { snapshot.node($0)?.kind == SceneKind.image.rawValue && !snapshot.displayNone($0) }
-          .flatMap { snapshot.font($0) }
+        optional(segments && selected.archive_plan.images, r#"    if item.flags & macSegmentFlag != 0, !symbol.isEmpty {
+      // Match the first visible symbol that chrome_item_spec chose for the tab.
+      func firstSymbol(_ parent: UInt32) -> UInt32? {
+        snapshot.withChildren(parent) { children in
+          for child in children where !snapshot.displayNone(child) {
+            if let image: ExactSceneImageSource = snapshot.row(child, .imagesource) {
+              if image.kind == 2 { return child }
+            } else if snapshot.row(child, .dialog) as ExactSceneDialog? == nil,
+              let found = firstSymbol(child) {
+              return found
+            }
+          }
+          return nil
+        }
       }
+      item.detail = title
+      item.symbolPoints = firstSymbol(id).flatMap { snapshot.font($0) }
     }
 "#),
         r#"    return MacToolbarHost.Action(route: row.route, ordinal: row.ordinal, item: item)
