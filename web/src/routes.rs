@@ -1082,7 +1082,7 @@ pub(crate) fn peer_tab(row: &RoutesRow) -> Option<usize> {
     (row.presentation == exact_plan::RoutePresentation::Peer).then_some(row.parent?.0 as usize)
 }
 
-fn has_peers(plan: &Plan) -> bool {
+pub(crate) fn has_peers(plan: &Plan) -> bool {
     plan.routes.iter().any(|r| peer_tab(r).is_some())
 }
 

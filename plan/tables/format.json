@@ -904,7 +904,7 @@
         {
           "name": "presentation",
           "codec": "enum:RoutePresentation",
-          "_comment": "@ref LLP 1209 D2/D3: route stack presentation (push, sheet, full-screen, modal-on-compact)."
+          "_comment": "@ref LLP 1209 D2/D3: route stack presentation (push, sheet, full-screen, modal-on-compact), or peer for an alternative first screen of a tab."
         },
         {
           "name": "detents",

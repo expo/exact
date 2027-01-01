@@ -774,7 +774,7 @@ routes nav:
     following "/feed/following" peer
 ```
 
-In Feed, use `nav = replace(nav, "/feed/new")` to change the filter and `nav = replace(nav, "/feed")` to return to the default. Each change of route starts a new visit at depth one. Back skips earlier filters and the other tabs keep their stacks. A link to `/feed/following` opens Feed with just that visit. A detail nested under a peer opens above it.
+In Feed, use `nav = replace(nav, "/feed/new")` to change the filter and `nav = replace(nav, "/feed")` to return to the default. Each change of route starts a new visit at depth one. Back skips earlier filters and the other tabs keep their stacks. A link to `/feed/following` opens Feed with just that visit. A detail nested under a peer opens above it. A peer cannot be a `split` itself, but a route under it can.
 
 ## Tabs
 

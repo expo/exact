@@ -242,4 +242,16 @@ component App:
             .message
             .contains("directly under a tab"));
     }
+    let split = source.replace("\"/feed/new\" peer", "\"/feed/new\" split peer");
+    let refusal = contract::compile(&split).unwrap_err();
+    assert_eq!(refusal.id, "route-split-modal");
+    assert!(refusal.message.contains("`peer`"), "{}", refusal.message);
+    // A split under a peer opens without the split of the peer's tab, which can be wider.
+    let nested = source
+        .replace("tab feed \"/feed\":", "tab feed \"/feed\" split width=320 minWidth=900:")
+        .replace("\"/feed/new/detail\"", "\"/feed/new/detail\" split width=320 minWidth=700:\n        part \"/feed/new/detail/part\"");
+    contract::compile(&nested).unwrap();
+    // A peer leaves the navigation keys of a hand-written router to its author.
+    let bindings = |source: &str| contract::compile(source).unwrap().bindings.len();
+    assert_eq!(bindings(source), bindings(&source.replace(" peer", "")));
 }
