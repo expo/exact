@@ -4,7 +4,7 @@
 //! with an editor, and keeps the draft and undo history of the others.
 use super::{entry::INSTALL, keys, message_keys, Display, Message, Port};
 use crate::{
-    field::{Control, Copied, Face, FieldHost},
+    field::{Control, Copied, Face, FieldHost, Offered},
     forms::{append, Active, Commands, Shown, Style, MOST},
     labels, Fonts,
 };
@@ -103,8 +103,15 @@ struct Open {
     follow: Cell<bool>,
 }
 
+/// The answer to the key that the window holds, in `wparam`.
+const ANSWER: u32 = WM_APP + 70;
+
 #[derive(Default)]
 pub(super) struct Editor {
+    /// The key that waits until the page has heard it. The keys after it stay in the queue.
+    waits: Cell<Option<super::MSG>>,
+    /// The key being handled is one that the page has heard.
+    heard: Cell<bool>,
     /// The fonts that the app packs.
     fonts: Option<Arc<Fonts>>,
     open: RefCell<Option<Rc<Open>>>,
@@ -231,6 +238,7 @@ impl Editor {
         if hwnd == port.hwnd {
             return match msg {
                 INSTALL => Some(self.install(port).map(|_| 0)),
+                ANSWER => Some(self.answered(port, w).map(|_| 0)),
                 WM_SETFOCUS if !self.moving.get() => {
                     let _ = SetFocus(Some(open?.control.hwnd));
                     Some(Ok(0))
@@ -412,6 +420,9 @@ impl Editor {
             let face = &open.active.borrow().face;
             face.multiline && !face.submit
         };
+        if down && !composing && !self.heard.get() && self.offer(port, &open, msg, sample)? {
+            return Ok(true);
+        }
         let at = control.store().caret_offset();
         if !chord && control.key(&window, &key)? {
             // An arrow can leave the part of a tall field that the page shows.
@@ -434,7 +445,10 @@ impl Editor {
         control.finish_input(&window)?;
         let repeat = msg.lParam & (1 << 30) != 0;
         #[cfg_attr(not(feature = "copy-text"), allow(unused_mut))]
-        let mut message = port.targets.field_key(control.id, name, sample, repeat);
+        let mut message = match self.heard.get() {
+            true => port.targets.field_left(control.id, name, sample, repeat),
+            false => port.targets.field_key(control.id, name, sample, repeat),
+        };
         // A shortcut presses its button, which can save a file or copy text.
         #[cfg(feature = "copy-text")]
         if !repeat {
@@ -442,6 +456,72 @@ impl Editor {
         }
         port.post_field(message)?;
         Ok(true)
+    }
+
+    /// Hold a key that the page hears before this field. True if the key now waits.
+    unsafe fn offer(
+        &self,
+        port: &Port,
+        open: &Open,
+        msg: &super::MSG,
+        held: crate::Held,
+    ) -> Result<bool> {
+        let hears = open.active.borrow().captures && !self.waits();
+        // The system has the chords with Alt. Those that it leaves go to the page as they are.
+        if !hears || msg.message != WM_KEYDOWN {
+            return Ok(false);
+        }
+        let Some(key) = keys::before_field(msg.wParam as u16, held) else {
+            return Ok(false);
+        };
+        let control = &open.control;
+        if control.claimed(WPARAM(msg.wParam), LPARAM(msg.lParam))? {
+            return Ok(false);
+        }
+        // The page has the text before this key when it hears the key.
+        control.finish_input(&Window { port, editor: self })?;
+        let window = port.hwnd as usize;
+        let repeat = msg.lParam & (1 << 30) != 0;
+        #[cfg_attr(not(feature = "copy-text"), allow(unused_mut))]
+        let mut message =
+            (port.targets).field_offer(control.id, key, held, repeat, move |offered| {
+                let answer = WPARAM(offered as usize);
+                // It fails only when the window is gone.
+                let _ = unsafe { PostMessageW(Some(HWND(window as _)), ANSWER, answer, LPARAM(0)) };
+            });
+        #[cfg(feature = "copy-text")]
+        if !repeat {
+            message.press = Some(port.targets.copies.lock().unwrap().interval());
+        }
+        self.waits.set(Some(*msg));
+        port.post_field(message)?;
+        Ok(true)
+    }
+
+    /// Whether a key waits until the page has heard it.
+    pub fn waits(&self) -> bool {
+        let msg = self.waits.take();
+        self.waits.set(msg);
+        msg.is_some()
+    }
+
+    /// Give the key that waited to the editor, unless the page kept it.
+    unsafe fn answered(&self, port: &Port, offered: usize) -> Result<()> {
+        let Some(msg) = self.waits.take() else {
+            return Ok(());
+        };
+        let here = self.current().is_some_and(|o| o.control.hwnd.0 == msg.hwnd);
+        if offered == Offered::Taken as usize || !here || GetFocus().0 != msg.hwnd {
+            return Ok(());
+        }
+        self.heard.set(offered == Offered::Heard as usize);
+        let taken = self.key(port, &msg);
+        self.heard.set(false);
+        if !taken? {
+            super::TranslateMessage(&msg);
+            super::DispatchMessageW(&msg);
+        }
+        Ok(())
     }
 
     /// The Edit menu's commands, and whether the focused field accepts each one now.

@@ -47,3 +47,46 @@ fn seeded_the_page_hears_letters_and_a_field_keeps_its_own() -> Result<()> {
     }
     packaged(env!("CARGO_BIN_EXE_exact-windows-standard"), PAGE, check)
 }
+
+#[test]
+#[ignore = "requires a signed-in Windows session for UI Automation"]
+fn seeded_a_capture_takes_a_key_before_the_field_and_keeps_their_order() -> Result<()> {
+    const CAPTURE: &str = r#"component App:
+  state log = ""
+  state name = ""
+  action hear(k: string, e: KeyboardEvent):
+    log = `${log}${k} `
+    if k == "b":
+      preventDefault()
+  action rename(v: string):
+    name = v
+  view:
+    column align-items="start":
+      column keycapture=hear:
+        input value=name input=rename aria-label="Name"
+      text `Heard ${log}.`
+      text `Typed ${name}.`
+"#;
+    unsafe fn check(desktop: &HSTRING, program: &Path) -> Result<()> {
+        const A: (usize, isize) = (0x41, 0x1e);
+        const B: (usize, isize) = (0x42, 0x30);
+        const C: (usize, isize) = (0x43, 0x2e);
+        const BACKSPACE: (usize, isize) = (0x08, 0x0e);
+        const ESCAPE: (usize, isize) = (0x1b, 0x01);
+        let window = Window::open_dev(desktop, program)?;
+        window.shows("Heard .");
+        until("the field", || window.find("Name")).SetFocus()?;
+        let editor = until("the editor", || {
+            let child = FindWindowExW(Some(window.hwnd), None, None, None).ok()?;
+            IsWindowVisible(child).as_bool().then_some(child)
+        });
+        // The keys wait in the queue while the page hears the ones before them.
+        for stroke in [A, B, C, A, BACKSPACE, ESCAPE] {
+            key(editor, stroke)?;
+        }
+        window.shows("Heard a b c a Backspace Escape .");
+        window.shows("Typed ac.");
+        window.close()
+    }
+    packaged(env!("CARGO_BIN_EXE_exact-windows-standard"), CAPTURE, check)
+}
