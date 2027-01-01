@@ -324,6 +324,41 @@ component App:
 
 Each child is one version. Put your preferred version first. With `"horizontal"`, a version fits when its natural width, including margins, is at most the width inside the box's padding. Text counts with its longest unwrapped line. A percentage in the width, margin or padding of a version adds nothing to its natural width.
 
+Use `-exact-view-that-fits="horizontal-group"` inside sibling buttons to change their contents together. Put one such view directly inside each button. Marked views with the same grandparent share a choice. A button hidden with `display="none"` takes no part. A second row makes a separate group.
+
+```contract
+component App:
+  state status = ""
+  action save:
+    status = "Saved"
+  action send:
+    status = "Sent"
+  view:
+    column:
+      row gap=8:
+        button appearance="none" flex=1 min-width=0 padding=4 press=save aria-label="Save draft" aria-keyshortcuts="F3":
+          view -exact-view-that-fits="horizontal-group":
+            row gap=8:
+              text "↓"
+              text "Save draft"
+            row gap=2:
+              text "↓"
+              text "Save"
+        button appearance="none" flex=1 min-width=0 padding=4 press=send aria-label="Send now" aria-keyshortcuts="F2":
+          view -exact-view-that-fits="horizontal-group":
+            row gap=8:
+              text "↑"
+              text "Send now"
+            row gap=2:
+              text "↑"
+              text "Send"
+      text status
+```
+
+Each button offers its content width after padding. If either first row needs more room, both buttons show their second rows. Widen the pair and both first rows return as soon as they fit. Focus, shortcuts and press handlers stay on the buttons. On the web, enable shortcuts with `"web_shortcuts": {}` in `app.json`.
+
+With more than two versions, the group tries each position in order until every view fits. A view that reaches its last child keeps that fallback for all later positions.
+
 Use `-exact-view-that-fits="vertical"` to choose by height. In this panel the button keeps its place and its focus. The picture appears only when the message fits below it.
 
 ```contract
@@ -840,7 +875,7 @@ A part block styles a piece of an element that has no element of its own. Write 
 
 | Part | On | Rows |
 | --- | --- | --- |
-| `::placeholder` | A text field, not `input type="color"` | `color`, and `font-size` on the web, iOS, macOS, Linux and Android |
+| `::placeholder` | A text field, not `input type="color"` | `color`, and `font-size` on the web, iOS, macOS, Linux, Windows and Android |
 | `::selection` | Text | `color`, `background-color` |
 | `::slider-track`, `::slider-fill` | `input type="range"` | `background-color`, and the track's `height` |
 | `::slider-thumb` | `input type="range"` | `width`, `background-color`, `box-shadow`, and a `transition` of `box-shadow`. `:hover::slider-thumb` and `:active::slider-thumb` take `box-shadow`. |
@@ -897,6 +932,8 @@ component App:
         font-size=16
 ```
 
+Windows accepts the same range on text inputs, password inputs and textareas, and places the hint as on iOS and macOS. A one-line hint is cut at the padding of the field, so make the field taller if the hint is much larger than the text. The hint above is 16px on Windows, and the system’s text size enlarges it together with the entered text and the rest of the page.
+
 On the web, set `font-size` in `::placeholder` on an `input` or `textarea`, directly or in a shared `style`. A relative size such as `"0.875rem"` or a text style such as `"-exact-footnote"` lets the hint scale too.
 
 Use a length token with one value across app modes and platforms. A choice on the field can mix a number and a token, as in `font-size=(small ? 14 : "regular")`. If a shared style sets the hint size, `class=(small ? Compact : none)` restores the editor’s size when `small` is false. This button changes only the hint.
@@ -921,14 +958,14 @@ component App:
       button "Toggle hint size" press=toggle
 ```
 
-| Part | Web | iOS | macOS | Android | Linux |
-| --- | --- | --- | --- | --- | --- |
-| `::placeholder` | Colour and size | Colour and fixed size | Colour and fixed size | Colour and fixed size | Colour and fixed size |
-| `::selection` | Yes | Not yet | Not yet | Not yet | Refused |
-| `::slider-*` | Yes | Not yet | Not yet | All but `box-shadow` and `transition` | Refused |
-| `::backdrop` | Yes | Painted panels | Panel previews | Yes | The colour |
-| `::color-swatch` | Yes | Not yet | Not yet | Not yet | Refused |
-| `::view-transition-new`, `::view-transition-old` | One client stack | Yes | At once | Yes | At once |
+| Part | Web | iOS | macOS | Android | Linux | Windows |
+| --- | --- | --- | --- | --- | --- | --- |
+| `::placeholder` | Colour and size | Colour and fixed size | Colour and fixed size | Colour and fixed size | Colour and fixed size | Colour and fixed size |
+| `::selection` | Yes | Not yet | Not yet | Not yet | Refused | Refused |
+| `::slider-*` | Yes | Not yet | Not yet | All but `box-shadow` and `transition` | Refused | Refused |
+| `::backdrop` | Yes | Painted panels | Panel previews | Yes | The colour | Yes |
+| `::color-swatch` | Yes | Not yet | Not yet | Not yet | Refused | Refused |
+| `::view-transition-new`, `::view-transition-old` | One client stack | Yes | At once | Yes | At once | At once |
 
 "Not yet" means that `exact check` accepts the part, but the host does not draw it. A terminal app draws a hint in its `::placeholder` colour, or the nearest one that the terminal has.
 
@@ -1437,6 +1474,26 @@ component App:
 ```
 
 Use the same attributes in a shared view or style. On the web, Android, Linux and Windows, the compiler gives `-exact-system` the fixed values `gap=8` and `padding=16`. The gap also applies between wrapped rows. You can use the word on either axis with `row-gap` or `column-gap`.
+
+Set `-exact-default-gap="-exact-system"` on a container to give it and its descendants system spacing wherever a `row` or `column` omits the gap. This includes stacks inside components and adds no padding. A `button`, `link` or `summary` can also set the default for stacks inside it.
+
+```contract
+component App:
+  view:
+    column -exact-default-gap="-exact-system":
+      Heading()
+      row gap=0:
+        text "First"
+        text "Second"
+
+component Heading:
+  view:
+    column:
+      text "Account" font="-exact-headline"
+      text "Visible to other members" font="-exact-caption1"
+```
+
+Here the title and caption get system spacing. The two labels in the row touch. A `gap`, `row-gap` or `column-gap` on a stack, including one from a class, overrides the default for that stack alone. To stop the default for a whole subtree, set `-exact-default-gap=0` on its container. Controls keep their internal spacing. If a stack’s role can be `radiogroup` or `tablist`, the compiler leaves its gap alone even when the role is conditional.
 
 On iOS and macOS, the distance in a column depends on the two boxes that meet. It follows the size of the text next to it, also when the reader changes the text size:
 
