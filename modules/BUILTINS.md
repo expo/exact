@@ -29,7 +29,7 @@ nothing.
 | `setScheme` | Yes | Yes | Yes | Yes | Yes | Yes |
 | [`setLocale`](../contract/reference/docs/contract-grammar.md#formatting-by-locale) | Live standalone pages | Yes | Yes | Yes | Yes | Yes |
 | `haptic` | Yes | Yes | Yes | Yes | Accepted | Accepted |
-| `wakelock` attribute | No | Yes | Yes | Yes | No | No |
+| [`wakelock`](#keep-the-screen-on) attribute | Yes | Yes | Yes | Yes | No | No |
 | [`screencapture`](#keep-a-screen-out-of-screenshots) attribute | No | No | Yes | No | No | No |
 | [`screenbrightness`](#set-the-brightness-of-the-screen) attribute | No | Yes | Yes | No | No | No |
 | `orientationlock` attribute | [In full screen](#lock-the-orientation-of-a-web-page) | Yes | Yes | No | No | No |
@@ -148,7 +148,7 @@ together. See [how to keep a date selected when the week moves](../docs/site/pag
 | `differentiateWithoutColor` | `bool` | iOS, macOS | `false` |
 | `showBorders` | `bool` | iOS 26.1 and macOS 26.1 or later | `false` |
 | `screenReader` | `string` | iOS and macOS (`"on"` or `"off"`) | `"unknown"` |
-| `accessibilityTextSize` | `bool` | iOS | `false` |
+| `accessibilityTextSize` | `bool` | iOS, Android | `false` |
 | `liquidGlassAvailable` | `bool` | Standalone iOS and macOS apps on OS 26 or later | `false` on older systems and other platforms |
 | `arrangementAvailable` | `bool` | iOS 27.1 or later | `false` |
 | `devicePosture` | `string` | Web, iOS 27.1 or later, Android | `"continuous"` |
@@ -1112,6 +1112,12 @@ component App:
     column wakelock="screen":
       text "Recipe step 3"
 ```
+
+On the web, a visible page asks for one screen lock through the
+[Screen Wake Lock API](https://www.w3.org/TR/screen-wake-lock/). Serve the
+page over HTTPS. Hiding the page or its last requesting element releases
+the lock. When the page becomes visible again it asks again if needed.
+The app keeps working if the browser lacks the API or declines the request.
 
 On macOS, a visible window can keep the display awake even when another
 app has focus. Hiding, fully covering or minimizing the window withdraws
