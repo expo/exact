@@ -38,6 +38,11 @@ impl Offer {
         Arc::new(Self { files, text, link })
     }
 
+    /// Whether [`Self::open`] has files to open.
+    pub fn has_files(&self) -> bool {
+        matches!(*self.files.lock().unwrap(), Names::Files(_))
+    }
+
     /// Open the files that the person released. The worker of the window calls it.
     pub fn open(&self) -> Result<Vec<(File, String)>, String> {
         let Names::Files(files) = self.files.lock().unwrap().clone() else {
@@ -58,26 +63,30 @@ pub fn names(paths: Vec<PathBuf>, follow: impl Fn(&Path) -> Option<PathBuf>) -> 
     if paths.is_empty() || paths.len() > MAX_BATCH {
         return Names::None;
     }
+    let regular = |path: &Path| std::fs::symlink_metadata(path).is_ok_and(|kind| kind.is_file());
     let file = |path: PathBuf| {
+        // A link of the file system can have the name of a shortcut.
+        if !regular(&path) {
+            return None;
+        }
         let shortcut = path
             .extension()
             .is_some_and(|ext| ext.eq_ignore_ascii_case("lnk"));
         let path = if shortcut { follow(&path)? } else { path };
         let name = path.file_name()?.to_str()?.to_owned();
-        let kind = std::fs::symlink_metadata(&path).ok()?;
-        kind.is_file().then_some((path, name))
+        regular(&path).then_some((path, name))
     };
     let files = paths.into_iter().map(file).collect::<Option<_>>();
     files.map_or(Names::None, Names::Files)
 }
 
-/// What the person released.
-pub enum Data {
-    Files(Opened),
-    Text {
-        text: Option<String>,
-        link: Option<String>,
-    },
+/// Everything of the offer that could be read at the drop. The element at the release can take
+/// another part than the one that the last turn of the engine saw.
+#[derive(Default)]
+pub struct Data {
+    pub files: Option<Opened>,
+    pub text: Option<String>,
+    pub link: Option<String>,
 }
 
 type Place = (i32, i32);
@@ -149,7 +158,7 @@ impl Targets {
         Arc::ptr_eq(taken, offer).then_some(kind)
     }
 
-    /// The person released `offer`, and `data` is what [`Self::takes_drop`] named.
+    /// The person released `offer`.
     pub fn dropped(&self, offer: &Arc<Offer>, at: Place, data: Data) -> bool {
         let mut pending = self.drops.0.lock().unwrap();
         (pending.hover, pending.taken) = (None, None);
@@ -245,8 +254,10 @@ fn kind(offer: &Offer, names: &Names, accepted: &str) -> Option<&'static str> {
         }
     }
     let wants = |name: &str| tokens().any(|token| token.eq_ignore_ascii_case(name));
-    let text = offer.text && wants(TEXT);
-    let link = offer.link && wants(LINK);
+    texts(offer.text && wants(TEXT), offer.link && wants(LINK))
+}
+
+fn texts(text: bool, link: bool) -> Option<&'static str> {
     match (text, link) {
         (true, true) => Some("text/uri-list,text/plain"),
         (true, false) => Some(TEXT),
@@ -357,34 +368,27 @@ impl<C: Sources> Display<C> {
             receiver,
             point,
         };
-        let why = match data {
-            Data::Files(opened) if kind == FILES => match files.import(opened, wake.clone()) {
+        if kind == FILES {
+            let opened = data.files.ok_or_else(|| "The drag has no files.".into());
+            return match opened.and_then(|opened| files.import(opened, wake.clone())) {
                 Ok(import) => {
                     drops.import = Some((import, landing));
-                    return Ok(None);
+                    Ok(None)
                 }
-                Err(why) => why,
-            },
-            Data::Text { text, link } if kind != FILES => {
-                let parts = kind.split(',').map(|kind| match kind {
-                    TEXT => text.as_deref(),
-                    _ => link.as_deref(),
-                });
-                let Some(parts) = parts.collect::<Option<Vec<_>>>() else {
-                    return self.refuse_drop(landing, UNREAD.into());
-                };
-                let data = parts.join("\0");
-                let Landing { drag, receiver, .. } = landing;
-                self.host.drop_on(drag, &receiver, point, Some(&data))?;
-                return Ok(None);
-            }
-            // The page changed between the answer to Windows and the release.
-            _ => {
-                self.host.preview_drop(&mut landing.drag, &[])?;
-                return Ok(None);
-            }
+                Err(why) => self.refuse_drop(landing, why),
+            };
+        }
+        let text = data.text.filter(|_| kind.contains(TEXT));
+        let link = data.link.filter(|_| kind.contains(LINK));
+        let Some(read) = texts(text.is_some(), link.is_some()) else {
+            return self.refuse_drop(landing, UNREAD.into());
         };
-        self.refuse_drop(landing, why)
+        landing.drag.narrow(read);
+        let data = [link, text].into_iter().flatten().collect::<Vec<_>>();
+        let Landing { drag, receiver, .. } = landing;
+        self.host
+            .drop_on(drag, &receiver, point, Some(&data.join("\0")))?;
+        Ok(None)
     }
 
     fn finish_drop(

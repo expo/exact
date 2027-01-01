@@ -2,7 +2,7 @@
 #![cfg(feature = "standard")]
 mod support;
 use exact_windows::{
-    drops::{names, Data, Drops, Names, Offer},
+    drops::{names, Data, Drops, Names, Offer, Opened},
     files::Files,
     Display, Input, Targets,
 };
@@ -44,6 +44,7 @@ const PAGE: &str = r#"component Import:
         row width=200 height=60 dragenter=enter dragover=over dragleave=leave drop=pictures dropAccept="image/*" error=failed testId="pictures"
       row height=40 drop=words dropAccept="text/uri-list, text/plain" testId="words"
       row height=40 drop=words dropAccept="text/plain" testId="plain"
+      row height=40 drop=words dropAccept="text/plain, text/uri-list, TEXT/PLAIN" testId="twice"
       scroll height=80 testId="scroller":
         row height=200
         row height=60 drop=anything dropAccept=".csv" testId="deep"
@@ -106,23 +107,39 @@ impl Stand {
         self.targets().takes_drop(&self.offer)
     }
 
+    fn let_go(
+        &self,
+        at: (i32, i32),
+        files: Option<Opened>,
+        text: Option<&str>,
+        link: Option<&str>,
+    ) {
+        let data = Data {
+            files,
+            text: text.map(str::to_owned),
+            link: link.map(str::to_owned),
+        };
+        self.targets().dropped(&self.offer, at, data);
+    }
+
     /// Release the files at a client pixel, and wait for their copy.
     fn release(&mut self, at: (i32, i32)) -> Option<String> {
         assert_eq!(self.hold(at), Some("Files"));
+        self.release_held(at)
+    }
+
+    /// As [`Self::release`], before the engine has seen the pointer there.
+    fn release_held(&mut self, at: (i32, i32)) -> Option<String> {
         let (tx, opened) = mpsc::channel();
         tx.send(self.offer.open()).unwrap();
-        self.targets().dropped(&self.offer, at, Data::Files(opened));
+        self.let_go(at, Some(opened), None, None);
         assert_eq!(self.turn(), None, "the copy has not ended");
         self.woken.recv_timeout(Duration::from_secs(20)).unwrap();
         self.turn()
     }
 
     fn release_text(&mut self, at: (i32, i32), text: Option<&str>, link: Option<&str>) {
-        let data = Data::Text {
-            text: text.map(str::to_owned),
-            link: link.map(str::to_owned),
-        };
-        self.targets().dropped(&self.offer, at, data);
+        self.let_go(at, None, text, link);
         self.turn();
     }
 
@@ -163,8 +180,7 @@ fn two_files_drop_only_where_every_kind_is_taken() {
     stand.carry_files(&files(folder.path(), &["one.png", "notes.txt"]));
     assert_eq!(stand.hold(at), None);
     let (_, opened) = mpsc::channel();
-    let targets = stand.targets();
-    targets.dropped(&stand.offer, at, Data::Files(opened));
+    stand.let_go(at, Some(opened), None, None);
     stand.turn();
     assert_eq!(stand.log(&mut seen), "");
 
@@ -221,6 +237,18 @@ fn text_and_links_arrive_as_items() {
     stand.release_text(words, Some("Example"), Some(link));
     let both = format!("words text/uri-list={link}+text/plain=Example");
     assert_eq!(stand.log(&mut seen), both);
+
+    // The list gives the order, and a type that it names twice arrives once.
+    let twice = place(&stand.page, "twice");
+    stand.hold(twice);
+    stand.release_text(twice, Some("Example"), Some(link));
+    let both = format!("words text/plain=Example+text/uri-list={link}");
+    assert_eq!(stand.log(&mut seen), both);
+
+    // What could be read arrives without the rest.
+    stand.hold(words);
+    stand.release_text(words, None, Some(link));
+    assert_eq!(stand.log(&mut seen), format!("words text/uri-list={link}"));
 
     stand.carry(Names::None, false, true);
     assert_eq!(stand.hold(plain), None);
@@ -295,6 +323,9 @@ fn only_files_that_the_picker_would_return_have_names() {
         let link = root.join("link.txt");
         std::os::unix::fs::symlink(&all[0], &link).unwrap();
         assert!(named(&[link]).is_empty(), "a link of the file system");
+        let link = root.join("link.lnk");
+        std::os::unix::fs::symlink(&all[1], &link).unwrap();
+        assert!(named(&[link]).is_empty(), "a link to a shortcut");
     }
 }
 
@@ -309,4 +340,107 @@ fn no_target_takes_files_whose_names_are_not_read_yet() {
     assert!(stand.targets().drag_named(&stand.offer, read));
     stand.turn();
     assert_eq!(stand.targets().takes_drop(&stand.offer), Some("Files"));
+}
+
+#[test]
+fn rows_that_stay_in_view_take_a_drag_after_a_scroll() {
+    // Without a bar, a scroll paints only the rows that come into view.
+    for bar in ["auto", "none"] {
+        let source = format!(
+            r#"component App:
+  state got = ""
+  action receive(e: DragEvent):
+    got = e.items.map(i => i.data).join("+")
+  view:
+    scroll height=400 scrollbar-width="{bar}":
+      row height=200
+      row height=100 drop=receive dropAccept="text/plain" testId="target"
+      row height=2000
+"#
+        );
+        let mut stand = Stand::new(&source);
+        stand.carry(Names::None, true, false);
+        let (x, y) = place(&stand.page, "target");
+        assert_eq!(stand.hold((x, y)), Some("text/plain"), "at rest, bar {bar}");
+        send(&mut stand.page, Input::Wheel(x, y, 120.));
+        stand.turn();
+        assert_eq!(stand.hold((x, y)), None, "the page scrolled, bar {bar}");
+        assert_eq!(stand.hold((x, y - 120)), Some("text/plain"), "bar {bar}");
+    }
+}
+
+#[test]
+fn a_release_gives_the_target_there_what_it_takes() {
+    let folder = tempfile::tempdir().unwrap();
+    let mut stand = Stand::new(PAGE);
+    let mut seen = 0;
+    let at = |name| place(&stand.page, name);
+    let (words, plain, pictures) = (at("words"), at("plain"), at("pictures"));
+    let link = "https://example.com/";
+    // The engine last saw the drag on another target.
+    stand.carry(Names::None, true, true);
+    assert_eq!(stand.hold(plain), Some("text/plain"));
+    stand.release_text(words, Some("Example"), Some(link));
+    let both = format!("words text/uri-list={link}+text/plain=Example");
+    assert_eq!(stand.log(&mut seen), both);
+
+    let photo = names(files(folder.path(), &["one.png"]), |_| None);
+    stand.carry(photo, true, true);
+    assert_eq!(stand.hold(plain), Some("text/plain"));
+    assert_eq!(stand.release_held(pictures), None);
+    let heard = stand.log(&mut seen);
+    assert!(heard.ends_with("pictures one.png:image/png:7"), "{heard}");
+
+    assert_eq!(stand.hold(pictures), Some("Files"));
+    stand.log(&mut seen);
+    stand.release_text(plain, Some("Example"), Some(link));
+    assert_eq!(stand.log(&mut seen), "leave away words text/plain=Example");
+}
+
+#[test]
+fn files_that_match_come_without_the_text_beside_them() {
+    const BOTH: &str = r#"component App:
+  state got = ""
+  action receive(e: DragEvent):
+    got = e.types.join("+") + " " + e.files.map(f => f.name).join("+") + e.items.map(i => i.data).join("+")
+  view:
+    column:
+      row height=100 drop=receive dropAccept="text/plain, image/*" testId="target"
+      text got testId="log"
+"#;
+    let folder = tempfile::tempdir().unwrap();
+    let mut stand = Stand::new(BOTH);
+    let at = place(&stand.page, "target");
+    let paths = files(folder.path(), &["one.png", "notes.txt"]);
+    stand.carry(names(paths[..1].to_vec(), |_| None), true, false);
+    assert_eq!(stand.release(at), None);
+    assert_eq!(text(&stand.page, "log"), "Files one.png");
+    stand.carry(names(paths, |_| None), true, false);
+    assert_eq!(stand.hold(at), Some("text/plain"));
+    stand.release_text(at, Some("Example"), None);
+    assert_eq!(text(&stand.page, "log"), "text/plain Example");
+}
+
+#[test]
+fn no_target_takes_a_drag_while_files_are_copied() {
+    let folder = tempfile::tempdir().unwrap();
+    let mut stand = Stand::new(PAGE);
+    let mut seen = 0;
+    let (pictures, plain) = (place(&stand.page, "pictures"), place(&stand.page, "plain"));
+    stand.carry_files(&files(folder.path(), &["one.png"]));
+    stand.hold(pictures);
+    // The worker waits for the files, as for a slow drive.
+    let (tx, opened) = mpsc::channel();
+    let first = stand.offer.clone();
+    stand.let_go(pictures, Some(opened), None, None);
+    stand.turn();
+    stand.log(&mut seen);
+    stand.carry(Names::None, true, false);
+    assert_eq!(stand.hold(plain), None);
+    assert_eq!(stand.log(&mut seen), "", "the target keeps its preview");
+    tx.send(first.open()).unwrap();
+    stand.woken.recv_timeout(Duration::from_secs(20)).unwrap();
+    stand.turn();
+    assert_eq!(stand.log(&mut seen), "pictures one.png:image/png:7");
+    assert_eq!(stand.hold(plain), Some("text/plain"));
 }

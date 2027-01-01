@@ -3091,7 +3091,7 @@ component App:
 - `e.files` has the records of a [file input](contract-grammar.md#records-and-lists). `path` names a copy, such as `app:/tmp/picked/…/0`. The app cannot read the original, its folder or any other file there. The copies stay until the window closes.
 - One drop can have 64 files. Dropped and chosen files together share the limits of the window, 10,000 files and 512 MiB.
 - A shortcut gives the file that it points to. A folder, a symbolic link or a junction shows the no-entry sign.
-- If a file is too large or cannot be read, the element hears `dragleave`, then `error` with `"copy-failed"`, and no `drop`. Without an `error` action, the window names the file and the reason in a message.
+- If a file is too large or cannot be read, the element hears `dragleave`, then `error` with `"copy-failed"`, and no `drop`. Without an `error` action, the window names the file and the reason in a message. The same happens if no text or link of the drag can be read.
 - While files are copied, the element keeps its highlight, and the window takes no other drag.
 - Windows does not take a file that has no path yet, such as an attachment dragged from a mail app. Save it first.
 - `exact check windows` refuses `dropReject` and a type of your own app, because Windows does not drag an item from one element to another.

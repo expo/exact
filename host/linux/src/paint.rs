@@ -385,6 +385,9 @@ pub(crate) fn paint_static<const HARDWARE: bool>(
         && view.caret.is_none()
         && view.companion.open_modals.is_empty()
         && view.snapshot.roots().len() == 1;
+    // The kept rows carry no places.
+    #[cfg(feature = "places")]
+    let eligible = eligible && !view.places;
     // A projected pane has its own origin and its controls stay still as the page scrolls.
     #[cfg(feature = "custom-sidebar")]
     let eligible =

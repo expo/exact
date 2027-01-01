@@ -2,7 +2,7 @@
 use super::{engine::tick, error, Message, Sender, Targets, WM_APP};
 use crate::{
     clipboard,
-    drops::{names, Data, Names, Offer},
+    drops::{names, Data, Names, Offer, Opened},
 };
 use std::{
     cell::RefCell,
@@ -138,24 +138,17 @@ impl Target {
         let offer = offer.filter(|_| allowed.contains(DROPEFFECT_COPY));
         let taken = offer.and_then(|offer| {
             let at = self.client(point)?;
-            let kind = self.targets.takes_drop(&offer)?;
-            Some((offer, at, kind))
+            self.targets.takes_drop(&offer)?;
+            Some((offer, at))
         });
-        let Some((offer, at, kind)) = taken else {
+        let Some((offer, at)) = taken else {
             self.turn(self.targets.drag_left());
             return DROPEFFECT_NONE;
         };
-        let data = if kind == "Files" {
-            open(offer.clone())
-        } else {
-            let read = |name, format: &FORMATETC| {
-                let wanted = kind.split(',').any(|kind| kind == name);
-                wanted.then(|| text(data, format)).flatten()
-            };
-            Data::Text {
-                text: read("text/plain", &clipboard::drag_format()),
-                link: read("text/uri-list", &link_format()),
-            }
+        let data = Data {
+            text: text(data, &clipboard::drag_format()),
+            link: text(data, &link_format()),
+            files: offer.has_files().then(|| open(offer.clone())),
         };
         self.turn(self.targets.dropped(&offer, at, data));
         DROPEFFECT_COPY
@@ -163,7 +156,7 @@ impl Target {
 }
 
 /// Open the files before Windows tells the other application that the drop has ended.
-fn open(offer: Arc<Offer>) -> Data {
+fn open(offer: Arc<Offer>) -> Opened {
     let (tx, files) = mpsc::channel();
     let (done, opened) = mpsc::channel::<()>();
     let _ = thread::Builder::new().spawn(move || {
@@ -171,7 +164,7 @@ fn open(offer: Arc<Offer>) -> Data {
         drop(done);
     });
     let _ = opened.recv_timeout(OPENING);
-    Data::Files(files)
+    files
 }
 
 fn format(id: u16) -> FORMATETC {
@@ -257,7 +250,11 @@ fn shortcut(path: &Path) -> Option<PathBuf> {
     }
 }
 
-/// Answer OLE, which must never see a panic.
+/// Run what OLE asks for. It must never see a panic.
+fn guard<T>(run: impl FnOnce() -> T) -> Option<T> {
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(run)).ok()
+}
+
 fn answer(
     effect: *mut DROPEFFECT,
     choose: impl FnOnce(DROPEFFECT) -> DROPEFFECT,
@@ -266,8 +263,7 @@ fn answer(
         return Err(E_POINTER.into());
     }
     let allowed = unsafe { effect.replace(DROPEFFECT_NONE) };
-    let chosen = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| choose(allowed)));
-    let chosen = chosen.unwrap_or(DROPEFFECT_NONE);
+    let chosen = guard(|| choose(allowed)).unwrap_or(DROPEFFECT_NONE);
     unsafe { effect.write(chosen) };
     Ok(chosen)
 }
@@ -314,8 +310,10 @@ impl IDropTarget_Impl for Target_Impl {
     }
 
     fn DragLeave(&self) -> Result<()> {
-        self.offer.take();
-        self.turn(self.targets.drag_left());
+        guard(|| {
+            self.offer.take();
+            self.turn(self.targets.drag_left());
+        });
         if let Some(picture) = &self.picture {
             let _ = unsafe { picture.DragLeave() };
         }

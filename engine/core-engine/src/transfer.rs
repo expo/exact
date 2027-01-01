@@ -177,16 +177,21 @@ pub(super) fn takes_outside(accepted: &str, kind: &str) -> bool {
     })
 }
 
-/// The texts of a drop in the order that `dropAccept` names them. `data` has one text for each type
-/// in `kind`, with a NUL between them.
+/// The texts of a drop, each once, in the order that `dropAccept` names them. `data` has one text
+/// for each type in `kind`, with a NUL between them.
 #[cfg(feature = "typed-drag")]
 fn texts(props: &Properties, kind: &str, data: &str) -> Vec<exact_plan::Value> {
     use exact_plan::Value;
     let offered = || kind.split(',').zip(data.split('\0'));
     with_drop_policy(props, |accepted, _| {
-        let tokens = accepted.split(',').map(str::trim);
-        let taken = tokens.filter_map(|t| offered().find(|(k, _)| k.eq_ignore_ascii_case(t)));
-        let items = taken.enumerate().map(|(i, (kind, text))| {
+        let at = |kind: &str| {
+            let mut tokens = accepted.split(',').map(str::trim);
+            tokens.position(|token| token.eq_ignore_ascii_case(kind))
+        };
+        let taken = offered().filter_map(|(kind, text)| Some((at(kind)?, kind, text)));
+        let mut taken: Vec<_> = taken.collect();
+        taken.sort_by_key(|&(at, ..)| at);
+        let items = taken.into_iter().enumerate().map(|(i, (_, kind, text))| {
             Value::record(vec![
                 Value::Number(i as f64),
                 Value::str(kind),

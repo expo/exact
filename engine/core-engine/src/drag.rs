@@ -187,6 +187,13 @@ pub struct FileDrag {
     previews: Previews,
 }
 
+impl FileDrag {
+    /// Only these types of the text could be read. Call it before [`CoreEngine::drop_files`].
+    pub fn narrow(&mut self, kind: &'static str) {
+        self.kind = kind;
+    }
+}
+
 /// What a listener hears of a drag.
 struct Item<'a> {
     session: &'a Owner,
