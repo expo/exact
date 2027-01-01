@@ -130,7 +130,8 @@ routes nav:
     secret "/browse/secret" Secret:
       when signedIn else redirect login
   login "/login" ?next: string = "" Login
-  tab saved "/saved" Saved
+  tab saved "/saved" Saved:
+    recent "/saved/recent" peer Recent
   redirect "/legacy/:id" -> note status = 301
   notfound NotFound
 
@@ -202,6 +203,10 @@ component Other:
     delta: number
   view:
     text `Other ${delta}`
+
+component Recent:
+  view:
+    text "Recent"
 
 component Browse:
   view:
@@ -513,6 +518,7 @@ component NotFound
                 parent: None,
                 tab: true,
                 notfound: false,
+                peer: false,
                 allowed_values: None,
             },
             Route {
@@ -521,6 +527,7 @@ component NotFound
                 parent: Some(0),
                 tab: false,
                 notfound: false,
+                peer: false,
                 allowed_values: None,
             },
             Route {
@@ -529,6 +536,7 @@ component NotFound
                 parent: Some(1),
                 tab: false,
                 notfound: false,
+                peer: false,
                 allowed_values: None,
             },
             Route {
@@ -537,6 +545,7 @@ component NotFound
                 parent: Some(1),
                 tab: false,
                 notfound: false,
+                peer: false,
                 allowed_values: None,
             },
         ],
@@ -863,6 +872,15 @@ function makeRichEnv(extra = {}) {
     return { topUrl };
   })()`, ctx);
   eq(selectRes.topUrl, '/login?next=%2Fbrowse%2Fsecret', 'the turn that selects a tab asks the guard of its top');
+
+  const peers = vm.runInContext(`(() => {
+    const recent = routeMove('open', nav, '/saved/recent');
+    const saved = routeMove('replace', recent, '/saved');
+    const again = routeMove('replace', saved, '/saved/recent');
+    return [recent, saved, again].map(s => [s.tab, s.stack.length, s.stack[0][2]]);
+  })()`, ctx);
+  eq(peers, [['saved', 1, '/saved/recent'], ['saved', 1, '/saved'], ['saved', 1, '/saved/recent']],
+    'a peer opens and replaces at depth one in its own tab');
 
   const visits = vm.runInContext(`(() => {
     s0 = true; s1 = true; s2 = true;

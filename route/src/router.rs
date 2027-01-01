@@ -555,7 +555,7 @@ fn push_resolved(
 /// Rewrite the top visit at the same stack depth, minting a fresh visit id
 /// when the route or any path parameter changes and keeping `old.id` on
 /// ordinary query-only or fragment-only updates (LLP 1209 D1). At depth one
-/// only a location matching the stack's own root route can replace it.
+/// only the same route or a declared peer in this tab can replace it.
 pub fn replace(table: &Table, r: Router, location: &str) -> (Router, Option<Refusal>) {
     replace_entity(table, r, location, &[])
 }
@@ -594,6 +594,23 @@ pub fn replace_covered(
     })
 }
 
+impl Table {
+    /// A tab and its declared peers can replace one another at depth one.
+    pub fn same_tab_root(&self, tab: &str, old: &str, new: &str) -> bool {
+        let belongs = |name: &str| {
+            name == tab
+                || self.routes.iter().any(|r| {
+                    r.peer
+                        && r.name == name
+                        && r.parent
+                            .and_then(|i| self.routes.get(i))
+                            .is_some_and(|parent| parent.name == tab)
+                })
+        };
+        belongs(old) && belongs(new)
+    }
+}
+
 fn replace_at(
     table: &Table,
     mut r: Router,
@@ -614,7 +631,7 @@ fn replace_at(
         Err(err) => return (r, Some(err)),
     };
     let old = &stack[position];
-    if position == 0 && d.name != old.name {
+    if position == 0 && d.name != old.name && !table.same_tab_root(&r.tab, &old.name, &d.name) {
         return (
             r,
             Some(refusal("replace cannot change the tab's root route")),

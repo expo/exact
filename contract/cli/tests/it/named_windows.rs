@@ -188,3 +188,58 @@ fn retargeting_replaces_the_root_with_a_fresh_visit_in_the_snapshot() {
         Some("/settings/general")
     );
 }
+
+#[test]
+fn tab_peers_share_one_root_and_preserve_other_stacks() {
+    let source = r#"routes nav:
+  tab home "/":
+    deals "/home/deals"
+  tab feed "/feed":
+    newest "/feed/new" peer:
+      detail "/feed/new/detail"
+    following "/feed/following" peer
+    topic "/feed/topic"
+
+component App:
+  action change(url: string):
+    nav = replace(nav, url)
+  action pick(tab: string):
+    nav = select(nav, tab)
+  action pop:
+    nav = back(nav)
+  view:
+    text `${nav.tab} ${depth(nav)} ${top(nav).url}` testId="where"
+"#;
+    let mut r = boot(source, Launch::NONE, "/home/deals");
+    for (action, arg, expected) in [
+        ("pick", "feed", "feed 1 /feed"),
+        ("change", "/feed/new", "feed 1 /feed/new"),
+        ("change", "/feed/following", "feed 1 /feed/following"),
+        ("change", "/feed/topic", "feed 1 /feed/following"),
+        ("change", "/", "feed 1 /feed/following"),
+        ("pick", "home", "home 2 /home/deals"),
+        ("pick", "feed", "feed 1 /feed/following"),
+        ("change", "/feed", "feed 1 /feed"),
+    ] {
+        r.act(action, vec![Value::str(arg)]).unwrap();
+        assert_eq!(text(&r, "where"), expected);
+    }
+    for url in ["/feed/new", "/feed/new/detail"] {
+        let mut r = boot(source, Launch::NONE, url);
+        r.act("pop", vec![]).unwrap();
+        assert_eq!(text(&r, "where"), "feed 1 /feed/new");
+    }
+    for invalid in [
+        "tab home \"/\" peer",
+        "tab home \"/\":\n    item \"/:id\" peer",
+        "home \"/\" peer",
+    ] {
+        let app =
+            format!("routes nav:\n  {invalid}\ncomponent App:\n  view:\n    text top(nav).url\n");
+        assert!(contract::compile(&app)
+            .err()
+            .unwrap()
+            .message
+            .contains("directly under a tab"));
+    }
+}

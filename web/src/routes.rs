@@ -787,6 +787,7 @@ pub(crate) fn script(plan: &Plan, page: &mut Page, census: &mut Census) -> Resul
             "reserved",
             reads_depth && plan.facts.route_options.reserve_literals,
         ),
+        ("peers", has_peers(plan)),
         ("depth", reads_depth),
         ("tabs", expanded(plan)),
     ];
@@ -922,7 +923,9 @@ fn joined_unkeyed(plan: &Plan) -> bool {
 // Indexed Router fields also work on a single stack. Reading them alone
 // does not change which pages keep history or require a session.
 pub(crate) fn expanded(plan: &Plan) -> bool {
-    retained(plan) || plan.router.is_some() && (reached(plan).tab || reached(plan).record)
+    has_peers(plan)
+        || retained(plan)
+        || plan.router.is_some() && (reached(plan).tab || reached(plan).record)
 }
 
 pub(crate) fn retained(plan: &Plan) -> bool {
@@ -1052,6 +1055,12 @@ pub(crate) fn defers_until_stamp(plan: &Plan, data_module: bool) -> bool {
 /// Whether the router keeps more than one stack, so that one can be left.
 pub(crate) fn tab_contexts(plan: &Plan) -> bool {
     plan.routes.iter().filter(|r| !r.notfound && r.tab).count() >= 2
+}
+
+fn has_peers(plan: &Plan) -> bool {
+    plan.routes
+        .iter()
+        .any(|r| r.presentation == exact_plan::RoutePresentation::Peer)
 }
 
 pub(crate) fn session(plan: &Plan, options: Session) -> Result<String, String> {
@@ -1191,6 +1200,7 @@ pub(crate) fn session(plan: &Plan, options: Session) -> Result<String, String> {
     let source = select_template(&source, "reset", crate::app_data::client::resets(plan));
     let source = select_template(&source, "select", ops.select);
     let expanded = expanded(plan);
+    let source = select_template(&source, "peers", has_peers(plan));
     let source = select_template(&source, "tabs", expanded);
     let source = select_template(&source, "replace", ops.replace);
     let other_tabs = multiple_roots(plan);

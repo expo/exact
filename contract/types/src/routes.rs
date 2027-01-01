@@ -45,6 +45,7 @@ pub fn table(routes: &contract_syntax::RoutesDecl) -> exact_route::Table {
                 parent: r.parent,
                 tab: r.tab,
                 notfound: r.notfound,
+                peer: r.presentation.as_deref() == Some("peer"),
                 allowed_values: None,
             })
             .collect(),
@@ -659,6 +660,7 @@ pub(super) fn declare(file: &File, shapes: &mut Shapes) -> Result<(), TypeError>
             parent: None,
             tab: false,
             notfound: true,
+            peer: false,
             allowed_values: None,
         });
     }

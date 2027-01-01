@@ -308,6 +308,7 @@ pub fn route_table(p: &Plan) -> Table {
                 parent: r.parent.map(|id| id.0 as usize),
                 tab: r.tab,
                 notfound: r.notfound,
+                peer: r.presentation == exact_plan::RoutePresentation::Peer,
                 allowed_values: p.route_static_pages(r),
             })
             .collect(),
@@ -398,7 +399,7 @@ impl Routes {
         let mut detents = Vec::with_capacity(p.routes.len());
         for r in &p.routes {
             presentations.push(match r.presentation {
-                RoutePresentation::Push => StackPresentation::Push,
+                RoutePresentation::Push | RoutePresentation::Peer => StackPresentation::Push,
                 RoutePresentation::Sheet => StackPresentation::Sheet,
                 RoutePresentation::FullScreen => StackPresentation::FullScreen,
                 RoutePresentation::ModalOnCompact => StackPresentation::ModalOnCompact,
