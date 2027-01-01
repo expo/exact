@@ -24,7 +24,7 @@ Each compiled language uses a fixed file name beside `app.contract`:
 | [Laser S](laser-s.md) | `app.lsr` | macOS, iOS, watchOS, widgets, Android, Web, Linux, `exact test` | Refused: Windows |
 | [Blood](blood.md) | `app.blood` | macOS, iOS, watchOS, widgets, Web, Linux, Windows, `exact test` | Refused: Android |
 | [Swift](swift.md) | `app.swift` | macOS 14.0+, iOS 16.0+, watchOS 26.0+, widgets, Android, Web, Linux, Windows, `exact test` | None |
-| [Kotlin](kotlin.md) | `app.kt` | macOS, iOS, Android (API 29+), Web (Wasm-GC), Linux, Windows, `exact test` | Not yet: watchOS |
+| [Kotlin](kotlin.md) | `app.kt` | macOS, iOS, Android (API 29+), Web (Wasm-GC), Linux, Windows (x64), `exact test` | Not yet: watchOS, Windows Arm |
 | [Alien](alien.md) | `app.aln` | macOS, iOS, Android (`arm64-v8a`), Web, Linux, `exact test` | Refused: `armeabi-v7a`; not yet: watchOS, Windows |
 
 - **Apple minimum versions for `app.swift`:** requires macOS 14.0+, iOS 16.0+,
@@ -53,7 +53,12 @@ An app can combine multiple compiled language files with each other and with
   same app on hosts that support each chosen language.
 - **At most one large-runtime language:** `app.kt` and `app.aln` each carry
   their own collector, so an app cannot include both `app.kt` and `app.aln`.
-  Either one can still combine with `app.ts` and the small-runtime languages.
+  Exact accepts either one beside `app.ts` and the small-runtime languages on
+  hosts that support each chosen language, except for the Windows pairs below.
+- **Kotlin on Windows:** `exact check windows` and `exact build windows` refuse
+  an app that has `app.kt` together with `app.swift` or `app.blood`.
+  Kotlin/Native links with MinGW's C runtime, and Swift and Blood link with
+  Microsoft's. Remove `app.kt`, or remove `app.swift` and `app.blood`.
 - **`dataActor` stays in `app.ts`:** compiled app code keeps its own session
   state. Listing a source exported by compiled code inside `dataActor.sources`
   in `app.json` is refused.
