@@ -1078,6 +1078,7 @@ impl Package<'_> {
             .root
             .canonicalize()
             .unwrap_or_else(|_| toolchain.root.clone());
+        let sdk_root = win_sdk.map(|path| path.canonicalize().unwrap_or(path));
         let mut watched: BTreeSet<PathBuf> = all_sources.into_iter().collect();
         for w in deps.watch_files {
             watched.insert(w.canonicalize().unwrap_or(w));
@@ -1089,6 +1090,7 @@ impl Package<'_> {
             for dep in depends(&raw_dep) {
                 let canon = dep.canonicalize().unwrap_or(dep);
                 if !canon.starts_with(&tc_canon)
+                    && !sdk_root.as_ref().is_some_and(|sdk| canon.starts_with(sdk))
                     && !canon.starts_with(&work_canon)
                     && !is_system_path(&canon)
                 {
