@@ -51,6 +51,8 @@ pub struct Remote<C> {
     unsaved: usize,
     /// One of them is released.
     released: bool,
+    /// Edits whose outcome was lost after the window left.
+    unconfirmed: usize,
 }
 
 impl<C> Remote<C> {
@@ -60,6 +62,7 @@ impl<C> Remote<C> {
             work: Vec::new(),
             unsaved: 0,
             released: false,
+            unconfirmed: 0,
         }
     }
 
@@ -96,7 +99,9 @@ impl<C: Clone + Debug + Send + 'static> Collection for Remote<C> {
     fn deliver_collection(&mut self, to: &Option<C>, reply: CollectionReply) -> Verdict {
         if let CollectionReply::Edited(delivery) = &reply {
             self.released = false;
-            self.unsaved -= usize::from(matches!(delivery, EditDelivery::Answer(_)));
+            let answered = matches!(delivery, EditDelivery::Answer(_));
+            self.unsaved -= usize::from(answered);
+            self.unconfirmed += usize::from(!answered && self.line.is_none());
         }
         let (Some(line), Some(capability)) = (&self.line, to.clone()) else {
             return Verdict::OwnerGone;
@@ -114,9 +119,9 @@ impl<C: Clone + Debug + Send + 'static> Collection for Remote<C> {
         self.unsaved
     }
 
-    // Each window reports what its own engine lost.
+    // An open window reports what its own engine lost.
     fn unconfirmed(&self) -> usize {
-        0
+        self.unconfirmed
     }
 
     fn rollbacks_owed(&self) -> usize {

@@ -119,14 +119,15 @@ impl Stepped {
             })),
             _ => panic!("a home posts only an origin's work"),
         };
-        let answer = Answer::Origin {
-            capability: work.capability,
-            reply,
-        };
+        self.reply(work.capability, reply);
+        true
+    }
+
+    fn reply(&mut self, capability: Of<Option<u32>>, reply: CollectionReply) {
+        let answer = Answer::Origin { capability, reply };
         let answers = self.started.answers();
         answers.send(Report::Answered(answer)).unwrap();
         self.hear(Said::Wake);
-        true
     }
 }
 
@@ -166,6 +167,24 @@ fn a_window_that_ends_early_does_not_hold_up_the_others() {
     assert_eq!(windows.saved, [1, 4]);
     assert_eq!(windows.started.engine.windows.len(), 1);
     assert_eq!(windows.started.engine.unsaved(), 0);
+}
+
+/// The writer loses the outcome of an edit whose window has gone. The end of the store reports it,
+/// because the window cannot.
+#[test]
+fn an_edit_lost_after_its_window_left_is_reported_at_the_end() {
+    let mut windows = Stepped::new(Seed::None);
+    windows.hear(Said::Admitted(A, 1));
+    windows.edit(A, 1);
+    windows.hear(Said::Left(A, Box::new(|_| ())));
+    let work = windows.writer.0.borrow_mut().pop_front().unwrap();
+    let CollectionOp::Edit(edit) = work.op else {
+        panic!("the edit is at the writer")
+    };
+    let reply = CollectionReply::Edited(EditDelivery::Reconcile { op: edit.op });
+    windows.reply(work.capability, reply);
+    let ended = windows.started.end(Duration::ZERO);
+    assert_eq!((ended.unsaved, ended.unconfirmed), (1, 1));
 }
 
 /// A reads while B's read is at the writer, and again before the first one is posted. Both

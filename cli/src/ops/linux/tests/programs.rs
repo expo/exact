@@ -119,6 +119,46 @@ fn seeded_only_a_collection_in_several_windows_links_their_store() {
     }
 }
 
+/// A window over a collection lays out no workspace, whether or not it opens another.
+#[test]
+fn seeded_a_collection_in_several_windows_has_no_workspace() {
+    let made = tempfile::tempdir().unwrap();
+    let root = made.path();
+    let panes = r#"    column:
+      row:
+        column testId="side" width=wide:
+          scroll testId="rows" height=100:
+            text "Side"
+        input type="range" min=184 max=420 bind=wide aria-label="Side" testId="divider"
+        column testId="main":
+          input testId="title" aria-label="Title" bind=title
+          textarea testId="body" aria-label="Body" bind=body
+"#;
+    let source = opening("openWindow(path(\"home\"), reuse=false)")
+        .replace("  resource words = greeting() as shape string\n", "")
+        .replace("text words", "text \"Notes\"")
+        .replace(
+            "  state asked = false\n",
+            "  state wide = 200\n  state title = \"\"\n  state body = \"\"\n",
+        )
+        .replace("    column:\n", panes);
+    fs::write(root.join("app.contract"), source).unwrap();
+    for (host, admitted) in [
+        ("{}", true),
+        (
+            r#"{"workspace":{"panes":["side","main"],"dividers":["divider"],"rows":"rows","documentField":"body","documentTitle":"title"}}"#,
+            false,
+        ),
+    ] {
+        let manifest = format!(
+            r#"{{"app":{{"id":"org.example.notes","name":"Notes"}},"host":{{"linux":{host}}}}}"#
+        );
+        fs::write(root.join("app.json"), manifest).unwrap();
+        let refused = compile(root, false, None).err();
+        assert_eq!(refused.is_none(), admitted, "{host}: {refused:?}");
+    }
+}
+
 #[test]
 fn seeded_a_window_with_compiled_code_links_each_part_that_the_app_needs() {
     let host = host();

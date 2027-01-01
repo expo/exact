@@ -453,7 +453,12 @@ pub(super) fn opens_beside_records(app: &App, plan: &Plan) -> Result<(), String>
     };
     let one = match signs_in {
         true => "an account",
-        false if plan.route_guards.is_empty() => return Ok(()),
+        false if plan.route_guards.is_empty() => {
+            return match cfg!(feature = "collection-windows") {
+                true => Ok(()),
+                false => Err(COLLECTION_WINDOWS_REPAIR.into()),
+            }
+        }
         false => "a collection and a route guard",
     };
     Err(format!("An app with {one} has one window on Linux, because a sign-out reaches only the window that asks for it. Remove `openWindow` from its Linux entry."))
