@@ -222,11 +222,12 @@ const game = {
   return {ready, close() { worker.terminate(); }};
 }`,
   'game/worker.mjs': `import {colours} from './colours.mjs';
-let canvas, hits = 0;
+let canvas, context, hits = 0;
 onmessage = ({data}) => {
   if (data === 'hit') hits++; else canvas = data.canvas;
   canvas.width = canvas.height = 80;
-  const context = canvas.getContext('2d');
+  // Firefox refuses to answer for a context that it has made.
+  context ??= canvas.getContext('2d');
   context.fillStyle = colours[hits % 2];
   context.fillRect(0, 0, 80, 80);
   postMessage(hits);
@@ -238,6 +239,17 @@ const marked = `decoration mention color="#ff00ff" background-color="#ff00ff"
 component App:
   view:
     text "MMMMMM" font-size=30 width=120 testId="marked" decorations=TextDecorations(value="MMMMMM", spans=[TextDecorationSpan(name="mention", start=0, end=6)])
+`;
+// The weight of these marks makes the field an editor, whose ranges stand in the page's own text.
+const written = `decoration strong font-weight=700 color="#ff00ff" background-color="#ff00ff"
+
+component App:
+  state note = "MMMMMM"
+  action typed(value: string):
+    note = value
+  view:
+    column:
+      textarea value=note input=typed aria-label="Note" font-size=30 width=200 height=50 testId="written" decorations=TextDecorations(value=note, spans=[TextDecorationSpan(name="strong", start=0, end=6)])
 `;
 // The page has an anchor of this name too, and places a box by it.
 const anchored = `component App:
@@ -270,11 +282,13 @@ beforeAll(async () => {
   parts = {
     spoken: publish('spoken', {'app.json': manifest('spoken'), 'app.contract': spoken,
       'strings/en.json': '{"hello":"Hello","only":"Only English"}', 'strings/de.json': '{"hello":"Guten Tag"}'}),
-    played: publish('played', bundle()),
+    // The folder of `index.js` already says where the game is.
+    played: publish('played', bundle({url_prefix: '/games/vfx'})),
     // A build from before `startWorker` sends its worker every option that it does not know.
     older: publish('older', {...bundle(), 'game/embed.mjs': game['game/embed.mjs'].replace('startWorker, ', '').replace('startWorker?.(url) ?? ', '')}),
     late: publish('late', {...bundle({wait_for_bundle: true}), 'game/colours.mjs': undefined}),
     marked: app('marked', 'marked', marked),
+    written: app('written', 'written', written),
     anchored: app('anchored', 'anchored', anchored),
   };
   // The page opens with the first build, which waits for a file of the game that the second one has.
@@ -741,15 +755,18 @@ test.each([['played', false], ['late', false], ['played', true], ['older', true]
     }
   }, {own}), 60_000);
 
-test.each([true, false])('an app without state shows its decorations, shadow root: %p', shadow =>
-  elsewhere('marked', shadow, async ({page, places, shows}) => {
-    for (const place of places) await shows(place.getByTestId('marked'), '255,0,255');
+test.each([['marked', true], ['marked', false], ['written', true], ['written', false]])('the decorations of an app show, and leave with it: %s, shadow root: %p', (name, shadow) =>
+  elsewhere(name, shadow, async ({page, places, shows}) => {
+    for (const place of places) await shows(place.getByTestId(name), '255,0,255');
+    // WebKit forgets what a script wrote on a range that only the registry holds.
+    await page.requestGC();
     // The marks of one mount end with it, and the other mount keeps its own.
     const marks = () => page.evaluate(() => [...CSS.highlights.values()].reduce((sum, highlight) => sum + highlight.size, 0));
     const both = await marks();
+    expect(both).toBeGreaterThan(0);
     await page.evaluate(() => apps[0].destroy());
     expect(await marks()).toBe(both / 2);
-    await shows(places[1].getByTestId('marked'), '255,0,255');
+    await shows(places[1].getByTestId(name), '255,0,255');
     await page.evaluate(() => apps[1].destroy());
     expect(await marks()).toBe(0);
   }), 60_000);

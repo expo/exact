@@ -55,6 +55,7 @@ fn an_embedded_shader_loads_from_the_folder_of_its_module() {
     // The runtime, and the shader's source in the markup and in the live view.
     assert_eq!(script.matches("worlds/").count(), 3);
     assert_eq!(script.matches("__BESIDE+\"worlds/").count(), 3);
+    assert!(!script.contains("startWorker"), "a shader starts no worker");
 }
 
 #[test]

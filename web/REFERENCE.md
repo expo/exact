@@ -249,7 +249,7 @@ module that starts a worker with `new Worker` needs one that the page's own orig
 serves, because browsers refuse a worker script from another origin.
 
 A [game](AUTHORING.md#mount-a-built-game) on another origin than the page gets a
-function `startWorker(url)` in the options of its `mount`, which starts its worker
+function `startWorker(url)` in the options of its `mount`, which starts a worker from
 there. A built game calls it. If a build is older than this option, build the game
 again. An `embed.mjs` of your own starts its worker like this:
 
@@ -299,7 +299,9 @@ img-src https://cdn.example
 `media-src` for videos and sounds, `connect-src` for the addresses that the app
 reads and the origin of `index.js` if the app has several languages, a shader or a
 game, and `'wasm-unsafe-eval'` in `script-src` for an app that loads WebAssembly,
-such as one with a `gesture`. A game on another origin also needs `worker-src blob:`.
+such as one with a `gesture` or a game with sound. On another origin than the page,
+every game needs `'wasm-unsafe-eval'` and `worker-src blob: https://cdn.example`,
+because its worker has the policy of the page.
 
 A click on a link to a path of the app first dispatches `exact-navigate` on
 `host`, with the path in `detail.url`. Call `preventDefault()` on that event to

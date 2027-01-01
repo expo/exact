@@ -167,7 +167,7 @@ function run(command, env = {}) {
   expect(ran.exitCode, `${command.join(' ')}\n${ran.stdout}${ran.stderr}`).toBe(0);
 }
 const convert = files => run(['cargo', 'run', '-q', '--manifest-path', 'game/Cargo.toml', '-p', 'exact-game-model-preview', '--example', 'convert', '--', ...files]);
-function publish(name, manifest = {}) {
+function publish(name, manifest = {}, flags = []) {
   const home = join(dir, 'app'), site = join(dir, name);
   writeFileSync(join(home, 'app.contract'), APP);
   mkdirSync(join(home, 'modules/web'), { recursive: true });
@@ -175,7 +175,7 @@ function publish(name, manifest = {}) {
   writeFileSync(join(home, 'app.json'), JSON.stringify({
     name: 'Previewer', modules: ['app-sources'], app: { id: 'dev.exact.previewer', name: 'Previewer' }, web_worlds: { world: { dir: 'preview' } }, ...manifest,
   }));
-  const built = Bun.spawnSync([webPublisher(process.env.EXACT_WEB_PUBLISHER), '--static-web', 'build', home, '--out', site, '--json'], { stdout: 'pipe', stderr: 'pipe' });
+  const built = Bun.spawnSync([webPublisher(process.env.EXACT_WEB_PUBLISHER), '--static-web', 'build', home, '--out', site, '--json', ...flags], { stdout: 'pipe', stderr: 'pipe' });
   writeFileSync(`${site}.json`, built.stdout);
   return { site, passed: built.exitCode === 0, text: `${built.stdout}${built.stderr}` };
 }
@@ -199,9 +199,11 @@ afterAll(async () => {
   rmSync(dir, { recursive: true, force: true });
 });
 
-/** Opens a published app whose server also has the converted uploads. */
-async function opened({ site }, check) {
-  const publication = staticPublication(site), slow = [], requests = [];
+/** Opens a published app whose server also has the converted uploads. An `embedded` app comes from another origin. */
+async function opened({ site, embedded }, check) {
+  const publication = embedded ? null : staticPublication(site), slow = [], requests = [];
+  const store = embedded && Bun.serve({ hostname: '127.0.0.1', port: 0, fetch: request =>
+    new Response(Bun.file(join(site, new URL(request.url).pathname)), { headers: { 'access-control-allow-origin': '*' } }) });
   const server = createServer((request, response) => {
     requests.push(`${request.method} ${request.url.split('/').at(-1)}`);
     const name = /^\/models\/(\w+\.model)$/.exec(request.url)?.[1];
@@ -214,6 +216,8 @@ async function opened({ site }, check) {
       return void response.write('exact');
     }
     if (name) return void response.end(readFileSync(join(dir, 'models', name)));
+    if (embedded) return void response.writeHead(200, { 'content-type': 'text/html' }).end(
+      `<!doctype html><main></main><script type="module">import { mount } from '${store.url}index.js'; mount(document.querySelector('main'), { shadow: false });</script>`);
     return serveStatic(site, request, response, null, null, publication);
   });
   await new Promise(done => server.listen(0, '127.0.0.1', done));
@@ -248,6 +252,7 @@ async function opened({ site }, check) {
     expect(errors).toEqual([]);
   } finally {
     await context.close();
+    store?.stop(true);
     await new Promise(done => server.close(done));
   }
 }
@@ -341,6 +346,16 @@ test('a chosen .glb shows without a server, and only then does the page fetch th
     await press('clear');
     await answers('empty');
     await draws('empty');
+  });
+});
+
+test('an app embedded from another origin converts a chosen .glb', async () => {
+  const built = publish('embedded', {}, ['--embed']);
+  expect(built.passed, built.text).toBe(true);
+  await opened({ ...built, embedded: true }, async ({ choose, answers, draws }) => {
+    await choose('blue.glb', grid(1, { colour: [0, 0, 1, 1] }));
+    await answers('shown');
+    await draws('blue');
   });
 });
 

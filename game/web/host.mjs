@@ -225,7 +225,7 @@ export async function open(canvas, options = {}) {
         if (GLB && String.fromCharCode(...file.subarray(0, 8)) !== 'EXASBND1') {
           const turn = new AbortController();
           turns.set(place, turn);
-          return import('./convert.mjs').then(m => m.convert(file.buffer, turn.signal, abort.signal, send));
+          return import('./convert.mjs').then(m => m.convert(file.buffer, turn.signal, abort.signal, send, EMBED && options.startWorker));
         }
         return send(file.buffer);
       },
