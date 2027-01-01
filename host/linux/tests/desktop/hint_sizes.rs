@@ -14,7 +14,7 @@ struct Case {
 const HINTS: [u8; 4] = [12, 16, 20, 28];
 
 #[rustfmt::skip]
-const CASES: [Case; 8] = [
+const CASES: [Case; 10] = [
     Case { field: r#"input height=36 padding="6px 8px" font-size=16"#, height: 48, caret: [15, 34], text: [19, 30], hints: [[19, 30], [22, 30], [19, 30], [16, 30], [10, 30]] },
     Case { field: r#"input height=36 padding="6px 8px" font-size=22"#, height: 48, caret: [11, 38], text: [17, 32], hints: [[17, 32], [24, 32], [21, 32], [18, 32], [12, 32]] },
     Case { field: r#"input height=24 padding="6px 8px" font-size=16"#, height: 36, caret: [9, 28], text: [13, 24], hints: [[13, 24], [16, 24], [13, 24], [10, 24], [4, 24]] },
@@ -24,6 +24,9 @@ const CASES: [Case; 8] = [
     Case { field: r#"input height=32 padding="0 8px" font-size=22"#, height: 32, caret: [3, 30], text: [9, 24], hints: [[9, 24], [16, 24], [13, 24], [10, 24], [4, 24]] },
     Case { field: r#"textarea height=44 padding="6px 8px" font-size=16"#, height: 56, caret: [6, 25], text: [10, 21], hints: [[10, 21], [10, 18], [10, 21], [11, 25], [13, 33]] },
     Case { field: r#"textarea height=44 padding="6px 8px" font-size=22"#, height: 56, caret: [6, 33], text: [12, 27], hints: [[12, 27], [10, 18], [10, 21], [11, 25], [13, 33]] },
+    // A border as white as the field still cuts the largest hint.
+    Case { field: r##"input height=20 padding="2px 8px" border-width=4 border-style="solid" border-color="#ffffff" font-size=16"##, height: 32, caret: [7, 26], text: [11, 22], hints: [[11, 22], [14, 22], [11, 22], [8, 22], [4, 22]] },
+    Case { field: r##"textarea height=24 padding="0 8px" border-width=4 border-style="solid" border-color="#ffffff" font-size=16"##, height: 32, caret: [4, 23], text: [8, 19], hints: [[8, 19], [8, 16], [8, 19], [9, 23], [11, 28]] },
 ];
 
 fn compile(folder: &std::path::Path, body: &str) -> exact_plan::Plan {
@@ -35,7 +38,23 @@ fn compile(folder: &std::path::Path, body: &str) -> exact_plan::Plan {
     }
 }
 
-/// The rows inside the border that have ink, as the first and the one after the last.
+const WIDTH: usize = 120;
+
+/// A window with these elements, which can use the font.
+fn show(elements: &str) -> Shown {
+    let folder = tempfile::tempdir().unwrap();
+    let font = include_bytes!("../../../../fonts/exeter/Exeter-Regular.ttf");
+    std::fs::create_dir(folder.path().join("assets")).unwrap();
+    std::fs::write(folder.path().join("assets/Exeter.ttf"), font).unwrap();
+    let source = format!(
+        "font \"Exeter\" = \"assets/Exeter.ttf\"\ncomponent App:\n  state note = \"\"\n  view:\n    column align-items=\"start\" background-color=\"#ffffff\":\n{elements}"
+    );
+    let plan = compile(folder.path(), &source);
+    fonts::register(&plan, folder.path()).unwrap();
+    Shown::plan(plan)
+}
+
+/// The rows inside the outermost pixels that have ink, as the first and the one after the last.
 fn rows(ink: &[u8], width: usize) -> [i32; 2] {
     let inked = |row: &[u8]| row[4..width - 4].iter().any(|ink| *ink > 64);
     let mut rows: Vec<bool> = ink.chunks(width).map(inked).collect();
@@ -94,15 +113,17 @@ fn caret(widget: &Widget) -> [i32; 2] {
 #[gtk4::test]
 #[ignore = "requires a GTK display"]
 fn seeded_sized_hints_stand_where_chromium_has_them() {
-    const WIDTH: usize = 120;
-    let folder = tempfile::tempdir().unwrap();
-    let font = include_bytes!("../../../../fonts/exeter/Exeter-Regular.ttf");
-    std::fs::create_dir(folder.path().join("assets")).unwrap();
-    std::fs::write(folder.path().join("assets/Exeter.ttf"), font).unwrap();
-    let mut source = String::from(
-        "font \"Exeter\" = \"assets/Exeter.ttf\"\ncomponent App:\n  state note = \"\"\n  view:\n    column align-items=\"start\" background-color=\"#ffffff\":\n",
-    );
-    for (i, case) in CASES.iter().enumerate() {
+    let mut failures = Vec::new();
+    // A window has room for eight rows of fields.
+    for cases in [&CASES[..8], &CASES[8..]] {
+        compare(cases, &mut failures);
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+fn compare(cases: &[Case], failures: &mut Vec<String>) {
+    let mut source = String::new();
+    for (i, case) in cases.iter().enumerate() {
         source += "      row align-items=\"start\":\n";
         for (j, size) in [0].iter().chain(&HINTS).enumerate() {
             source += &format!(
@@ -114,11 +135,8 @@ fn seeded_sized_hints_stand_where_chromium_has_them() {
             }
         }
     }
-    let plan = compile(folder.path(), &source);
-    fonts::register(&plan, folder.path()).unwrap();
-    let shown = Shown::plan(plan);
-    let mut failures = Vec::new();
-    for (i, case) in CASES.iter().enumerate() {
+    let shown = show(&source);
+    for (i, case) in cases.iter().enumerate() {
         for (j, hint) in case.hints.iter().enumerate() {
             let id = format!("{i}/{j}");
             let widget = shown.widget(&id);
@@ -150,7 +168,38 @@ fn seeded_sized_hints_stand_where_chromium_has_them() {
             }
         }
     }
-    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+/// Words that fit on one line in one size take two in another, as in Chromium.
+#[gtk4::test]
+#[ignore = "requires a GTK display"]
+fn seeded_sized_hints_wrap_in_a_textarea() {
+    let sizes = [(12, [10, 18]), (28, [14, 67])];
+    let fields: String = sizes
+        .iter()
+        .map(|(size, _)| format!("      textarea bind=note placeholder=\"HHH HHH\" aria-label=\"Note\" testId=\"{size}\" width={WIDTH} height=100 padding=\"6px 8px\" font-family=\"Exeter\" font-size=16 color=\"#000000\" background-color=\"#ffffff\" border-radius=0 caret-color=\"#ffffff\":\n        ::placeholder:\n          color=\"#ff0000\"\n          font-size={size}\n"))
+        .collect();
+    let shown = show(&fields);
+    let settings = gtk4::Settings::default().unwrap();
+    let before = settings.gtk_xft_dpi();
+    // The system's text size leaves the hint alone.
+    let got = [96, 192].map(|dpi| {
+        settings.set_gtk_xft_dpi(dpi * 1024);
+        composition::wait_for_editor_frame(&shown.state.window);
+        sizes.map(|(size, _)| {
+            let widget = shown.widget(&size.to_string());
+            let origin = graphene::Point::new(0., edge(&widget));
+            let at = widget.compute_point(&shown.state.fixed, &origin);
+            rows(&shown.ink_at(at.unwrap(), WIDTH, 112), WIDTH)
+        })
+    });
+    settings.set_gtk_xft_dpi(before);
+    for got in got {
+        assert!(
+            sizes.iter().zip(got).all(|(want, got)| near(got, want.1)),
+            "{got:?}"
+        );
+    }
 }
 
 /// The system's text size changes the theme's font and not a hint with a size of its own.

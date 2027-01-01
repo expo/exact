@@ -38,7 +38,13 @@ fn seeded_a_painted_hint_has_its_size_on_the_baseline_of_the_text() {
         control: false,
         reserved: false,
     };
-    for (size, padding, height) in [(16, 6, 48), (22, 6, 48), (16, 6, 31)] {
+    // The last border, as white as the field, cuts the largest hint.
+    for (size, padding, border, height) in [
+        (16, 6, 0, 48),
+        (22, 6, 0, 48),
+        (16, 6, 0, 31),
+        (16, 2, 4, 32),
+    ] {
         let fields: String = [0, 12, 16, 20, 28]
             .iter()
             .map(|hint| {
@@ -46,7 +52,7 @@ fn seeded_a_painted_hint_has_its_size_on_the_baseline_of_the_text() {
                     0 => String::new(),
                     hint => format!("            font-size={hint}\n"),
                 };
-                format!("        input value=note input=edit placeholder=\"HH\" aria-label=\"Note\" width=200 height={} padding=\"{padding}px 8px\" font-size={size} color=\"#000000\" background-color=\"#ffffff\":\n          ::placeholder:\n            color=\"#ff0000\"\n{hint}", height - 2 * padding)
+                format!("        input value=note input=edit placeholder=\"HH\" aria-label=\"Note\" width=200 height={} padding=\"{padding}px 8px\" border-width={border} border-style=\"solid\" border-color=\"#ffffff\" font-size={size} color=\"#000000\" background-color=\"#ffffff\":\n          ::placeholder:\n            color=\"#ff0000\"\n{hint}", height - 2 * (padding + border))
             })
             .collect();
         std::fs::write(&path, format!("component App:\n  state note = \"\"\n  action edit(next: string):\n    note = next\n  view:\n    column width=\"100%\" height=\"100%\" background-color=\"#ffffff\":\n      column:\n{fields}")).unwrap();
@@ -76,6 +82,7 @@ fn seeded_a_painted_hint_has_its_size_on_the_baseline_of_the_text() {
             let case = format!("{size}px text, hint {i}: {empty:?} {filled:?}");
             let (hint, text) = (empty[0].expect(&case), filled[1].expect(&case));
             assert_eq!(hint[1], text[1], "{case}");
+            assert!(hint[0] >= border, "{case}");
             assert_eq!(filled[0], None, "{case}");
             assert_eq!(cleared, empty, "{case}");
             tops.push((hint[0], empty[2]));
