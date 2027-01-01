@@ -1168,7 +1168,7 @@ fn only_a_word_edit_can_update_the_open_page() {
             fs::write(&path, text).unwrap();
         }
         let old = server.state.active.lock().unwrap().revision.clone();
-        let outcome = server.refresh_inputs(Some(&BTreeSet::from([path])));
+        let outcome = server.publish(false, Some(&path), || false);
         let version = request(
             &server,
             "GET",
@@ -1193,4 +1193,212 @@ fn only_a_word_edit_can_update_the_open_page() {
         assert_eq!(result.passed, pass, "{}", result.summary);
         assert_eq!(version, result.revision);
     }
+}
+
+/// A page keeps its state through a save of a view that it has not loaded (LLP 1243.001 D6).
+#[test]
+fn a_saved_view_reaches_the_open_pages_without_a_reload() {
+    let dir = tempfile::tempdir().unwrap();
+    let app = dir.path().join("app");
+    fs::create_dir(&app).unwrap();
+    fs::write(
+        app.join("app.json"),
+        r#"{"app":{"id":"test.views","name":"Views"},"web_routes":{"client_shell":true}}"#,
+    )
+    .unwrap();
+    let (mut routes, mut views) = (String::new(), String::new());
+    for page in 1..8 {
+        routes += &format!("  page{page} \"/page{page}\" render=client\n");
+        views += &format!("      if top(nav).name == \"page{page}\":\n        column:\n");
+        for row in 0..12 {
+            views += &format!("          text `Page {page} row {row} ${{n + {row}}}`\n");
+        }
+    }
+    let source = format!(
+        "routes nav:\n  home \"/\" render=client\n{routes}\ncomponent App:\n  state n = 0\n  action visit(url: string):\n    nav = push(nav, url)\n  view:\n    main navigationKey=top(nav).id.toString() navigate=visit:\n      text `Total ${{n}}`\n{views}"
+    );
+    let save = |text: &str| fs::write(app.join("app.contract"), text).unwrap();
+    save(&source);
+    let mut server = DevServer::bind(app.clone(), Some(0), false, false).unwrap();
+    let ask = |server: &DevServer, revision: &str| {
+        let (status, _, body) =
+            request(server, "GET", &format!("/__exact_dev/views?{revision}"), "");
+        (status == 200).then(|| serde_json::from_str::<serde_json::Value>(&body).unwrap())
+    };
+    let first = server.rebuild();
+    assert!(first.passed, "{}", first.summary);
+    let shown = ask(&server, &first.revision).unwrap();
+
+    // Text, and an element that renumbers every later view.
+    let edited = source.replace("Page 3 row 1 ", "Page 3 edited ");
+    let added = edited.replace(
+        "          text `Page 3 row 2 ",
+        "          text \"Added\"\n          text `Page 3 row 2 ",
+    );
+    for text in [&edited, &added] {
+        save(text);
+        let next = server.refresh();
+        let answer = ask(&server, &first.revision).expect("the page takes the view");
+        assert_eq!(answer["revision"], next.revision.as_str());
+        assert_ne!(answer["paths"]["page3"], shown["paths"]["page3"]);
+        assert_eq!(answer["paths"]["page2"], shown["paths"]["page2"]);
+    }
+
+    // A start serves the last run's site before it has built, and learns the views from the build.
+    let mut active = ActiveState::default();
+    {
+        let shown = server.state.active.lock().unwrap();
+        active.revision.clone_from(&shown.revision);
+        active.retained.clone_from(&shown.retained);
+    }
+    let started = active.revision.clone();
+    *server.state.active.lock().unwrap() = Arc::new(active);
+    assert_eq!(server.refresh().revision, started);
+    save(&edited);
+    server.refresh();
+    assert!(ask(&server, &started).is_some());
+
+    save(&added.replace("Total ", "Sum "));
+    let shared = server.refresh();
+    assert_eq!(ask(&server, &first.revision), None);
+    let forced = server.rebuild();
+    assert_eq!(ask(&server, &shared.revision), None);
+
+    save("component App:");
+    assert!(!server.refresh().passed);
+    assert_eq!(ask(&server, &forced.revision), None);
+    save(&source);
+    assert!(server.refresh().passed);
+    assert_eq!(ask(&server, &forced.revision), None);
+}
+
+/// Seeds: without the check just before publication, `held` sees a new revision. With the
+/// translation of an unpublished build, the page keeps the word that was removed.
+#[test]
+fn seeded_a_newer_save_keeps_the_published_site() {
+    let app = tempfile::tempdir().unwrap();
+    let root = app.path().canonicalize().unwrap();
+    let write = |path: &str, text: &str| fs::write(root.join(path), text).unwrap();
+    write(
+        "app.json",
+        r#"{"app":{"id":"com.example.words","name":"Words"}}"#,
+    );
+    let source = include_str!("../../../../apps/web-fixture/texts/app.contract");
+    let titled = |title: &str| format!("{source}      text \"{title}\"\n");
+    write("app.contract", &titled("Zero"));
+    fs::create_dir(root.join("strings")).unwrap();
+    write("strings/en.json", r#"{"count":"{n} items","add":"Add"}"#);
+    write("strings/de.json", r#"{"count":"{n} Dinge","add":"Mehr"}"#);
+    let mut inputs = InputWatch::new(&root);
+    let mut server = DevServer::bind(root.clone(), Some(0), false, false).unwrap();
+    assert!(server.refresh().passed);
+
+    // Save `first`, and `then` while its build runs. Returns the page and what an open page hears.
+    let mut save = |first: (&str, &str), then: Option<(&str, &str)>| {
+        let old = request(&server, "GET", "/__exact_dev/version?", "").2;
+        write(first.0, first.1);
+        let mut then = then;
+        let mut published = Vec::new();
+        inputs.rebuild(false, |inputs| {
+            let changed = inputs.changed().unwrap().clone();
+            let only = changed.first().filter(|_| changed.len() == 1).cloned();
+            let newer = then.take();
+            let held = newer.is_some();
+            let built = server.publish(false, only.as_deref(), || {
+                if let Some((path, text)) = newer {
+                    write(path, text);
+                }
+                inputs.superseded()
+            });
+            assert_eq!(built.superseded, held, "{}", built.summary);
+            let now = request(&server, "GET", "/__exact_dev/version?", "").2;
+            assert_eq!(now == old, held);
+            if !held {
+                published.push(built.passed);
+            }
+            super::super::report_build(inputs, built);
+        });
+        assert_eq!(published.len(), 1);
+        let heard = request(
+            &server,
+            "GET",
+            &format!("/__exact_dev/version?{old}&texts"),
+            "",
+        );
+        let (status, _, page) = request(&server, "GET", "/", "");
+        assert_eq!(status == 200, published[0]);
+        (page, heard.2.contains(" de"))
+    };
+
+    let (page, _) = save(
+        ("app.contract", &titled("First")),
+        Some(("app.contract", &titled("Second"))),
+    );
+    assert!(page.contains("Second") && !page.contains("First"));
+    // Good, then broken: the error is shown. Broken, then good: it is not.
+    let (page, _) = save(
+        ("app.contract", &titled("Third")),
+        Some(("app.contract", "component App:\n  view:\n    nonsense\n")),
+    );
+    assert!(page.contains("nonsense"), "{page}");
+    let (page, _) = save(("app.contract", &titled("Fourth")), None);
+    assert!(page.contains("Fourth"));
+    let (page, _) = save(
+        ("app.contract", "component App:\n  view:\n    nonsense\n"),
+        Some(("app.contract", &titled("Fifth"))),
+    );
+    assert!(page.contains("Fifth"));
+
+    let word = |server: &DevServer| request(server, "GET", "/exact-texts/de.json", "").2;
+    // The first edit takes a whole build, because a word is gone. The second changes one word of
+    // that build, which no page has.
+    let (_, in_place) = save(
+        ("strings/de.json", r#"{"count":"{n} Dinge"}"#),
+        Some(("strings/de.json", r#"{"count":"{n} Sachen"}"#)),
+    );
+    assert!(!in_place);
+    // From the published site, one word is an update in place again.
+    let (page, in_place) = save(("strings/de.json", r#"{"count":"{n} Stück"}"#), None);
+    assert!(in_place && page.contains("Fifth"));
+    let words = word(&server);
+    assert!(
+        words.contains("Stück") && !words.contains("Mehr"),
+        "{words}"
+    );
+}
+
+/// Seed: if the build after a requested one counts as requested too, its site is published.
+#[test]
+fn seeded_a_save_during_a_requested_build_is_a_save() {
+    let app = tempfile::tempdir().unwrap();
+    let root = app.path().canonicalize().unwrap();
+    let write = |path: &str, text: &str| fs::write(root.join(path), text).unwrap();
+    write("app.json", r#"{"app":{"id":"com.example.r","name":"R"}}"#);
+    let save = |title: &str| {
+        let text = format!("component App:\n  view:\n    text \"{title}\"\n");
+        write("app.contract", &text);
+    };
+    save("Zero");
+    let mut inputs = InputWatch::new(&root);
+    let mut server = DevServer::bind(root.clone(), Some(0), false, false).unwrap();
+    let first = server.refresh();
+    assert!(first.passed, "{}", first.summary);
+    let mut revisions = vec![first.revision];
+    let mut superseded = Vec::new();
+    inputs.rebuild(true, |inputs| {
+        if superseded.len() == 1 {
+            save("Second");
+        }
+        let built = server.refresh_inputs(inputs);
+        if superseded.is_empty() {
+            save("First");
+        }
+        superseded.push(built.superseded);
+        revisions.push(built.revision.clone());
+        super::super::report_build(inputs, built);
+    });
+    assert_eq!(superseded, [false, true, false]);
+    assert_ne!(revisions[0], revisions[1], "`r` reloads every page");
+    assert_eq!(revisions[1], revisions[2]);
+    assert_ne!(revisions[2], revisions[3]);
 }

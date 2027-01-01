@@ -132,7 +132,7 @@ extension SessionView {
     var transitions = MacTransitions(self, snapshot, revision)
     var focusTopologyChanged =
       whole || !removed.isEmpty || macTabRanksChanged(revision, snapshot)
-      || macListStopsChanged(revision, snapshot)
+      || macListStopsChanged(revision, snapshot) || macChoiceChanged(revision, snapshot)
     var inertRoots = [UInt32]()
     var accessibilityRoots = [UInt32]()
     var reorderedParents = [UInt32]()
@@ -1494,3 +1494,5 @@ private func hasHoverLook<T>(_: T, _: UInt32) -> Bool { false }
 {
   TextLineInk(scene, id)
 }
+
+private func macChoiceChanged<T>(_: T, _: Snapshot) -> Bool { false }
