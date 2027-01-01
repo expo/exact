@@ -1046,11 +1046,12 @@ Pass `betterAuth` to `convexAccount`, and add `net.fetch https://happy-animal-12
 
 - **`refresh` returns `null` only when the session has ended.** If it throws, for example without a network, the package tries again after one second and then after longer pauses of up to 30 seconds. Nobody is signed out.
 - **The first argument calls a mutation of the deployment** before anyone is signed in, for a server whose sign-in is a Convex function.
-- **On the web, use the browser's `fetch`** in place of `exact:http`, and `await reply.json()` for its body. The server must allow your page's origin.
+- **On the web, use the browser's `fetch`** in place of `exact:http`, and `await reply.json()` for its body. The server must allow your page's origin. If it sets a cookie, [leave the session there](#keep-the-convex-sign-in-in-a-cookie).
+- **`signOut` can get a token whose exchange still runs,** when the person signs out during `resume`. End the whole session of that token.
 
 ### Keep the Convex sign-in on the web
 
-By default, reloading the page ends the sign-in. To keep it, add an import to [the sign-in example](#sign-in-to-convex) and pass a store to its client. Choose a name that no other app on this origin uses.
+By default, reloading the page ends the sign-in. If your auth server sets an `HttpOnly` cookie, [keep the sign-in in that cookie](#keep-the-convex-sign-in-in-a-cookie), which no script can read. For a server that only returns tokens, such as the functions of Convex Auth above, use this store. Add an import to [the sign-in example](#sign-in-to-convex) and pass a store to its client. Choose a name that no other app on this origin uses.
 
 ```ts
 import { keptInStorage } from "@exact/convex/storage"
@@ -1058,14 +1059,73 @@ import { keptInStorage } from "@exact/convex/storage"
 const client = convexAccount(import.meta.env.CONVEX_URL, convexAuth(api.auth), keptInStorage("messages"))
 ```
 
-Any script on the page can read the refresh token in `localStorage`. An app that needs more protection should keep its session on its own server.
+Any script on the page can read the refresh token in `localStorage`.
 
 - **Keep `account()` and `resume()` in the root component.** After a reload or a navigation reset, `resume` exchanges the saved token for a new one. Without a network it waits.
 - **Tabs share one sign-in.** Signing in or out in one tab changes the account in the others. A new sign-in ends the one before it as soon as it starts. If it fails or gets no answer, every tab stays signed out.
-- **Signing out while `resume` still waits removes the token from the browser.** The server is not told, and its session ends when it expires.
+- **Signing out while `resume` still waits** removes the token and ends the session on the server. Without an answer for 3 seconds, the session ends when it expires.
 - **Publish over HTTPS.** On HTTPS and localhost, [Web Locks](https://developer.mozilla.org/en-US/docs/Web/API/Web_Locks_API) let one tab at a time exchange the token. A reload can lose the reply, so the server must accept the old token until the next one is used, as Convex Auth 2.1 does.
 - **If the browser blocks storage**, the sign-in lasts only on this page. If it refuses to remove the token, `failed(left)` lets the app warn the person.
 - **Use `keptInStorage` only on the web, in a session actor.** Name the functions of `app.ts` in `dataActor`, as the example does. Native builds and `exact test` refuse it. Test the page with `exact test web`.
+
+### Keep the Convex sign-in in a cookie
+
+`keptInCookie` leaves the session in an `HttpOnly` cookie of your auth server. The page asks that server for a Convex token at each start and before the token expires. This example uses the HTTP routes of the [Better Auth component](https://www.convex.dev/components/better-auth) on a server at `auth.example.com`, for a page at `app.example.com`. Put this file beside the `app.ts` of [the sign-in example](#sign-in-to-convex).
+
+```ts cookie-auth.ts
+import type { CookieServer } from "@exact/convex/storage"
+
+const server = "https://auth.example.com/api/auth"
+
+async function ask(path: string, init: RequestInit, body?: object) {
+  const reply = await fetch(`${server}/${path}`, body ? {
+    ...init,
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify(body),
+  } : init)
+  if (reply.status === 401) return null
+  if (!reply.ok) throw Error(`Status ${reply.status}`)
+  return reply.json()
+}
+
+async function refresh(init: RequestInit) {
+  const answer = await ask("convex/token", init)
+  if (!answer) return null
+  const accessToken = String(answer.token)
+  const claims = accessToken.split(".")[1].replace(/-/g, "+").replace(/_/g, "/")
+  return { accessToken, id: String(JSON.parse(atob(claims)).sessionId) }
+}
+
+export const cookieAuth: CookieServer<[email: string, password: string]> = {
+  async signIn(init, email, password) {
+    const answer = await ask("sign-in/email", init, { email, password })
+    return (answer && await refresh(init)) ?? { refused: "INVALID_CREDENTIALS" }
+  },
+  refresh,
+  signOut: (init) => ask("sign-out", init, {}),
+}
+```
+
+In `app.ts`, add these imports, remove `convexAuth` from the first import, and create the client like this. `app.contract` stays as it is.
+
+```ts
+import { keptInCookie } from "@exact/convex/storage"
+import { cookieAuth } from "./cookie-auth"
+
+const client = convexAccount(import.meta.env.CONVEX_URL, keptInCookie("messages", cookieAuth))
+```
+
+- **Serve the page and the auth server from the same site over HTTPS,** such as `app.example.com` and `auth.example.com`, or send `/api/auth` of the page's own origin to the auth server. Browsers can block the cookie of another site, such as `convex.site`. Set the cookie with `HttpOnly`, `Secure` and `SameSite=Lax`.
+- **On another origin, the auth server must allow the page by name.** It answers with `Access-Control-Allow-Origin: https://app.example.com` and `Access-Control-Allow-Credentials: true`, and allows the `content-type` header. For Better Auth, also add the page to `trustedOrigins`. If `app.json` lists origins under [`host.web.csp.connect-src`](../../@main/contract/reference/APP-JSON.md#add-tags-to-every-page), add the auth server there.
+- **Pass `init` to every `fetch`.** It sends the cookie and stops the request when the sign-in ends. Otherwise a late reply could remove the cookie of the next person.
+- **`id` names the session.** It must stay the same when the server replaces the cookie, and must not be a token, because `localStorage` keeps it to tell the other tabs who is signed in.
+- **Return `null` from `refresh` only when nobody is signed in.** If it throws, the package asks again after one second, and then after longer pauses of up to 30 seconds.
+- **Keep `account()` and `resume()` in the root component.** `resume` asks the server at each start, also on a first visit.
+- **Tabs share one sign-in, and one at a time asks for its next token.** Signing out in one tab closes the connection in the others. Before a sign-out, the tab asks the server whose cookie it is. If somebody else has signed in since, their session stays and the tab shows their account.
+- **If a sign-out gets no answer,** `failed(left)` lets the app warn the person, because only the server can remove the cookie. The next start of the page finishes the sign-out before it shows an account.
+- **Scripts on the page cannot read the cookie,** but they can still send requests with it while the page is open.
+- **Use `keptInCookie` only on the web, in a session actor,** as with `keptInStorage`.
 
 ### Read a reply as it arrives
 
