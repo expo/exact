@@ -372,6 +372,7 @@ pub fn ios_needs(plan: &exact_plan::Plan) -> std::collections::BTreeSet<String> 
         .chain(routes)
         .chain(exact_core_plan::confirms_leave(plan).then(|| CONFIRM_LEAVE.into()))
         .chain(selection::glass_availability(plan).then(|| GLASS_AVAILABILITY.to_owned()))
+        .chain(selection::menu_pictures(plan).then(|| MENU_PICTURES.into()))
         .chain(screen)
         .chain(controls)
         .chain(
@@ -431,6 +432,7 @@ pub fn font_table(table: &[u8]) -> String {
     format!("file:font-stacks.json#{:x}", Sha256::digest(table))
 }
 
+const MENU_PICTURES: &str = "host.ios.v1.menu_pictures";
 const SHARE_TEMPLATE: &str = "host.ios.v1.share_template";
 const SHARE_FILES: &str = "host.ios.v1.share_files";
 const SHOW_FILE: &str = "host.ios.v1.show_file";
@@ -582,6 +584,11 @@ pub fn check_ios_update(
                 .is_some_and(|file| file.starts_with(prefix))
         })
     };
+    if needs.contains(MENU_PICTURES) && !listed.contains(MENU_PICTURES) {
+        return Err(format!(
+            "The update uses bundled menu pictures. Ship a binary with the menu picture reader. {COPY}"
+        ));
+    }
     if needs.contains(SHARE_TEMPLATE) && !listed.contains(SHARE_TEMPLATE) {
         return Err(format!(
             "The update uses a share `template`. Ship a binary with the template renderer. {COPY}"
@@ -940,9 +947,11 @@ pub(super) struct AccountArchive<'a> {
     pub accessibility_actions: bool,
     pub access_focus: bool,
     pub focus_pairs: bool,
+    pub control_events: bool,
     pub access_disabled: bool,
     pub link_moves: bool,
     pub drag_results: bool,
+    pub choice_keys: bool,
     pub press_detail: bool,
     pub hover_pointer: bool,
     pub pointer_events: bool,
@@ -1006,6 +1015,7 @@ fn archive_variant(
         (account.is_some_and(|a| a.link_moves), "-link-moves"),
         (account.is_some_and(|a| a.drag_results), "-drag-results"),
         (account.is_some_and(|a| a.press_detail), "-press-detail"),
+        (account.is_some_and(|a| a.choice_keys), "-choices"),
         (account.is_some_and(|a| a.hover_pointer), "-hover-pointer"),
         (account.is_some_and(|a| a.pointer_events), "-pointer"),
         (account.is_some_and(|a| a.pointer_samples), "-samples"),
@@ -1014,6 +1024,7 @@ fn archive_variant(
         (account.is_some_and(|a| a.pointer_titles), "-titles"),
         (account.is_some_and(|a| a.access_focus), "-access-focus"),
         (account.is_some_and(|a| a.focus_pairs), "-focus-pairs"),
+        (account.is_some_and(|a| a.control_events), "-control-events"),
         (account.is_some_and(|a| a.list_rotors), "-list-rotors"),
         (account.is_some_and(|a| a.combobox), "-combobox"),
         (account.is_some_and(|a| a.glass_unions), "-glass-unions"),
@@ -1199,10 +1210,12 @@ fn archive_variant(
             (account.accessibility_actions, "exact_accessibility_actions"),
             (account.access_focus, "exact_access_focus"),
             (account.focus_pairs, "exact_focus_pairs"),
+            (account.control_events, "exact_control_events"),
             (account.access_disabled, "exact_access_disabled"),
             (account.link_moves, "exact_link_drags"),
             (account.drag_results, "exact_drag_results"),
             (account.press_detail, "exact_press_detail"),
+            (account.choice_keys, "exact_choice_keys"),
             (account.hover_pointer, "exact_hover_pointer"),
             (account.pointer_events, "exact_pointer_events"),
             (account.pointer_samples, "exact_pointer_samples"),

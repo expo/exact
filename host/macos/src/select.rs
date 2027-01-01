@@ -293,6 +293,7 @@ selection_flags! {
         mac_sidebar_content: true derived(base.tab_sidebar && exact_core_link::plan_uses_sidebar_content(plan)),
         mac_table: false,
         mac_save: false,
+        mac_presenter_title: true,
         mac_meter: true from plan.nodes.iter().any(|node|
             node.node_type == NodeType::View as u8 && can_have_role(plan, &node, "meter")),
         mac_combobox: false [hint] from mac_combobox(plan),
@@ -305,6 +306,9 @@ selection_flags! {
         mac_type_select: false [hint] from selection::native_property(plan, &[PropId::TypeSelect]),
         mac_alert_quit: true [hint] from exact_core_plan::alert_quit(plan),
         mac_first_click: true [hint] from exact_core_plan::accepts_first_click(plan),
+        access_disabled: true [hint] derived(base.archive_plan.choice_keys
+            && selection::native_property(plan, &[PropId::AccessibilityDisabled])),
+        choice_keys: true [hint] from selection::choice_keys(plan),
         mac_key_groups: true [hint] from selection::key_groups(plan),
         mac_swipes: false derived(base.swipes),
         font_smoothing: true [shown] from has_style(plan, StyleId::FontSmoothing),
@@ -497,11 +501,12 @@ selection_flags! {
             || selection::native_property(plan, &[PropId::Popover])),
         native_hints: true,
         native_events: true,
-        scene_admission: true [hint] => "macosHasSceneAdmission" from selection::native(plan, "Head")
+        document_head: true from selection::native(plan, "Head"),
+        scene_admission: true [hint] => "macosHasSceneAdmission" derived(base.document_head
             || selection::landmarks(plan)
             || selection::colour_scopes(plan)
             || has_style(plan, StyleId::FontSmoothing)
-            || exact_core_link::plan_uses_set_scheme(plan),
+            || exact_core_link::plan_uses_set_scheme(plan)),
         caret_color: true derived(base.field && has_style(plan, StyleId::CaretColor)),
         appearance: true from selection::appearance(plan),
         visual_effects: true [hint] => "macosHasVisualEffects" from selection::visual_effects(plan),
@@ -652,6 +657,7 @@ selection_flags! {
         search_menu: true,
         menu_submenus: true => "macMenuSubmenus" from menu_popovers(plan, menus::Placement::Bar),
         page_menus: true from menu_popovers(plan, menus::Placement::Page),
+        menu_pictures: true from selection::menu_pictures(plan),
         menu_palettes: true from role_inside(plan, "menuitemradio", "group"),
         menu_groups: true => "macMenuGroups" derived(menu_groups(plan, base.page_menus)),
         menu_alternates: true => "macMenuAlternates",
@@ -1262,6 +1268,12 @@ pub(crate) fn select_with_modules(
 
     s.captured =
         CapturedInputs::for_plan(plan, s.clock || s.dialog_commands, s.scroll, false, shown);
+    s.archive_plan.mac_presenter_title = !matches!(session, Session::Origin | Session::Account)
+        && s.nav_chrome
+        && s.native_hints
+        && s.clear_bars
+        && s.document_head
+        && crate::links_optional::route_toolbars(&s);
     let piece = match s.captured {
         Some(c) if c.clock || s.scroll || needs.input || s.dialog_commands => "inputs",
         Some(_) => "shown",
