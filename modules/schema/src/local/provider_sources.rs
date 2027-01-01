@@ -127,8 +127,9 @@ fn provider_files(
             Target::Linux | Target::Windows if name == "lib.rs" => true,
             Target::Linux | Target::Windows => {
                 return Err(format!(
-                    "{}: a provider written in Rust is one lib.rs, found {name:?}",
-                    dir.display()
+                    "Found {name:?} in {}. Put the compiled provider in {} or share app.rs at the module root.",
+                    dir.display(),
+                    dir.join("app.rs").display()
                 ));
             }
             Target::Tvos => false,
@@ -324,16 +325,12 @@ pub(super) fn add_sources(
                     if slug == "window-capture" && schema.streams.iter().any(|s| s.name == "windowCapture") {
                         return format!("The installed windowCapture stream needs macOS or Windows. Add a provider in modules/window-capture/{}/ or remove the stream on this host.", target.as_str());
                     }
-                    let file = match target {
-                        Target::Linux | Target::Windows => "lib.rs",
-                        _ => "",
+                    let host = target.as_str();
+                    let mut reason = if matches!(target, Target::Linux | Target::Windows) {
+                        format!("{} needs a {host} implementation. Put compiled code in modules/{slug}/{host}/app.rs or share modules/{slug}/app.rs across hosts", schema.package_id)
+                    } else {
+                        format!("{} needs a {host} implementation under modules/{slug}/{host}/", schema.package_id)
                     };
-                    let mut reason = format!(
-                        "{} needs a {} implementation under modules/{slug}/{}/{file}",
-                        schema.package_id,
-                        target.as_str(),
-                        target.as_str()
-                    );
                     if slug == "fit-actions" && schema.views.iter().any(|view| view.name == "fit-actions") {
                         reason += ". The installed row works on iOS and macOS. Use ordinary buttons with fixed titles here.";
                     }
