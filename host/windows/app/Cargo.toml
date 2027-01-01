@@ -104,6 +104,7 @@ test = false
 
 [features]
 custom-sidebar = ["exact-windows/custom-sidebar"]
+pull-refresh = ["standard", "exact-windows/pull-refresh", "exact-windows-api/pull-refresh"]
 share = ["standard", "exact-windows/share", "exact-windows-api/share"]
 queries = ["modules", "dep:exact-linux", "exact-linux/linked-queries"]
 query-files = ["queries", "exact-engine-carrier/files"]
@@ -153,7 +154,7 @@ streams = ["script", "streams-only"]
 sockets = ["script", "sockets-only"]
 # Play bundled and network video (LLP 1042).
 video = ["sockets", "exact-windows-api/video", "exact-windows/video-feed"]
-standard = ["exact-windows/dialog-blur", "exact-windows-api/preview", "exact-windows/artwork", "exact-windows/controls", "exact-windows/field-decorations", "exact-windows/field-markdown", "exact-windows/hints", "exact-windows/list-seek", "exact-windows/outside", "exact-windows/place", "exact-windows/pull-refresh", "exact-windows/pointers", "exact-windows/motion", "exact-windows/storage", "exact-windows/tray", "dep:exact-core-plan", "dep:exact-plan-observe", "dep:serde_json", "dep:sha2"]
+standard = ["exact-windows/dialog-blur", "exact-windows-api/preview", "exact-windows/artwork", "exact-windows/controls", "exact-windows/field-decorations", "exact-windows/field-markdown", "exact-windows/hints", "exact-windows/list-seek", "exact-windows/outside", "exact-windows/place", "exact-windows/pointers", "exact-windows/motion", "exact-windows/storage", "exact-windows/tray", "dep:exact-core-plan", "dep:exact-plan-observe", "dep:serde_json", "dep:sha2"]
 
 [dependencies]
 exact-engine-carrier = { path = "../../../engine/carrier", optional = true }

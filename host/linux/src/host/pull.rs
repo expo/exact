@@ -26,8 +26,9 @@ struct Pull {
     at: Option<Instant>,
 }
 
+/// The refresh indicators borrowed by a paint view.
 #[derive(Default)]
-pub(crate) struct Pulls {
+pub struct Pulls {
     pull: Option<Pull>,
     /// The scrollers whose `refreshing` is true.
     busy: Vec<u32>,

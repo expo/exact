@@ -34,16 +34,6 @@ impl Control {
     }
 }
 
-impl Control {
-    /// Where the content of a box at `left` starts. Leftward content starts at its right end.
-    pub fn content_left(&self, left: i32) -> i32 {
-        match &self.port {
-            Some(port) if port.leftward => left - (port.extent.0 - self.rect.w).max(0),
-            _ => left,
-        }
-    }
-}
-
 pub(super) struct Control {
     pub palette: paint::Palette,
     pub around: Option<Box<Around>>,
@@ -1238,15 +1228,16 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
                 }
                 continue;
             }
+            let enabled = |t: Target| {
+                let node = surface.view.snapshot.item(t.node)?.node;
+                (live(t) && node.flags & flag::DISABLED == 0).then_some(node)
+            };
             let shown = |t: Target| {
-                let n = surface.view.snapshot.item(t.node)?.node;
-                if !live(t)
-                    || n.flags & flag::DISABLED != 0
-                    || !surface.presented?.controls.iter().any(|c| c.node == t.node)
-                {
+                let node = enabled(t)?;
+                if !surface.presented?.controls.iter().any(|c| c.node == t.node) {
                     return None;
                 }
-                Kind::of(n.kind)
+                Kind::of(node.kind)
             };
             #[cfg(feature = "commands")]
             if let Action::Files(job) = action {
@@ -1438,7 +1429,7 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
                 #[cfg(all(feature = "canvas-trial", exact_canvas_draw))]
                 Action::FieldKey(t, ..) if shown(*t) == Some(Kind::Field) => {}
                 #[cfg(feature = "gtk-refresh")]
-                Action::Refresh(t) if live(*t) => {}
+                Action::Refresh(t) if enabled(*t).is_some() => {}
                 Action::RefreshField(t) if live(*t) => {
                     changed = true;
                     continue;

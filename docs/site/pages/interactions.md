@@ -1685,9 +1685,10 @@ On Android the pull starts with one finger, when the list and any scroller insid
 
 On Windows and Linux:
 
-- A pull of 128 pixels or more refreshes when the finger lifts. The indicator follows at half that distance. A mouse wheel that turns at the top does not refresh.
-- F5 refreshes too. It asks the innermost `list` or `scroll` with `refresh` around the focus or, when nothing has the focus, the first one in view. An `aria-keyshortcuts="F5"` of your own comes first, and so does a `keydown` action that calls `preventDefault()`.
+- Pull down at least 128 layout pixels and release to refresh. On a Windows touchpad, a pause of 120 milliseconds ends the pull. The indicator follows at half the distance. A mouse wheel that turns at the top does not refresh.
+- F5 refreshes too. It asks the innermost `list` or `scroll` with `refresh` around the focus or, when nothing has the focus, the first one in view that can refresh. F5 skips disabled scrollers. A button with `aria-keyshortcuts="F5"` takes the key first, and a `keydown` action can cancel the refresh with `preventDefault()`.
 - While `refreshing` is `true`, the indicator stays and another pull or F5 does nothing.
+- On Windows the build compiles a program for the app. [Install the Windows build tools](platforms/windows.md#install-the-tools).
 - On Linux the app needs a presenter with the [`gtk-refresh` feature](platforms/linux.md#install-the-tools).
 
 A person with only a mouse cannot pull, so also offer a button such as `button "Refresh" press=reload`.

@@ -387,8 +387,9 @@ impl Scroll {
             .map(|c| c.downgrade())
             .collect();
         let placed = rows.clone();
-        document.connect_get_child_position(move |view, child| {
-            if !child.is::<Layer>() {
+        document.connect_get_child_position(move |view, _child| {
+            #[cfg(feature = "gtk-refresh")]
+            if !_child.is::<Layer>() {
                 return None;
             }
             let shift = placed.shift.get();

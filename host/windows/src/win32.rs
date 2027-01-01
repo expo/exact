@@ -953,14 +953,12 @@ unsafe fn handle(hwnd: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) -> LR
             return result;
         }
     }
-    #[cfg(feature = "pull-refresh")]
+    #[cfg(feature = "shell")]
     if hwnd == (*sender).hwnd {
+        #[cfg(feature = "pull-refresh")]
         if let Some(result) = pull::handle(&*sender, message, wparam, lparam) {
             return result;
         }
-    }
-    #[cfg(feature = "shell")]
-    if hwnd == (*sender).hwnd {
         if let Some(result) = shell::handle(&*sender, message, wparam, lparam) {
             return result;
         }

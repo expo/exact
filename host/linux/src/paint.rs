@@ -487,7 +487,7 @@ pub struct View<'a> {
     pub suggestions: Option<&'a dyn Suggestions>,
     /// The scrollers that show the sign of a refresh.
     #[cfg(feature = "pull-refresh")]
-    pub(crate) pulls: Option<&'a crate::host::pull::Pulls>,
+    pub pulls: Option<&'a crate::host::pull::Pulls>,
     /// The picture the app last gave for each image source.
     pub pictures: &'a HashMap<String, Picture>,
     #[cfg(feature = "artwork")]

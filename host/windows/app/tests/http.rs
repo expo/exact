@@ -7,7 +7,6 @@ mod support;
 #[path = "http/upload.rs"]
 mod upload;
 use exact_js_ibex_compile::{compile_bundle, BundleInput};
-use exact_windows::{Held, Input, Puller};
 use exact_windows_api::{describe, App};
 use exact_windows_app::Standard;
 use std::{
@@ -258,8 +257,10 @@ fn seeded_a_window_or_an_action_that_waits_no_more_ends_the_request() {
     assert!(held.closed());
 }
 
+#[cfg(feature = "pull-refresh")]
 #[test]
 fn a_pull_asks_once_while_its_request_waits() {
+    use exact_windows::{Held, Input, Puller};
     let page = r#"component App:
   mutation entries as shape string
   action reload:

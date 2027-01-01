@@ -73,7 +73,7 @@ impl Page {
     fn finger(&self, heights: &[f64]) -> GestureDrag {
         let mut all = drags(&self.port).into_iter();
         let drag = all.find(|d| d.name().as_deref() == Some("refresh"));
-        let drag = drag.unwrap();
+        let drag = drag.expect("a refresh gesture on the scroller");
         drag.emit_by_name::<()>("drag-begin", &[&50_f64, &50_f64]);
         for y in heights {
             drag.emit_by_name::<()>("drag-update", &[&0_f64, y]);
@@ -128,6 +128,8 @@ fn a_finger_pulls_the_spinner_and_refreshes_once_when_it_lifts() {
             lift(&drag);
             page.asked(1).await;
             assert_eq!(page.sign(), None);
+            lift(&page.finger(&[4., 8., 12., 128.]));
+            page.asked(2).await;
             // Back above the place where the pull began, and sideways.
             lift(&page.finger(&[200., -10., 60.]));
             let aside = page.finger(&[]);
@@ -141,10 +143,21 @@ fn a_finger_pulls_the_spinner_and_refreshes_once_when_it_lifts() {
             // A scroller that is not at its top scrolls.
             page.port.vadjustment().set_value(5.);
             lift(&page.finger(&[200.]));
-            page.asked(1).await;
+            page.asked(2).await;
             page.hand.0.close();
         },
     );
+}
+
+fn touchpad() -> Step {
+    Step {
+        unit: gdk::ScrollUnit::Surface,
+        smooth: true,
+        at: (100., 50.),
+        time: 0,
+        modifiers: gdk::ModifierType::empty(),
+        touchpad: true,
+    }
 }
 
 #[test]
@@ -152,14 +165,7 @@ fn a_finger_pulls_the_spinner_and_refreshes_once_when_it_lifts() {
 fn a_touchpad_refreshes_and_a_wheel_does_not() {
     run("a_touchpad_refreshes_and_a_wheel_does_not", async {
         let page = Page::opened().await;
-        let step = Rc::new(Cell::new(Step {
-            unit: gdk::ScrollUnit::Surface,
-            smooth: true,
-            at: (100., 50.),
-            time: 0,
-            modifiers: gdk::ModifierType::empty(),
-            touchpad: true,
-        }));
+        let step = Rc::new(Cell::new(touchpad()));
         let (read, under) = (step.clone(), page.port.clone());
         let pad = controller(move |_| Some((read.get(), vec![under.clone()])));
         let swipe = |turns: &[f64]| {
@@ -307,6 +313,17 @@ fn a_pull_goes_to_the_innermost_scroller_that_is_at_its_top() {
             assert_eq!(owner(&ports[1]).as_ref(), Some(&outer));
             plain.vadjustment().set_value(20.);
             assert_eq!(owner(&ports[1]), None);
+            // A downward swipe over the inner scroller must not also scroll the outer one.
+            outer.vadjustment().set_value(24.);
+            let inner = ports[0].clone();
+            let pad = controller(move |_| Some((touchpad(), ports_around(inner.upcast_ref()))));
+            pad.emit_by_name::<()>("scroll-begin", &[]);
+            for by in [-60_f64, -68.] {
+                assert!(pad.emit_by_name::<bool>("scroll", &[&0_f64, &by]));
+            }
+            pad.emit_by_name::<()>("scroll-end", &[]);
+            hand.shows("Heard inner").await;
+            assert_eq!(outer.vadjustment().value(), 24.);
             hand.0.close();
         },
     );
@@ -341,6 +358,56 @@ fn a_shortcut_of_the_app_keeps_f5() {
             rest().await;
             hand.shows("Heard own").await;
             hand.0.close();
+        },
+    );
+}
+
+#[test]
+#[ignore = "requires an isolated X11 display with xdotool"]
+fn f5_skips_a_disabled_scroller() {
+    let source = r#"component App
+  state heard = ""
+  state off = true
+  action first
+    heard = "first"
+  action second
+    heard = "second"
+  view
+    column width=390 height=400
+      text `Heard ${heard}`
+      scroll height=120 disabled=off refresh=first
+        text "First"
+      scroll height=120 refresh=second
+        text "Second"
+"#;
+    run_page("f5_skips_a_disabled_scroller", source, async {
+        let hand = Hand::opened("First").await;
+        gtk4::prelude::GtkWindowExt::set_focus(&hand.0, None::<&Widget>);
+        let disabled = port_of(&hand, "First");
+        hand.key("F5").await;
+        hand.shows("Heard second").await;
+        assert!(ready(&disabled).is_none());
+        hand.0.close();
+    });
+}
+
+#[test]
+#[ignore = "requires an isolated X11 display with xdotool"]
+fn a_virtual_list_refreshes_by_pull_and_by_key() {
+    let source = PAGE.replace(
+        "scroll height=200",
+        r#"list virtualized=true listStyle="none" estimated-item-height=30 height=200"#,
+    );
+    run_page(
+        "a_virtual_list_refreshes_by_pull_and_by_key",
+        &source,
+        async {
+            let page = Page::opened().await;
+            lift(&page.finger(&[128.]));
+            page.asked(1).await;
+            page.hand.key("F5").await;
+            page.asked(2).await;
+            page.hand.0.close();
         },
     );
 }

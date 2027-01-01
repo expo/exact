@@ -189,14 +189,16 @@ impl Pull {
         let (begun, at) = (last.clone(), start.clone());
         let pull = Rc::downgrade(self);
         drag.connect_drag_update(move |drag, x, y| {
-            let down = (y - last.replace(y)) as f32;
             let Some(pull) = pull.upgrade() else { return };
-            if pull.travel.get().is_some() {
+            let moving = pull.travel.get().is_some();
+            // GTK measures from the press. The first step includes the distance within the slop.
+            if !moving && y.abs() <= f64::from(TOUCH_SLOP) {
+                return;
+            }
+            let down = (y - last.replace(y)) as f32;
+            if moving {
                 pull.pull(down);
-            } else if down > 0.
-                && y.abs() > x.abs().max(TOUCH_SLOP.into())
-                && pull.begins(start.get())
-            {
+            } else if down > 0. && y.abs() > x.abs() && pull.begins(start.get()) {
                 pull.pull(down);
                 // A button that the finger went down on is not pressed.
                 drag.set_state(gtk4::EventSequenceState::Claimed);
@@ -288,15 +290,16 @@ impl Swipe {
         }
     }
 
-    pub fn turn(&self, ports: &[ScrolledWindow], step: Step, dx: f64, dy: f64) {
+    /// A step spent pulling the spinner cannot also scroll an ancestor.
+    pub fn turn(&self, ports: &[ScrolledWindow], step: Step, dx: f64, dy: f64) -> bool {
         if !step.touchpad || (dx, dy) == (0., 0.) {
-            return;
+            return false;
         }
         let pull = self.pull.borrow().clone().or_else(|| {
             let fresh = self.fresh.replace(false);
             pulled(ports).filter(|_| fresh && dy < 0. && dy.abs() > dx.abs())
         });
-        let Some(pull) = pull else { return };
+        let Some(pull) = pull else { return false };
         let pixels = match step.unit {
             gdk::ScrollUnit::Surface => 1.,
             // An X server counts the turns of a wheel, which GTK makes this long.
@@ -307,6 +310,7 @@ impl Swipe {
         };
         let goes_on = pull.pull((-dy * pixels) as f32);
         self.pull.replace(goes_on.then_some(pull));
+        true
     }
 }
 

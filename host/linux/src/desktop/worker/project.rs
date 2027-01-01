@@ -79,6 +79,14 @@ pub(super) struct Pictures<'a> {
 }
 
 impl Control {
+    /// Where the content of a box at `left` starts. Leftward content starts at its right end.
+    pub fn content_left(&self, left: i32) -> i32 {
+        match &self.port {
+            Some(port) if port.leftward => left - (port.extent.0 - self.rect.w).max(0),
+            _ => left,
+        }
+    }
+
     /// A box that takes a press itself, such as an `option` that the app builds from texts.
     pub fn pressed_box(&self) -> bool {
         self.kind == Kind::Box && self.meta.has_press
@@ -983,6 +991,14 @@ pub(super) fn project<const MOTION: bool>(
                 _ => None,
             }
         };
+        let enabled = resolved
+            && (!host.inert(node) || group && host.nav.holds_modal(scene, companion, node))
+            && flags & flag::DISABLED == 0
+            && (routed || meta.href.as_deref().is_none_or(api::web_link) || meta.has_press);
+        #[cfg(feature = "gtk-refresh")]
+        if let Some(port) = &mut port {
+            port.end.pull.pulls &= enabled;
+        }
         controls.push(Control {
             palette,
             around,
@@ -1068,10 +1084,7 @@ pub(super) fn project<const MOTION: bool>(
             multiline,
             state: authored.state,
             value: authored.value,
-            enabled: resolved
-                && (!host.inert(node) || group && host.nav.holds_modal(scene, companion, node))
-                && flags & flag::DISABLED == 0
-                && (routed || meta.href.as_deref().is_none_or(api::web_link) || meta.has_press),
+            enabled,
             group,
             passive,
             modal: in_dialog,

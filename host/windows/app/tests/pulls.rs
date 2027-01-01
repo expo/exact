@@ -1,5 +1,5 @@
 //! Pull to refresh and F5 in the window that paints itself (LLP 1271.005 D16).
-#![cfg(feature = "standard")]
+#![cfg(feature = "pull-refresh")]
 mod support;
 use exact_windows::{
     pull::{Finger, Report},
@@ -373,6 +373,19 @@ fn a_pull_goes_to_the_innermost_scroller_whose_content_is_at_the_top() {
 }
 
 #[test]
+fn a_virtual_list_refreshes_by_pull_and_by_key() {
+    let source = FEED.replace("HEARS", "refresh=reload").replace(
+        "scroll id",
+        r#"list virtualized=true estimated-item-height=60 listStyle="none" id"#,
+    );
+    let mut page = Page::open(&source);
+    page.finger("feed", 128);
+    assert_eq!(page.state(), at("1", "0"));
+    page.key("F5");
+    assert_eq!(page.state(), at("2", "0"));
+}
+
+#[test]
 fn a_key_that_the_app_hears_is_not_taken() {
     let app = |chord: &str, more: &str| {
         Page::open(
@@ -388,6 +401,20 @@ fn a_key_that_the_app_hears_is_not_taken() {
     let mut page = app("F5", "");
     page.key("F5");
     assert_eq!(page.state(), at("0", "100"));
+    let mut editing =
+        Page::open(&KEYS.replace("press=show", r#"press=inner aria-keyshortcuts="F5""#));
+    editing.click("field");
+    let field = editing.display.forms().active.unwrap().face.field;
+    let key = editing
+        .display
+        .targets()
+        .field_key(field, "F5", Held::default(), false);
+    editing.display.deliver(key, |frame, _| Ok(frame)).unwrap();
+    assert_eq!(
+        editing.text("asked"),
+        "inner",
+        "the shortcut wins while editing"
+    );
     let mut page = app("F6", "");
     page.key("F5");
     assert_eq!(page.state(), at("1", "0"));

@@ -227,9 +227,11 @@ pub(in crate::desktop) fn controller(
     let swipe = refresh::Swipe::watch(&wheel);
     wheel.connect_scroll(move |wheel, dx, dy| {
         if let Some((step, ports)) = read(wheel) {
-            router.borrow_mut().step(&ports, step, dx, dy);
             #[cfg(feature = "gtk-refresh")]
-            swipe.turn(&ports, step, dx, dy);
+            if swipe.turn(&ports, step, dx, dy) {
+                return glib::Propagation::Stop;
+            }
+            router.borrow_mut().step(&ports, step, dx, dy);
         }
         glib::Propagation::Proceed
     });
