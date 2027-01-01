@@ -568,7 +568,8 @@ fn check(c: &Component) -> Result<(), SyntaxError> {
     }) {
         return member(format!("`{}` is an action, and a store takes values. Call it in the component, after the store's action", p.name), p.span);
     }
-    for (member_name, _, span) in crate::members::declared(c) {
+    // The parameters come first. They are private, so nobody writes `desk.` before one.
+    for (member_name, _, span) in crate::members::declared(c).skip(c.props.len()) {
         let called = crate::idioms::is_method(member_name)
             || matches!(
                 member_name,

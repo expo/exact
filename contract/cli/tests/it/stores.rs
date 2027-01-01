@@ -1214,21 +1214,18 @@ fn an_action_with_a_where_is_not_given_to_an_event() {
         (bounded.into(), prop),
         (bounded.into(), provided),
         (both(bounded), partial),
+        (both(open), partial),
     ] {
         let error = app(&to, screen).unwrap_err();
         assert_eq!(error.id, "type-refinement-unproved", "{screen}: {error}");
         assert!(
             error
                 .message
-                .contains("Write an action that tests the value"),
+                .contains("Write an action without the `where` that checks the value"),
             "{error}"
         );
     }
-    for (to, screen) in [
-        (open.into(), reader),
-        (bounded.into(), tested),
-        (both(open), partial),
-    ] {
+    for (to, screen) in [(open.into(), reader), (bounded.into(), tested)] {
         app(&to, screen).unwrap_or_else(|e| panic!("{screen}: {e}"));
     }
 }
@@ -1375,4 +1372,83 @@ fn what_one_store_knows_of_the_platform_stays_with_its_own_reader() {
     );
     assert_eq!(stores, by_hand);
     assert_eq!(by_hand, [[false, true, true], [true, true, true]]);
+}
+
+/// An action whose parameter has a `where` is called with all of its arguments and nothing else.
+#[test]
+fn an_action_with_a_where_is_only_called_whole() {
+    let app = |action: &str, provide: &str, screen: &str| {
+        contract::compile(&format!("store Desk():\n  state name = \"a\"\n  action edit({action}):\n    name = \"b\"\n\ncomponent App:\n  store desk = Desk()\n  provide:\n    desk\n{provide}  view:\n{screen}"))
+    };
+    let (open, bounded) = (
+        "id: string, value: string",
+        "id: string, value: string where !isEmpty",
+    );
+    let pick = "    Pick()\n\ncomponent Pick:\n  inject:\n    pick: action(string)\n  view:\n    button \"x\" press=pick(\"\")\n";
+    let whole = pick
+        .replace("action(string)", "action()")
+        .replace("pick(\"\")", "pick");
+    let reader = "    Reader()\n\ncomponent Reader:\n  inject:\n    desk: Desk\n  provide:\n    pick = desk.edit(\"7\")\n  view:\n";
+    let partial = "    pick = desk.edit(\"7\")\n";
+    for (action, provide, screen) in [
+        (bounded, partial, pick.to_owned()),
+        (bounded, "", format!("{reader}{pick}")),
+        // The bound of a parameter that has its value already is refused in the same way.
+        (
+            "id: string where !isEmpty, value: string",
+            partial,
+            pick.to_owned(),
+        ),
+        // A whole call is held to the bound, as in an event.
+        (
+            bounded,
+            "    pick = desk.edit(\"7\", \"\")\n",
+            whole.clone(),
+        ),
+    ] {
+        let error = app(action, provide, &screen).expect_err(&screen);
+        assert!(
+            error.id.starts_with("type-refinement-"),
+            "{screen}: {error}"
+        );
+        app(open, provide, &screen).unwrap_or_else(|e| panic!("{screen}: {e}"));
+    }
+    app(bounded, "    pick = desk.edit(\"7\", \"b\")\n", &whole).unwrap();
+}
+
+/// A reply can be any value, so no action with a `where` takes it.
+#[test]
+fn an_action_with_a_where_does_not_take_a_reply() {
+    let store = |to: &str, owner: &str| {
+        contract::compile(&format!("source save() -> string:\n  method \"POST\"\n  url \"https://a.example/save\"\n\nstore Desk():\n  state name: string where !isEmpty = \"a\"\n  mutation saved as shape string then accept\n  action accept(value: {to}):\n    if value != \"\":\n      name = value\n  action go:\n    send saved = save()\n\n{owner}"))
+    };
+    let owner =
+        "component App:\n  store desk = Desk()\n  view:\n    button desk.name press=desk.go\n";
+    for owner in [owner, BARE] {
+        let error = store("string where !isEmpty", owner).expect_err(owner);
+        assert_eq!(error.id, "type-refinement-unproved", "{error}");
+        assert_eq!(error.span.line, 7, "{error}");
+        assert!(error.message.contains("without the `where`"), "{error}");
+        store("string", owner).unwrap_or_else(|e| panic!("{owner}: {e}"));
+    }
+}
+
+/// A parameter is private to its store, so its name can be that of a method or a property.
+#[test]
+fn a_parameter_can_have_the_name_of_a_property() {
+    let app = |members: &str| {
+        contract::compile(&format!("store Pager(length: number):\n{members}\ncomponent App:\n  store pages = Pager(7)\n  view:\n    text `${{pages.last}}`\n"))
+    };
+    app("  derive last = length - 1\n").unwrap();
+    let error = app("  derive last = length - 1\n  state find = 0\n").unwrap_err();
+    assert_eq!(error.id, "syntax-store-member", "{error}");
+}
+
+/// The root has no component above it that could provide a store, also when it reads no member.
+#[test]
+fn an_inject_of_the_root_needs_a_store_that_it_does_not_read() {
+    for view in ["text \"x\"", "text desk.name"] {
+        let error = contract::compile(&format!("store Desk():\n  state name = \"a\"\n\ncomponent App:\n  inject:\n    desk: Desk\n  view:\n    {view}\n")).expect_err(view);
+        assert_eq!(error.id, "syntax-store-inject", "{view}: {error}");
+    }
 }

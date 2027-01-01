@@ -21,7 +21,8 @@ pub(super) fn root_defaults(
     ctx: &mut Ctx<'_>,
 ) -> BTreeMap<String, Expr> {
     let mut defaults = BTreeMap::new();
-    if !app_root || root.injects.is_empty() {
+    // A store of which the root reads no member has no inject, and is missing all the same.
+    if !app_root || (root.injects.is_empty() && root.stores.injected.is_empty()) {
         return defaults;
     }
     let typed = matches!(ctx.mode, super::Expansion::Typed);
