@@ -49,6 +49,28 @@ fn an_app_inside_another_page_leaves_that_page() {
     }
 }
 
+/// The page cannot choose between two elements with the `id`, so neither would hear the result.
+#[test]
+fn an_id_names_one_element() {
+    let build = |rows: &str, outside: &str, inside: &str| {
+        let app = app("openURL(url)");
+        let source = format!("component App:\n  state heard = \"\"\n  action pay(url: string):\n    openURL(url, \"pay\", target=\"_self\")\n  action hear(value: string):\n    heard = value\n  view:\n    column:\n      for i in {rows} key=i:\n        column id=\"pay\" change=hear:\n          button \"In\" {inside}\n      button \"Out\" {outside}\n      text heard\n");
+        std::fs::write(app.path().join("app.contract"), source).unwrap();
+        crate::build(&crate::Build {
+            app: app.path().into(),
+            out: app.path().join("out"),
+            development: false,
+            fragment: None,
+        })
+    };
+    let press = "press=pay(\"https://pay.example.com/1\")";
+    let refused = serde_json::to_string(&build("[1, 2]", press, "")).unwrap();
+    assert!(refused.contains("is ambiguous"), "{refused}");
+    for built in [build("[1]", press, ""), build("[1, 2]", "", press)] {
+        assert_eq!(built.exit_code, 0, "{:?}", built.findings);
+    }
+}
+
 #[test]
 fn a_target_is_one_of_two_words() {
     for call in [

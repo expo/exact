@@ -101,6 +101,9 @@ pub(crate) fn lower(
             if plan.facts.route_options.hosted {
                 return Err("An app built with `--embed` or `--fragment` cannot replace the page that holds it. Remove `target` from `openURL`, or show a link to the address.".into());
             }
+            if let Some(Ok(target)) = args.get(1).map(|id| serde_json::from_str::<String>(id)) {
+                crate::focus::validate(plan, handler.map(|site| site.node), &target, "openURL")?;
+            }
             let key = pick(args.len() == 2, key);
             let comma = pick(!key.is_empty(), ",");
             return Ok(format!(
