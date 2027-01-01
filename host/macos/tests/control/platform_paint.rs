@@ -31,6 +31,16 @@ fn check_paint(shaped: bool) {
         text "Grid" background-color=(swap ? "line" : "dot")
         text " and "
         text "dots" background-color="line"
+      text testId="wrapped" font-size=30 color="#000000":
+        text background-color="dot":
+          text "Grid"
+          text " dots" background-color="line"
+      text testId="short" font-size=30 color="#000000":
+        text "I" font-size=60 background-color="dot"
+      text testId="literal" font-size=30 color="#000000":
+        text "Grid" background-color="#ff00ff"
+        text " dots"
+      button "Literal" color="#123456" testId="literalTitle" press=flip
       button "Accent" color="-exact-platform-color(macos controlAccentColor, #ff00ff)" testId="accentTitle" font-size=20 press=flip
       button buttonStyle="plain" flex-direction="column" testId="stack" press=flip:
         text "Title" font-size=20 color="dot"

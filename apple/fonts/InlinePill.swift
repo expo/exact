@@ -44,6 +44,8 @@ final class InlinePill: NSObject {
   }
 #endif
 
+@inline(__always) private func pillFill<T>(_ color: UIColor, _: T) -> CGColor { color.cgColor }
+
 private typealias InlineFragment = (pill: InlinePill, rect: CGRect, rtl: Bool)
 
 /// A break or an ellipsis slices the box. Only its two ends have a side border.
@@ -119,6 +121,6 @@ private typealias InlineFragment = (pill: InlinePill, rect: CGRect, rtl: Bool)
     PillShape(
       rect: rect, left: left ? radius : 0, right: right ? radius : 0, widths: widths,
       colors: part.pill.edges.map(\.cgColor)
-    ).draw(part.pill.color.cgColor, in: context)
+    ).draw(pillFill(part.pill.color, label), in: context)
   }
 }

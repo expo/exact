@@ -75,6 +75,7 @@ final class MacGlyphTextView: SceneBitmapView, MacTextRaster, MacBorderSurface, 
     removeMacTextShadow(self)
     bindMacNumber(self, 0)
     setBoxPaint(nil)
+    setGlyphBackgrounds(self, [])
     textMark = MacGlyphMark()
     clearSelection()
     if wire == nil { (host, ink, inks, cachedGlyphBounds) = (nil, nil, [], nil) }
@@ -280,7 +281,10 @@ final class MacGlyphTextView: SceneBitmapView, MacTextRaster, MacBorderSurface, 
 
   private func glyphEdge(_ session: UnsafeMutableRawPointer) -> CGFloat {
     let full = bounds.width
-    guard selectedRange == nil, textMark.range == nil else { return full }
+    // Highlights cover the character advance, which can extend past the last glyph's ink.
+    guard selectedRange == nil, textMark.range == nil, !hasGlyphBackgrounds(self) else {
+      return full
+    }
     if let cached = cachedGlyphBounds, cached.session == session {
       return cached.end >= full ? full : cached.right
     }
@@ -419,3 +423,5 @@ extension MacGlyphTextView: MacReadingText {
 
 @inline(__always) func syncGlyphBackgrounds<T, S>(_: T, _: SessionView, _: S, _: UInt32) {}
 @inline(__always) private func drawGlyphBackgrounds<T>(_: T, _: CGContext, _: Bool) {}
+@inline(__always) private func hasGlyphBackgrounds<T>(_: T) -> Bool { false }
+@inline(__always) private func setGlyphBackgrounds<T>(_: T, _: [ExglWire.Ink]) {}

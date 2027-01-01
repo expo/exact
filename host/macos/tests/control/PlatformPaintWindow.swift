@@ -87,6 +87,7 @@ extension ExactMacAppDelegate {
           if swap && pixels(words).keys.contains(where: { near($0, teal) }) {
             mismatches.append("old word background")
           }
+          check("wrapped", host.views[id("wrapped")]!, [teal, orange])
           check("stack", face("stack"), [teal, orange])
           check("accent", face("accentTitle"), [rgb(.controlAccentColor)])
           for i in 0..<12 {
@@ -120,15 +121,39 @@ extension ExactMacAppDelegate {
         }
       }
     }
+    let words = host.views[id("words")]!
+    if isMacGlyphTextView(words) {
+      let literal = pixels(host.views[id("literal")]!)
+      if literal.keys.contains(where: { near($0, 0xff00ff) }) {
+        mismatches.append("unrelated colour enabled a literal word fill")
+      }
+      // The selection rectangle includes the advance beyond the ink of the final letter.
+      let short = host.views[id("short")]!
+      short.updateLayer()
+      let image = short.layer!.contents as! CGImage
+      let advance = short.accessibilityFrame(for: NSRange(location: 0, length: 1)).width
+      let painted = CGFloat(image.width) / short.layer!.contentsScale
+      if advance == 0 || painted < advance { mismatches.append("clipped word") }
+
+      // A recycled view can keep the same glyphs. It must drop the old row's highlights.
+      resetRecycledMacGlyphText(words, host.snapshot, id("words"))
+      let reset = pixels(words)
+      if reset[0] == nil || reset.keys.contains(where: { $0 != 0 }) {
+        mismatches.append("retained word paint on reuse")
+      }
+    }
     let box = host.views[id("fill")] as! SceneBoxView
     // AppKit itself can mark the layer dirty. Only the session restores its paint.
     let accent = face("accentTitle")
     let original = accent.titleInk!.light
+    let literal = face("literalTitle")
+    literal.titleInk!.light = 0
     accent.titleInk!.light = 0
     box.paint!.background_light = 0
     NotificationCenter.default.post(name: NSColor.systemColorsDidChangeNotification, object: nil)
     precondition(box.paint!.background_light != 0)
     precondition(accent.titleInk!.light == original && original != 0)
+    if literal.titleInk!.light != 0 { mismatches.append("rebuilt literal caption") }
     host.retireWindow()
     box.paint!.background_light = 0
     NotificationCenter.default.post(name: NSColor.systemColorsDidChangeNotification, object: nil)

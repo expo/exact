@@ -1087,4 +1087,4 @@ final class SceneProgressView: SceneBoxView {
 }
 
 @inline(__always) func platformCaption<T>(_: SessionView, _: Snapshot, _ ink: T?) -> T? { ink }
-@inline(__always) func needsCaptionRefresh<T>(_: T) -> Bool { false }
+@inline(__always) func needsCaptionRefresh<T>(_: T, _: Snapshot) -> Bool { false }

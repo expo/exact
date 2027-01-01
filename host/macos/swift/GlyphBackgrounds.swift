@@ -16,11 +16,19 @@
 ) {
   var ranges: [ExglWire.Ink] = []
   scene.visitGlyphTexts(id) { child, bytes in
-    guard let paint = platformFill(host, scene, child, scene.row(child, .paint)),
-      (paint.background_light | paint.background_dark) & 255 != 0
+    guard let (light, dark) = platformWordBackground(host, scene, child, in: id),
+      (light | dark) & 255 != 0
     else { return }
-    ranges.append(.init(bytes: bytes, light: paint.background_light, dark: paint.background_dark))
+    ranges.add(bytes, light, dark)
   }
+  setGlyphBackgrounds(view, ranges)
+}
+
+@MainActor func hasGlyphBackgrounds(_ view: MacGlyphTextView) -> Bool {
+  GlyphBackgrounds.of(view) != nil
+}
+
+@MainActor func setGlyphBackgrounds(_ view: MacGlyphTextView, _ ranges: [ExglWire.Ink]) {
   guard ranges != (GlyphBackgrounds.of(view)?.ranges ?? []) else { return }
   objc_setAssociatedObject(
     view, GlyphBackgrounds.key, ranges.isEmpty ? nil : GlyphBackgrounds(ranges),

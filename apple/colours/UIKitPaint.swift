@@ -30,6 +30,10 @@
 
 private func scopedPaintTint<T>(_: T, _: UInt32) -> (UInt32, UInt32)? { nil }
 
+@MainActor func pillFill(_ color: UIColor, _ label: UILabel) -> CGColor {
+  color.resolvedColor(with: label.traitCollection).cgColor
+}
+
 @MainActor func applyPlatformFill(
   _ host: SessionView, _ snapshot: Snapshot?, _ id: UInt32, _ paint: inout ExactScenePaint
 ) {

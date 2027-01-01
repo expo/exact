@@ -1362,7 +1362,7 @@ extension SessionView {
           box.needsDisplay = true
           applyAppBoxShadow(box, id, snapshot, self)
           refreshAppMaterialAppearance(box, ap)
-          guard needsCaptionRefresh(box) else { return }
+          guard needsCaptionRefresh(box, snapshot) else { return }
         }
         guard let node = snapshot.node(id) else { return }
         do {
