@@ -359,3 +359,76 @@ component Retry(label: string, retry: action):
     assert_eq!(plan.component_use_actions.len(), 2);
     assert_eq!(row(&rows, "size", "Retry")["call_bytes"], 2 * call);
 }
+
+#[test]
+fn a_refused_arm_keeps_the_selected_costs_provisional() {
+    let app = App::new();
+    let source = r#"type Page = { platform: string }
+component App:
+  resource page = exactPage() as shape Page
+  view:
+    column:
+      if page.platform == "web":
+        text "Web"
+      else:
+        text "Other" width="oops"
+"#;
+    built(&app, &source.replace(" width=\"oops\"", ""));
+    app.write("app.contract", source);
+    let out = app.run(&[
+        "app.contract",
+        "--target",
+        "web",
+        "--json",
+        "--costs",
+        "costs.jsonl",
+    ]);
+    assert_eq!(diagnostics(&out, 1)[0]["id"], "lower-attr-value");
+    let text = fs::read_to_string(app.0.join("costs.jsonl")).unwrap();
+    assert!(text
+        .as_bytes()
+        .starts_with(contract_lower::CostOutput::HEADER));
+    for line in text.lines() {
+        let row: Value = serde_json::from_str(line).unwrap();
+        assert!(
+            matches!(row["kind"].as_str(), Some("version" | "component" | "call")),
+            "{row}"
+        );
+    }
+}
+
+#[test]
+fn a_blocking_import_has_its_declared_name_and_its_own_reason() {
+    let app = App::new();
+    app.write(
+        "leaf.contract",
+        "component Leaf:\n  provide:\n    accent = \"red\"\n  view:\n    text \"ok\"\n",
+    );
+    let (rows, _) = built(
+        &app,
+        r#"use Leaf as Kid from "./leaf.contract"
+component App:
+  view:
+    column:
+      Parent()
+      Parent()
+component Parent:
+  view:
+    Kid()
+component Leaf:
+  view:
+    text "local"
+"#,
+    );
+    let leaf = rows
+        .iter()
+        .find(|r| r["kind"] == "component" && r["file"] == "leaf.contract")
+        .unwrap();
+    let parent = row(&rows, "component", "Parent");
+    assert_eq!(parent["reason"], "nested-dag-pruned");
+    let child = &parent["blocker"];
+    assert_eq!(child["name"], "Leaf");
+    assert_eq!(child["id"], leaf["id"]);
+    assert_eq!(child["reason"], leaf["reason"]);
+    assert_eq!(child["line"], 9);
+}

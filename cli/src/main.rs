@@ -50,7 +50,7 @@ fn choose_build_options() {
     let Some((_, request)) = parsed else { return };
     if request.verb == "dev" {
         if let Some(path) = request.string("costs") {
-            contract::build_command::request_costs(path);
+            contract::request_costs(path);
         }
     }
     if let Some(Some(exact_op::Arg::String(name))) = request.args.get("variant") {

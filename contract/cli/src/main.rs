@@ -908,7 +908,7 @@ fn check_cmd(args: &[String]) -> ExitCode {
         return ExitCode::from(2);
     }
     if let Some(path) = costs {
-        build::request_costs(path);
+        contract::request_costs(path);
     }
     let mut suggestion = None;
     let mut check = |path: &std::path::Path, source: Option<&str>| {

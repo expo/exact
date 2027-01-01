@@ -1,8 +1,9 @@
 //! The build CLI's human and structured diagnostics. @ref LLP 1035.005 D2.
 
+use crate::{cost_path, publication::write_output, request_costs};
 use contract_syntax::progress;
 use exact_plan::collection::CollectionPlan;
-use std::{io::Write, path::Path, process::ExitCode};
+use std::{path::Path, process::ExitCode};
 
 macro_rules! println {
     ($($arg:tt)*) => { print_stdout(format_args!("{}\n", format_args!($($arg)*))) };
@@ -399,32 +400,6 @@ fn print_warnings(session: &crate::CompileSession, warnings: &[crate::CompileErr
     }
 }
 
-const COSTS: &str = "EXACT_COMPONENT_COSTS";
-
-/// `path` with the links of its folder followed.
-pub fn cost_path(path: impl AsRef<Path>) -> std::path::PathBuf {
-    let path = path.as_ref();
-    match (parent(path).canonicalize(), path.file_name()) {
-        (Ok(dir), Some(name)) => dir.join(name),
-        _ => path.to_owned(),
-    }
-}
-
-/// Select the cost file before the command starts compiler threads or child builds, which can
-/// run in another folder.
-pub fn request_costs(path: &str) {
-    std::env::set_var(
-        COSTS,
-        std::path::absolute(path).unwrap_or_else(|_| path.into()),
-    );
-}
-
-/// The command's output, which a development server excludes from its inputs. Its folder can
-/// appear after the command starts, so each call resolves it again.
-pub fn costs_path() -> Option<std::path::PathBuf> {
-    std::env::var_os(COSTS).map(cost_path)
-}
-
 /// Runs `contract build` with the arguments after its name.
 pub fn run(args: &[String]) -> ExitCode {
     if matches!(args, [flag] if flag == "--help" || flag == "-h") {
@@ -718,7 +693,7 @@ fn build(session: &mut crate::CompileSession, options: &Options) -> ExitCode {
         }
     } else {
         if let Some(types) = refresh {
-            if let Err(error) = write_output(&declaration, types.as_bytes()) {
+            if let Err(error) = write_output(Path::new(&declaration), types.as_bytes()) {
                 return report(&error, json, 1);
             }
         }
@@ -776,30 +751,6 @@ fn build(session: &mut crate::CompileSession, options: &Options) -> ExitCode {
     ExitCode::SUCCESS
 }
 
-// A reader observes either complete output. Only a temporary file this
-// invocation successfully created is removed on failure.
-pub(crate) fn write_output(path: &str, bytes: &[u8]) -> Result<(), crate::CompileError> {
-    // A development server lists the folder while another thread writes: it skips hidden files.
-    let thread = std::thread::current().id();
-    let name = Path::new(path).file_name().unwrap_or_default();
-    let temporary = format!(".{}.{}.{thread:?}.tmp", name.display(), std::process::id());
-    let temporary = Path::new(path).with_file_name(temporary);
-    let refusal =
-        |cause: std::io::Error| error("contract-output-write", cause.to_string(), Some(path));
-    let mut file = std::fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(&temporary)
-        .map_err(refusal)?;
-    let written = file.write_all(bytes);
-    drop(file);
-    let result = written.and_then(|_| std::fs::rename(&temporary, path));
-    if result.is_err() {
-        let _ = std::fs::remove_file(&temporary);
-    }
-    result.map_err(refusal)
-}
-
 #[cfg(test)]
 mod options_tests {
     use super::options;
@@ -811,7 +762,7 @@ mod options_tests {
         let path = dir.path().join("costs.jsonl");
         let write = || {
             for _ in 0..300 {
-                super::write_output(path.to_str().unwrap(), b"{}").unwrap();
+                super::write_output(&path, b"{}").unwrap();
             }
         };
         let list = || {

@@ -14,7 +14,7 @@ pub(super) fn compile_loaded_once(
     mut warned: Option<&mut Vec<CompileError>>,
     holes_out: Option<&mut TypedHoles>,
     refused: &mut sources::Refused,
-) -> Result<(LoweredPlan, Option<SourceMap>), Vec<CompileError>> {
+) -> selected::Compiled {
     // Arms of different platforms can use different packages of one short name.
     let every_arm = cx.selected.is_some();
     crate::search_controls::check(&file, host)
@@ -149,7 +149,7 @@ pub(super) fn compile_loaded_once(
     let mut costs = if every_arm && !checking {
         None
     } else {
-        crate::build_command::costs_path().map(|path| costs::Report::new(path, app_root, &sources))
+        crate::costs_path().map(|path| costs::Report::new(path, app_root, &sources))
     };
     let capture = if costs.is_some() && !capture.is_mapped() {
         CaptureSites::Mapped
@@ -294,11 +294,11 @@ pub(super) fn compile_loaded_once(
                 .collect::<Vec<_>>()
         })?;
         let lowered = stored(cx, host, path, LoweredPlan::Ordinary(plan))?;
-        if let (Some(report), Some(sites)) = (costs, &sites) {
-            report.finish(&file, &lowered, sites)?;
-        }
+        let report = costs
+            .zip(sites.as_ref())
+            .map(|(report, sites)| report.measure(&file, &lowered, sites));
         let map = sites.map(|sites| SourceMap::new(sites, sources, app_root, file));
-        return Ok((lowered, map));
+        return Ok((lowered, map, report));
     }
     let app_root = app_root.to_path_buf();
     debug_assert!(refused.data_words.is_empty());
@@ -676,9 +676,9 @@ pub(super) fn compile_loaded_once(
         account => account,
     };
     let lowered = stored(cx, host, path, lowered)?;
-    if let (Some(report), Some(sites)) = (costs, &sites) {
-        report.finish(&file, &lowered, sites)?;
-    }
+    let report = costs
+        .zip(sites.as_ref())
+        .map(|(report, sites)| report.measure(&file, &lowered, sites));
     // A web build counts the warnings that `exact check web` shows.
     let grouped = checking || matches!(capture, CaptureSites::Publication { .. });
     if let (true, Some(sites), Some(warnings)) = (grouped, &sites, warned) {
@@ -693,6 +693,7 @@ pub(super) fn compile_loaded_once(
         sites
             .filter(|_| !checking)
             .map(|sites| SourceMap::new(sites, sources, &app_root, file)),
+        report,
     ))
 }
 

@@ -796,3 +796,16 @@ fn dev_watch_leaves_out_a_cost_file_in_a_linked_module() {
     assert!(kept.contains(&app.join("costs.jsonl")));
     assert!(kept.contains(&app.join("modules/shared/main.ts")));
 }
+
+#[test]
+fn dev_watch_matches_the_report_by_directory_and_file_name() {
+    let report = CostWatch::new("app/costs.jsonl".into());
+    report.watch(Path::new("app"), 7);
+    report.watch(Path::new("app/src"), 8);
+    assert!(report.matches(7, "costs.jsonl"));
+    assert!(!report.matches(7, "app.contract"));
+    assert!(!report.matches(8, "costs.jsonl"));
+    report.watch(Path::new("app"), 9);
+    assert!(!report.matches(7, "costs.jsonl"));
+    assert!(report.matches(9, "costs.jsonl"));
+}

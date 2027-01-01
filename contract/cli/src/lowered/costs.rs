@@ -1,6 +1,10 @@
 //! A build replaces the provisional decisions with those of the selected plan
 //! and its encoded size. The last complete file survives an interrupted write.
-use crate::{build_command::write_output, sources::Sources, CompileError};
+use crate::{
+    publication::{output_error, write_output},
+    sources::Sources,
+    CompileError,
+};
 use contract_lower::{CostOutput, LoweredPlan, Sites};
 use contract_syntax::File;
 use exact_plan::*;
@@ -39,12 +43,12 @@ impl Report {
         }
     }
 
-    pub(super) fn finish(
+    pub(super) fn measure(
         mut self,
         file: &File,
         lowered: &LoweredPlan,
         sites: &Sites,
-    ) -> Result<(), Vec<CompileError>> {
+    ) -> Box<Self> {
         let plan = match lowered {
             LoweredPlan::Ordinary(plan) => plan,
             LoweredPlan::Collection(plan, _) => plan.plan(),
@@ -81,26 +85,23 @@ impl Report {
         }
         append(json!({"kind":"overhead", "bytes":bytes-attributed}));
         append(json!({"kind":"total","bytes":bytes, "nodes":plan.nodes.len()}));
+        Box::new(self)
+    }
+
+    pub(super) fn publish(&self) -> Result<(), Vec<CompileError>> {
         (self.output.write)(&self.rows).map_err(|message| error(&self.path, message))
     }
 }
 
 pub(crate) fn begin() -> Result<(), Vec<CompileError>> {
-    if let Some(path) = crate::build_command::costs_path() {
+    if let Some(path) = crate::costs_path() {
         replace(&path, CostOutput::HEADER).map_err(|message| error(&path, message))?;
     }
     Ok(())
 }
 
 fn error(path: &Path, message: String) -> Vec<CompileError> {
-    vec![CompileError {
-        id: "contract-output-write".into(),
-        pass: "cli",
-        message,
-        span: Default::default(),
-        file: Some(path.into()),
-        related: Box::new([]),
-    }]
+    vec![output_error(path, message)]
 }
 
 fn replace(path: &Path, rows: &[u8]) -> Result<(), String> {
@@ -120,7 +121,7 @@ fn replace(path: &Path, rows: &[u8]) -> Result<(), String> {
             ));
         }
     }
-    write_output(&name, rows).map_err(|e| format!("Cannot write --costs {name}. {}", e.message))
+    write_output(path, rows).map_err(|e| format!("Cannot write --costs {name}. {}", e.message))
 }
 
 #[derive(Default)]

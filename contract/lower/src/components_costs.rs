@@ -173,7 +173,14 @@ impl FramingCensus {
         let reasons: BTreeMap<_, _> = self
             .components
             .iter()
-            .map(|c| (c.name.as_str(), c.rejection_reason.as_deref()))
+            .zip(file.components.iter().skip(1))
+            .map(|(entry, c)| {
+                debug_assert_eq!(entry.name, c.name);
+                (
+                    c.name.as_str(),
+                    (c.declared_name(), entry.rejection_reason.as_deref()),
+                )
+            })
             .collect();
         detail.rows.extend_from_slice(CostOutput::HEADER);
         for (i, c) in file.components.iter().enumerate() {
@@ -192,16 +199,18 @@ impl FramingCensus {
                 sum.shared += count.shared;
                 sum
             });
-            let reason = reasons[c.name.as_str()];
+            let (_, reason) = reasons[c.name.as_str()];
             let mut blocker = detail.blockers.remove(&c.name);
-            if let Some(child) = blocker
-                .as_mut()
-                .filter(|b| b["kind"] == "child" && b["reason"].is_null())
-            {
-                child["reason"] = json!(child["name"]
-                    .as_str()
-                    .and_then(|name| reasons.get(name).copied().flatten())
-                    .unwrap_or("cannot-copy-child"));
+            if let Some(child) = blocker.as_mut().filter(|b| b["kind"] == "child") {
+                // Two imports can declare the same name. Resolve the reason by the program id.
+                let key = child["name"].as_str().unwrap();
+                let (name, why) = reasons.get(key).copied().unwrap_or((key, None));
+                let name = json!(name);
+                child["id"] = child["name"].take();
+                child["name"] = name;
+                if child["reason"].is_null() {
+                    child["reason"] = json!(why.unwrap_or("cannot-copy-child"));
+                }
             }
             let first_copy = calls
                 .iter()

@@ -236,7 +236,7 @@ pub(crate) fn nested_inputs(
             if args.len() != child.injects.len() {
                 if let Some(trace) = detail.as_deref_mut() {
                     let input = &child.injects[args.len()];
-                    let mut at = trace.at("child", child.declared_name(), *span);
+                    let mut at = trace.at("child", &child.name, *span);
                     at["input"] = trace.at("inject", &input.name, input.span);
                     let why = if local.contains(input.name.as_str()) {
                         "local-provider"
