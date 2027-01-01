@@ -78,6 +78,9 @@ impl Handlers<'_> {
             #[cfg(feature = "desktop-audio")]
             media,
         } = self;
+        // The window that paints itself on Windows also takes text and links.
+        let windows_drops =
+            cfg!(not(exact_core_product)) && host == AdmissionHost::Portable && file_targets;
         let &Heard {
             id: node_id,
             node: n,
@@ -169,6 +172,7 @@ impl Handlers<'_> {
                     Some(b) => (!b.direct_text(p).is_some_and(|t| {
                         t.starts_with("x-exact/") && !t.contains([',', ' '])
                             || file_targets && file_drop_filter(t)
+                            || windows_drops && outside_drop_filter(t)
                     }))
                     .then_some("value.prop.dropAccept"),
                 },
@@ -239,7 +243,7 @@ impl Handlers<'_> {
                     let files = matches!(host, AppKit | AndroidCanvas | AdmissionHost::Gtk)
                         && file_targets
                         && literal_text(p, n, PropId::DropAccept).is_some_and(file_drop_filter);
-                    (!files && !preview).then_some("handlers.drop-error")
+                    (!files && !preview && !windows_drops).then_some("handlers.drop-error")
                 }
                 #[cfg(feature = "desktop-audio")]
                 E::Error

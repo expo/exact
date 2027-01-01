@@ -119,6 +119,17 @@ impl DropReceiver {
         exact_core_plan::file_drop_filter(accepted).then_some(accepted)
     }
 
+    /// The `dropAccept` of a target that takes a drop now.
+    pub fn list(&self) -> Option<&str> {
+        let (accepted, _) = self.policy.as_ref().filter(|_| self.enabled)?;
+        Some(accepted)
+    }
+
+    fn takes(&self, kind: &str) -> bool {
+        self.list()
+            .is_some_and(|accepted| transfer::takes_outside(accepted, kind))
+    }
+
     pub fn accepts(&self, source: &DragSource) -> bool {
         self.accepts_cached(source, &OnceLock::new())
     }
@@ -168,10 +179,11 @@ struct Previews {
     scratch: Vec<(Site, [f64; 4])>,
 }
 
-/// Files that another application drags over this session. Their names stay with the host
-/// until it has copied them.
+/// What another application drags over this session. The names of files stay with the host until it
+/// has copied them, and a text stays there until the drop.
 pub struct FileDrag {
     session: Owner,
+    kind: &'static str,
     previews: Previews,
 }
 
@@ -194,10 +206,10 @@ impl<'a> Item<'a> {
         }
     }
 
-    fn files(session: &'a Owner) -> Self {
+    fn outside(drag: &'a FileDrag) -> Self {
         Self {
-            session,
-            kind: transfer::FILES,
+            session: &drag.session,
+            kind: drag.kind,
             data: "",
             effect: DropEffect::Copy,
         }
@@ -566,10 +578,24 @@ impl CoreEngine {
     }
 
     pub fn begin_files(&self) -> Option<FileDrag> {
+        self.begin_outside(transfer::FILES)
+    }
+
+    /// As [`Self::begin_files`]. `kind` is `Files`, or the types of a text separated by commas.
+    pub fn begin_outside(&self, kind: &'static str) -> Option<FileDrag> {
         Some(FileDrag {
             session: self.drag_owner.clone()?,
+            kind,
             previews: Previews::default(),
         })
+    }
+
+    /// Whether the app hears that the files of a drop on `receiver` could not be copied.
+    pub fn hears_failed_drop(&self, receiver: &DropReceiver) -> bool {
+        let m = &receiver.mount;
+        self.matches_site(&m.session, m.site)
+            && (self.session.as_ref())
+                .is_some_and(|s| s.handler(m.site.slot, EventKind::Error).is_some())
     }
 
     /// As [`Self::preview_drag`]. The host has checked the files against each target in `path`.
@@ -579,24 +605,23 @@ impl CoreEngine {
         path: &[(DropReceiver, [f64; 4])],
     ) -> Result<(), String> {
         let target = path.iter().find(|(r, _)| r.declared());
-        let eligible = target.is_some_and(|(r, _)| self.takes_files(r));
+        let eligible = target.is_some_and(|(r, _)| self.takes_outside(r, drag.kind));
         let path = if eligible { path } else { &[] };
-        let accepts = |r: &DropReceiver| r.files().is_some();
-        self.show_previews(
-            &mut drag.previews,
-            &Item::files(&drag.session),
-            path,
-            accepts,
-        )
+        let accepts = |r: &DropReceiver| r.takes(drag.kind);
+        let mut previews = core::mem::take(&mut drag.previews);
+        let shown = self.show_previews(&mut previews, &Item::outside(drag), path, accepts);
+        drag.previews = previews;
+        shown
     }
 
-    fn takes_files(&self, receiver: &DropReceiver) -> bool {
+    fn takes_outside(&self, receiver: &DropReceiver, kind: &str) -> bool {
         let m = &receiver.mount;
-        receiver.files().is_some() && self.matches_site(&m.session, m.site)
+        receiver.takes(kind) && self.matches_site(&m.session, m.site)
     }
 
-    /// Ends a drag of files on its target. `files` describes the copies as a file input does, and
-    /// `None` says that copying them failed. Returns whether the app has the files.
+    /// Ends a drag on its target. `files` describes the copies as a file input does, or has one text
+    /// for each type of the drag with a NUL between them. `None` says that reading them failed.
+    /// Returns whether the app has them.
     pub fn drop_files(
         &mut self,
         mut drag: FileDrag,
@@ -607,12 +632,12 @@ impl CoreEngine {
         let Site { node, slot, .. } = receiver.mount.site;
         let session = self.session.as_ref();
         let payload = files
-            .filter(|_| self.takes_files(receiver))
+            .filter(|_| self.takes_outside(receiver, drag.kind))
             .and_then(|data| {
                 let reader = session?.reader();
                 transfer::payload(
                     &reader.get(slot)?.properties,
-                    transfer::FILES,
+                    drag.kind,
                     data,
                     point,
                     EventKind::Drop,
@@ -627,7 +652,7 @@ impl CoreEngine {
             shown.retain(|&(s, _)| s != receiver.mount.site);
         }
         self.preview_files(&mut drag, &[])?;
-        if files.is_none() && self.takes_files(receiver) {
+        if files.is_none() && self.takes_outside(receiver, drag.kind) {
             let reason = exact_plan::Value::str(crate::input::controls::COPY_FAILED);
             self.companion_dispatch(node, EventKind::Error, None, &[reason])?;
         }

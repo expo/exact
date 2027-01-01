@@ -73,6 +73,7 @@ pub(super) const PROPS: &[PropId] = {
         KeyboardDismissMode,
         // The web gives this scroller the page. A window scrolls the box.
         ScrollDocument,
+        DropAccept,
     ]
 };
 
@@ -193,6 +194,10 @@ pub(super) const EVENTS: &[EventKind] = {
         Navigatesuccess,
         Navigateerror,
         Truncationchange,
+        Drop,
+        Dragenter,
+        Dragover,
+        Dragleave,
     ]
 };
 
@@ -315,4 +320,5 @@ pub(super) const STANDARD: &[&str] = &[
     "the size of a hint",
     "toggle on a dialog with popover",
     "a rectangle in the source of a popover",
+    "files, text and links from another application",
 ];

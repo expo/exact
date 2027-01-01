@@ -289,13 +289,16 @@ impl Watch {
 }
 
 impl Viewport {
-    /// Keep the places of all elements only while a client reads the page or a menu needs one.
+    /// Keep the places of all elements only while a client reads the page, or a menu or a drag
+    /// needs one.
     pub(super) fn follow_readers<C: Sources>(&self, host: &mut Host<C>) {
         // A menu can stand beside a box that nobody presses.
         #[cfg(feature = "tray")]
         let beside = host.menu_anchor().is_some();
         #[cfg(not(feature = "tray"))]
         let beside = false;
+        #[cfg(feature = "drops")]
+        let beside = beside || self.targets.drops.aims();
         host.keep_places(
             beside
                 || cfg!(feature = "authored-tests")

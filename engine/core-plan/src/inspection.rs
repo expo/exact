@@ -45,6 +45,7 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
             exact_core_dynamic,
             exact_mac_file_drops
         )),
+        AdmissionHost::Portable => links.windows_forms(),
         _ => false,
     };
     let controls = || SELECT & links.property_mask & CONTROLS != 0;

@@ -10,6 +10,7 @@ use exact_plan::{BindingKind, BindingsRow, EventKind, NodesId, NodesRow, Plan, V
 use exact_schema::{NodeType, PropId, StyleId};
 use std::collections::{BTreeMap, BTreeSet};
 
+mod drops;
 mod family;
 mod lists;
 mod menus;
@@ -355,6 +356,7 @@ impl Report<'_> {
                 None => self.refuse("Windows needs a literal control type.".into(), Some(site)),
             }
         }
+        self.drops(kind, node, site);
         if hears(POINTER) {
             if let Some(why) = self.unheard(kind, node) {
                 self.refuse(why.into(), Some(site));
@@ -594,6 +596,7 @@ impl Report<'_> {
                         None if prop == PropId::SmartInsertDelete => {
                             "Only iOS and macOS turn off the spaces around a pasted word. Omit `-exact-smart-insert-delete` from the Windows entry.".into()
                         }
+                        None if prop == PropId::DropReject => drops::REJECT.into(),
                         None if prop == PropId::TransferType => {
                             "Windows does not drag an item from one element to another. Put a Move button beside it.".into()
                         }
@@ -835,7 +838,7 @@ pub fn admit(plan: &Plan, app: &App) -> Result<Runner, Vec<Refusal>> {
     let mut bindings = plan.bindings.iter();
     // Its keys leave out most characters that a person types.
     let keys = plan.handlers.iter().any(|h| h.event == EventKind::Key);
-    let mut outside = keys;
+    let mut outside = keys || plan.handlers.iter().any(|h| h.event == EventKind::Drop);
     outside |= cfg!(feature = "pull-refresh") && exact_core_link::plan_uses_refresh(plan);
     outside |= bindings.any(|b| commands.iter().any(|prop| b.is_prop(*prop)));
     outside |= plan.bindings.iter().any(|b| {

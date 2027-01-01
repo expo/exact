@@ -83,6 +83,8 @@ pub mod field;
 mod fonts;
 #[cfg(feature = "forms")]
 pub use fonts::Fonts;
+#[cfg(feature = "drops")]
+pub mod drops;
 #[cfg(feature = "controls")]
 pub mod files;
 #[cfg(feature = "forms")]
@@ -126,6 +128,8 @@ mod newest;
 #[cfg(feature = "pull-refresh")]
 pub mod pull;
 mod turns;
+#[cfg(feature = "drops")]
+use turns::pointer_positions;
 pub use turns::{dispatch, dispatch_composed, dispatch_layers, dispatch_reusing};
 use turns::{dispatch_frame, position};
 #[cfg(all(feature = "titlebar", any(windows, test)))]
@@ -649,7 +653,11 @@ impl Program {
         if let Some(name) = app_source_names(&plan).find(|name| !_calls.answers(name)) {
             return Err(format!("Missing Windows application function `{name}`"));
         }
-        if exact_core_plan::native_tables::plan_uses_transfers(&plan) {
+        #[cfg(feature = "drops")]
+        let transfers = !(C::DROPS && viewport::only_drops(&plan));
+        #[cfg(not(feature = "drops"))]
+        let transfers = true;
+        if transfers && exact_core_plan::native_tables::plan_uses_transfers(&plan) {
             #[cfg(feature = "text-drag")]
             viewport::admit_drag::<C>(&plan, writer)?;
             #[cfg(not(feature = "text-drag"))]
@@ -841,6 +849,8 @@ pub struct Targets {
     buttons: buttons::Slot,
     #[cfg(feature = "picker-result")]
     picker: Option<&'static (char, &'static str)>,
+    #[cfg(feature = "drops")]
+    drops: drops::Slot,
     #[cfg(all(windows, feature = "post-attention"))]
     attention: Option<Arc<std::sync::Mutex<win32::attention::Attention>>>,
     #[cfg(all(windows, feature = "player"))]
