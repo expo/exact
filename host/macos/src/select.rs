@@ -397,6 +397,7 @@ selection_flags! {
         lossless_changes: true from exact_core_plan::lossless_changes(plan),
         shared_streams: true from exact_core_plan::shares_streams(plan),
         app_module_views: false from local_views,
+        native_measure: false,
         account_windows: false,
         wakelock: false from exact_core_plan::wakelock_required(plan),
         sounds: true from exact_core_plan::sounds_required(plan),
@@ -1278,7 +1279,6 @@ pub(crate) fn select_with_modules(
     s.archive_plan.mac_presenter_title = !matches!(session, Session::Origin | Session::Account)
         && s.nav_chrome
         && s.native_hints
-        && s.clear_bars
         && s.document_head
         && crate::links_optional::route_toolbars(&s);
     let piece = match s.captured {

@@ -4836,8 +4836,9 @@ to run `finally` at a `yield` or while awaiting a module reply. Keep that cleanu
 synchronous. Use `sender.on_close` in the Rust provider to unsubscribe. A
 `lossless(8)` sender can queue eight more packets while the loop holds one.
 
-Only a resource without `for` or `pages` can take the values, outside the
-screens of an `outlet`. A function that an action calls with `send` answers once.
+A resource with `pages` and a function that an action calls with `send` take one
+answer. Everywhere else, each resource has an iterator of its own. See
+[a list whose rows each follow a stream](#follow-a-stream-in-each-row).
 
 In `exact test`, give the loop its packets with
 [`answer events`](https://github.com/expo/exact/blob/main/docs/site/pages/testing.md#answer-a-stream)
@@ -4854,6 +4855,54 @@ test "Three packets":
   clock +100
   expect tree has "down"
   expect sent packets.0.room == "birds"
+```
+
+### Follow a stream in each row
+
+A resource in a row’s component, in the screen of an `outlet` or declared with
+`for` calls the function once for each row, screen or key. With `received` from
+above, this list counts the bytes of each room:
+
+```contract
+component App:
+  state rooms = ["birds", "trees"]
+  action leave(room: string):
+    rooms = rooms.filter(r => r != room)
+  view:
+    column:
+      for room in rooms key=room:
+        Room(room)
+        button `Leave ${room}` press=leave(room) testId=`leave-${room}`
+
+component Room:
+  props:
+    room: string
+  resource size = received(room) as shape number else empty()
+  view:
+    text `${room}: ${size}` testId=`size-${room}`
+```
+
+A new value changes only its own row. A row that stays in the list keeps its
+iterator, and one that leaves ends its own. To read the values in the page
+itself, declare
+`resource sizes = received(room) for room in rooms key=room as shape number`.
+`refresh sizes` then starts every iterator again.
+
+A screen keeps its iterator while another one covers it, and ends it when it
+leaves the navigation stack. A navigation reset clears the values and starts the
+iterators of the resources that stay.
+
+In a test, each row opens the stream and gets the same events:
+
+```contract-test
+test "A row that leaves ends its stream":
+  answer events "packets" with [at 0 {"room":"any","body":"AAEC"}, at 100 {"room":"any","body":"Aw=="}]
+  expect text "size-birds" == "birds: 3"
+  expect text "size-trees" == "trees: 3"
+  tap "leave-birds"
+  clock +100
+  expect text "size-trees" == "trees: 4"
+  expect sent packets times == 2
 ```
 
 ### Approve Android library declarations
@@ -4887,7 +4936,7 @@ path too, but [Android treats a query path as a wildcard](https://developer.andr
 
 The app controls backup. Exact ignores a library’s `android:allowBackup`,
 `android:fullBackupContent` and `android:dataExtractionRules`. To keep a device ID
-on one device, set `host.android.backupExcludes` in [app.json](../contract/reference/APP-JSON.md).
+on one device, set `host.android.backupExcludes` in `app.json` (see `contract/reference/APP-JSON.md`).
 
 Inside `<application>`, copy a `<meta-data>` with a literal value or an
 [XML file](#name-an-xml-file-in-the-manifest), or a
@@ -6628,6 +6677,36 @@ An event whose payload does not match its declaration never reaches the app. If
 an action does not run, look for the event's name in the browser console, in the
 log on iOS and Android, or in the terminal that runs the app on macOS and Linux.
 The message omits the payload.
+
+On iOS and macOS, a widget whose height depends on its width can answer
+before placement. Give it a width, such as `width="100%"`, and leave the
+height automatic. Pass `measureAtWidth` to the generated Swift factory.
+For example, a UIKit label with a string prop named `note` can wrap like this.
+
+```swift
+Note.factory(measureAtWidth: { width, props in
+  let label = UILabel()
+  label.numberOfLines = 0
+  label.text = props.note
+  let size = label.sizeThatFits(CGSize(width: width, height: .greatestFiniteMagnitude))
+  return (ceil(size.height), nil)
+}) { _, events in Note(events: events) }
+```
+
+The main actor can ask at several widths before creating or updating the
+widget. Use the current props and a detached sizing control. Leave the live
+editor, selection and marked text alone. On macOS, constrain the sizing
+control to the proposed width and read `fittingSize.height`. A Mac app with
+this hook runs layout on the main thread. The build looks for the
+`measureAtWidth:` label in provider code. It also selects the main thread
+when a view can come from a Swift package or framework whose implementation
+the build cannot inspect.
+
+Return a positive finite height in points and, optionally, the distance from
+the top to the first baseline within that height. Explicit dimensions still
+apply. Pass text and font changes as props so a change at the same width
+triggers measurement. Return `nil` to use the usual sizing rules, including
+the last size reported by an asynchronous widget such as a web page.
 
 Explicit width and height work across hosts. When its preferred size
 changes, a widget can call `events.intrinsicSize(width, height)` on Android,
