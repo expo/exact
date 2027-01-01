@@ -362,7 +362,8 @@ fn an_end_of_a_refused_frame_ends_what_began_and_does_nothing_else() {
             ends += 1;
         }
     }
-    assert_eq!(ends, 3 * on_this_host([4, 14, 14]));
+    let plain = 4 + usize::from(cfg!(exact_key_routes));
+    assert_eq!(ends, 3 * on_this_host([plain, 14, 14]));
 }
 
 #[test]

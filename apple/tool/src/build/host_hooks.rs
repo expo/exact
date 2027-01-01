@@ -114,7 +114,9 @@ extension FocusGroup {
     preferredControl ?? super.preferredFocusEnvironments
   }
   override var keyCommands: [UIKeyCommand]? { host?.controlCommands ?? super.keyCommands }
-  @objc func activateControl(_ key: UIKeyCommand) { host?.activateControl(key) }
+  @objc func activateControl(_ key: UIKeyCommand, forEvent event: UIEvent?) {
+    host?.activateControl(key, forEvent: event)
+  }
 }
 "#,
             );
