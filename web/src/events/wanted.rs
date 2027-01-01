@@ -14,6 +14,51 @@ pub(crate) fn kinds(plan: &Plan) -> Vec<EventKind> {
     }
     kinds
 }
+
+/// An empty handler can still prevent a default, stop a bubbling event such as
+/// `wheel`, or change how another handler runs. Previews check their own handlers.
+pub(crate) fn passive(plan: &Plan, node: &NodesRow, event: EventKind, row: Lowered) -> bool {
+    use exact_kernel_style::NodeType;
+    use EventKind as E;
+    if node.node_type == NodeType::WebView as u8 {
+        return false;
+    }
+    match row.attachment {
+        Attachment::Frame
+        | Attachment::Hover
+        | Attachment::Resize
+        | Attachment::Truncation
+        | Attachment::Intersection
+        | Attachment::Edge
+        | Attachment::Window
+        | Attachment::DownCapture => true,
+        Attachment::Listener => matches!(
+            event,
+            E::Scrollend
+                | E::Scrollsnapchange
+                | E::Focus
+                | E::Blur
+                | E::Fullscreenchange
+                | E::Close
+                | E::Cancel
+                | E::Toggle
+        ),
+        Attachment::Media => {
+            [NodeType::Image as u8, NodeType::Video as u8].contains(&node.node_type)
+        }
+        // A down paired with an end tracks a press outside the element.
+        // Adding a move lets a drag suppress the click.
+        Attachment::Pointer => match event {
+            E::Pointerdown => {
+                !handles(plan, node, E::Pointerup) && !handles(plan, node, E::Pointercancel)
+            }
+            E::Pointerup | E::Pointercancel => !handles(plan, node, E::Pointerdown),
+            _ => false,
+        },
+        _ => false,
+    }
+}
+
 /// The names of the media events that the document sends to `node`. The events of a native view
 /// and of a canvas come from their modules, and `error` of a file input from the picker's script.
 pub(crate) fn media(plan: &Plan, node: &NodesRow) -> Vec<&'static str> {
