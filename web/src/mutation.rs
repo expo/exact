@@ -656,6 +656,7 @@ pub(crate) fn script(
             plan,
             development,
             delivery,
+            app_mutations,
             [bare, draft, preparation_failures, has_kept],
         );
         let cached_paths = paths.as_ref().is_some_and(|paths| paths.cache);

@@ -647,7 +647,7 @@ export async function engine({
       };
       // Track the contact beyond the hit box without taking the child's click.
       const scope = el.ownerDocument?.defaultView ?? el;
-      let contacts;
+      let contacts, units;
       /*nested{*/// For each contact that an element inside this one also follows, whether that one still does.
       const inner = new Map();
       /*}else{*//*}nested*//*percent{*/el.$held = () => contacts;
@@ -669,6 +669,7 @@ export async function engine({
         const point = handleBinding ? handleBinding.sample(e, phase) : e;
         if (!point) return;
         if (phase === 0) {
+          if (!contacts) units = handleBinding ? 1 : parentScale(el);
           /*percent{*/for (const key of hitChainOf(el)) {
             const box = views.get(key), dsl = box?.$gestureDsl;
             if (!dsl || box.$held()) continue;
@@ -682,7 +683,7 @@ export async function engine({
           }
           /*}else{*//*}percent*//*center{*/for (const key of hitChainOf(el)) {
             const box = views.get(key);
-            if (box?.$gestureDsl?.includes('photo-transform')) gestureProgram.center(key, centerOf(box));
+            if (box?.$gestureDsl?.includes('photo-transform')) gestureProgram.center(key, centerOf(box, units));
           }
           /*}else{*//*}center*//*surface{*/if (e.isPrimary) {
             el.$press = e.isTrusted && {pointer, x: e.clientX, y: e.clientY};
@@ -724,7 +725,7 @@ export async function engine({
           e.$given ||= !given;
           if (phase >= 2) inner.delete(pointer);
         }
-        /*}else{*//*}nested*/const batch = /*nested{*/given ? gpResult() : /*}else{*//*}nested*/gestureProgram.pointer(pointer, phase, point.clientX ?? 0, point.clientY ?? 0, timeS, chain, lead, trail);
+        /*}else{*//*}nested*/const batch = /*nested{*/given ? gpResult() : /*}else{*//*}nested*/gestureProgram.pointer(pointer, phase, (point.clientX ?? 0) / units, (point.clientY ?? 0) / units, timeS, chain, lead, trail);
         dispatchBatch(batch, phase === 1 ? e : null/*knee{*/, e/*}else{*//*}knee*/);
         /*surface{*/
         // An unsteady press moves a little. Until the drag takes it, its click belongs to the button inside.
@@ -884,13 +885,20 @@ export async function engine({
   };
 }
 
+// A gesture writes distances in the parent’s layout units. Keep the same units until the last lift.
+function parentScale(el) {
+  let factor = 1;
+  for (let n = el.parentElement; n; n = n.parentElement) factor *= parseFloat(getComputedStyle(n).scale) || 1;
+  return factor;
+}
+
 /*center{*/
-// The centre of an element without its translation in pixels, in the viewport. The module holds that
+// The centre of an element without its translation in pixels, in the same units as the contacts. The module holds that
 // part of the translation. A scale and a rotation keep the centre.
-function centerOf(el) {
+function centerOf(el, units) {
   const rect = el.getBoundingClientRect(), shift = getComputedStyle(el).translate.match(/calc\([^)]*\)|\S+/g);
   const pixels = axis => { const at = /(-?) ?([\d.]+(?:e-\d+)?)px/.exec(shift?.[axis]); return at ? +(at[1] + at[2]) : 0; };
-  return [rect.left + rect.width / 2 - pixels(0), rect.top + rect.height / 2 - pixels(1)];
+  return [(rect.left + rect.width / 2) / units - pixels(0), (rect.top + rect.height / 2) / units - pixels(1)];
 }
 /*}else{*//*}center*/
 
@@ -939,7 +947,7 @@ function bindPhotoHandle(motion, node, handle, target, clip, owners, isCurrent) 
   /*embedded{*/const window = handle.ownerDocument?.defaultView ?? globalThis;
   /*}else{*//*}embedded*/const gestures = motion.gestureProgram;
   const pointers = new Set(), saved = new Map(), painted = new Map();
-  let detach, center;
+  let detach, center, units;
   function restore() {
     for (const [prop, value] of painted) {
       if (target.style.getPropertyValue(prop) !== value) continue;
@@ -975,7 +983,7 @@ function bindPhotoHandle(motion, node, handle, target, clip, owners, isCurrent) 
       if (pointers.size >= 2 || !takes(event)) return;
       pointers.add(event.pointerId);
     } else if (!pointers.has(event.pointerId)) return;
-    return {clientX: event.clientX - center[0], clientY: event.clientY - center[1]};
+    return {clientX: event.clientX / units - center[0], clientY: event.clientY / units - center[1]};
   }
   function start(event) {
     if (detach || owners.has(target) || !event.isPrimary || !current() || !takes(event)) return;
@@ -983,9 +991,11 @@ function bindPhotoHandle(motion, node, handle, target, clip, owners, isCurrent) 
     if (!program) throw Error('photo gesture registration refused');
     const style = getComputedStyle(target), rect = target.getBoundingClientRect();
     const scale = parseFloat(style.scale) || 1;
+    units = parentScale(target);
     const shift = style.translate.split(/\s+/);
-    const offset = (value, length) => (parseFloat(value) || 0) * (value?.endsWith('%') ? length / scale / 100 : 1);
-    center = [rect.left + rect.width / 2 - offset(shift[0], rect.width), rect.top + rect.height / 2 - offset(shift[1], rect.height)];
+    const offset = (value, length) => (parseFloat(value) || 0) * (value?.endsWith('%') ? length / units / scale / 100 : 1);
+    center = [(rect.left + rect.width / 2) / units - offset(shift[0], rect.width),
+      (rect.top + rect.height / 2) / units - offset(shift[1], rect.height)];
     for (const prop of ['translate', 'scale']) saved.set(prop, [target.style.getPropertyValue(prop), target.style.getPropertyPriority(prop)]);
     motion.observe(node, [style.translate, style.scale, 0, 1, null, null]);
     motion.flush();

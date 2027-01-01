@@ -1465,3 +1465,32 @@ export async function upload() {
     }
   });
 }, 30000);
+
+for (const http of [false, true]) test(`a non-finite send rolls back before app.ts runs (HTTP source: ${http})`, () =>
+  withBrowserApp('finite-send', async (app, browser) => {
+    writeFileSync(join(app, 'app.json'), JSON.stringify({
+      app: {id: 'dev.example.finite', name: 'Finite'}, grants: ['net.fetch https://app.test'],
+    }));
+    writeFileSync(join(app, 'app.ts'), 'export function save(n: number) { return "called"; }');
+    writeFileSync(join(app, 'app.contract'), `${http ? 'source load(id: number) -> string:\n  url "https://app.test/items/{id}"\n' : ''}
+component App:
+  state count = 0
+  ${http ? 'resource item = load(count) when count > 10 else empty()' : ''}
+  mutation saved as shape string
+  action submit(d: number):
+    count = count + 1
+    send saved = save(1 / d)
+  view:
+    column:
+      button "Invalid" press=submit(0)
+      button "Valid" press=submit(1)
+      text count testId="count"
+      text match saved { case some(s) => s, case none => "idle" } testId="reply"
+`);
+    const page = await publishedPage(app, join(app, 'site'), browser);
+    await page.getByText('Invalid').click();
+    expect(await page.getByTestId('count').textContent()).toBe('0');
+    await page.getByText('Valid', {exact: true}).click();
+    await page.getByText('called').waitFor();
+    expect(await page.getByTestId('count').textContent()).toBe('1');
+  }), 30000);

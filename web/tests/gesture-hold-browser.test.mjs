@@ -288,7 +288,8 @@ test('a pinch keeps the point between the fingers, and cx and cy move it from th
       const touch = (type, apart) => cdp.send('Input.dispatchTouchEvent', {type,
         touchPoints: apart === undefined ? [] : [-apart, apart].map((by, id) => ({id, x: x + dx + by, y: y + dy}))});
       await touch('touchStart', 20);
-      for (const apart of [25, 30, 40]) await touch('touchMove', apart);
+      // Chromium delivers the two moves separately. Keep the first below pan slop even at half scale.
+      for (const apart of [22, 25, 30, 40]) await touch('touchMove', apart);
       const [left, top, held] = await look();
       await touch('touchEnd');
       await page.waitForFunction(id => !document.querySelector(`[data-testid=${id}]`).getAnimations().length, id);
@@ -306,6 +307,10 @@ test('a pinch keeps the point between the fingers, and cx and cy move it from th
     // The computed value is 3.5e-07px.
     near(await pinch('hair', [-40, -20]), [40, 20]);
     near(await pinch('origin', [-40, -20]), [140, 50]);
+    for (const id of ['small', 'large']) {
+      near(await pinch(id, [-20, -10]), [20, 10]);
+      near(await pinch(id, [10, 5]), [-10, -5]);
+    }
   }, 'chromium', `component App:
   state said = ""
   action drop(x: number, y: number, s: number, vx: number, vy: number, vs: number):
@@ -317,5 +322,9 @@ test('a pinch keeps the point between the fingers, and cx and cy move it from th
       ${photo('moved', 'photo-transform', 'translate="10% 12px"')}
       ${photo('hair', 'photo-transform', 'translate="0.00000035px 12px"')}
       ${photo('origin', 'photo-transform(cx=100, cy=30)', '')}
+      column width=300 scale=0.5:
+        ${photo('small', 'photo-transform', 'translate="12px 8px"')}
+      column width=300 scale=2:
+        ${photo('large', 'photo-transform', 'translate="12px 8px"')}
 `);
 });

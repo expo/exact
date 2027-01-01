@@ -412,10 +412,31 @@ test('Home reaches the first row of a padded list that snaps', () => open('tall-
   }
 }));
 
-test('a field and a scroller in a row keep the End key', () => open('tall', 'release', async page => {
+test('End in a field follows the browser and a scroller in a row keeps the key', () => open('tall', 'release', async page => {
+  // Some browsers scroll the enclosing box even when a text input has focus.
+  await page.evaluate(() => {
+    const box = document.createElement('div');
+    box.style.cssText = 'position:fixed;top:0;height:40px;overflow:auto';
+    box.innerHTML = '<input><div style="height:200px"></div>';
+    document.body.append(box);
+    box.firstChild.focus();
+  });
+  await page.keyboard.press('End');
+  await frames(page);
+  const scrolls = await page.evaluate(() => {
+    const box = document.activeElement.parentElement;
+    const moved = box.scrollTop > 0;
+    box.remove();
+    return moved;
+  });
   for (const [control, y] of [['note-2', 3000], ['more-2', 6000]]) {
     await scrollTo(page, 0);
     await page.getByTestId(control).focus();
+    if (control === 'note-2' && scrolls) {
+      await go(page, 'End');
+      atEnd(await read(page), 999);
+      continue;
+    }
     await page.keyboard.press('End');
     await frames(page);
     expect((await read(page)).y, control).toBe(0);
