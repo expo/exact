@@ -112,7 +112,7 @@ pub(crate) fn allow<B>(
 
 /// [`allow`] for a request whose method is not known before it is made.
 #[cfg(all(target_os = "linux", feature = "account"))]
-pub(crate) fn within<B: ureq::AsSendBody>(
+pub(crate) fn allowed<B: ureq::AsSendBody>(
     agent: &ureq::Agent,
     request: ureq::http::Request<B>,
     limit: Option<u32>,

@@ -107,10 +107,10 @@ impl Outbound {
         let sent = match reads {
             true => request
                 .body(())
-                .map(|request| agent.run(reads::within(agent, request, limit))),
+                .map(|request| agent.run(reads::allowed(agent, request, limit))),
             false => request
                 .body(body)
-                .map(|request| agent.run(reads::within(agent, request, limit))),
+                .map(|request| agent.run(reads::allowed(agent, request, limit))),
         };
         match sent {
             Ok(reply) => reply.and_then(reads::response),
