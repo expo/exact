@@ -86,7 +86,7 @@ impl SvgImages {
         }
         let expanded = contract_syntax::expand(file).unwrap_or_default();
         let mut images = Self::default();
-        Scope::collect(&expanded.root, &mut |expr, direct| {
+        Scope::collect(file, &expanded.root, &mut |expr, direct| {
             let Some(source) = literal(expr) else { return };
             let Some(path) = svg_path(&source) else {
                 return;
@@ -145,15 +145,22 @@ fn may_select_svg(file: &File) -> bool {
                     .any(|block| in_body(block, candidate))
         })
     }
-    file.components.iter().any(|c| {
-        c.bindings().any(|b| candidate(&b.expr))
-            || Node::walk(&c.view).flat_map(Node::exprs).any(candidate)
-            || c.actions
-                .iter()
-                .any(|action| in_body(&action.body, candidate))
-    }) || file
-        .vnext()
-        .is_some_and(|v| v.prop_defaults.values().any(candidate))
+    file.fns.iter().any(|f| candidate(&f.body))
+        || file
+            .data_decls()
+            .iter()
+            .filter_map(|d| d.inline_expr.as_ref())
+            .any(candidate)
+        || file.components.iter().any(|c| {
+            c.bindings().any(|b| candidate(&b.expr))
+                || Node::walk(&c.view).flat_map(Node::exprs).any(candidate)
+                || c.actions
+                    .iter()
+                    .any(|action| in_body(&action.body, candidate))
+        })
+        || file
+            .vnext()
+            .is_some_and(|v| v.prop_defaults.values().any(candidate))
         || file.routes.iter().flat_map(|r| &r.rows).any(|r| {
             ending(&r.name)
                 || r.query_params
@@ -195,15 +202,55 @@ enum Local<'a> {
 
 type Locals<'a> = Vec<(&'a str, Local<'a>)>;
 
+fn arguments<'a>(
+    params: &'a [contract_syntax::Param],
+    args: &'a [Expr],
+    locals: &[(&'a str, Local<'a>)],
+) -> Locals<'a> {
+    let caller = std::rc::Rc::new(locals.to_vec());
+    params
+        .iter()
+        .enumerate()
+        .map(|(i, p)| {
+            let arg = args
+                .get(i)
+                .map_or(Local::Unknown, |e| Local::Argument(e, caller.clone()));
+            (p.name.as_str(), arg)
+        })
+        .collect()
+}
+
+/// Visit literal image choices in a component before host admission.
+pub fn visit_image_sources(file: &File, component: &Component, mut visit: impl FnMut(&str, Span)) {
+    let mut seen = HashSet::new();
+    Scope::collect(file, component, &mut |expr, _| {
+        if let Some(source) = literal(expr) {
+            if seen.insert(expr.span()) {
+                visit(&source, expr.span());
+            }
+        }
+    });
+}
+
 #[derive(Default)]
+struct Trace<'a> {
+    values: HashSet<(&'a str, Vec<&'a str>)>,
+    calls: HashSet<*const Expr>,
+}
+
 struct Scope<'a> {
+    file: &'a File,
     values: HashMap<&'a str, Vec<(&'a Expr, Locals<'a>)>>,
     images: Vec<(&'a Expr, Locals<'a>)>,
 }
 
 impl<'a> Scope<'a> {
-    fn collect(component: &'a Component, visit: &mut impl FnMut(&Expr, bool)) {
-        let mut scope = Self::default();
+    fn collect(file: &'a File, component: &'a Component, visit: &mut impl FnMut(&Expr, bool)) {
+        let mut scope = Self {
+            file,
+            values: HashMap::new(),
+            images: vec![],
+        };
         for binding in component.bindings() {
             scope
                 .values
@@ -221,7 +268,7 @@ impl<'a> Scope<'a> {
                 .collect();
             scope.writes(&action.body, &mut locals);
         }
-        let mut seen = HashSet::new();
+        let mut seen = Trace::default();
         for (image, locals) in &scope.images {
             scope.results(image, locals, &[], true, &mut seen, visit);
         }
@@ -282,16 +329,7 @@ impl<'a> Scope<'a> {
                 let Some(action) = component.actions.iter().find(|a| a.name == *name) else {
                     continue;
                 };
-                // Arguments share the caller's scope. Only parameters enter the action.
-                let caller = std::rc::Rc::new(locals.clone());
-                let mut params = Vec::new();
-                for (i, p) in action.params.iter().enumerate() {
-                    let arg = args
-                        .get(i)
-                        .map_or(Local::Unknown, |e| Local::Argument(e, caller.clone()));
-                    params.push((p.name.as_str(), arg));
-                }
-                self.writes(&action.body, &mut params);
+                self.writes(&action.body, &mut arguments(&action.params, args, locals));
             }
             for (children, binds) in node.scoped_child_lists() {
                 let depth = locals.len();
@@ -316,7 +354,7 @@ impl<'a> Scope<'a> {
         locals: &[(&'a str, Local<'a>)],
         fields: &[&'a str],
         direct: bool,
-        seen: &mut HashSet<(&'a str, Vec<&'a str>)>,
+        seen: &mut Trace<'a>,
         visit: &mut impl FnMut(&Expr, bool),
     ) {
         match e {
@@ -330,10 +368,20 @@ impl<'a> Scope<'a> {
                     self.results(value, env, fields, false, seen, visit);
                 } else if let Some(values) = self.values.get(name.as_str()) {
                     // State assignments can read the previous value, including through another slot.
-                    if seen.insert((name, fields.to_vec())) {
+                    if seen.values.insert((name, fields.to_vec())) {
                         for (value, env) in values {
                             self.results(value, env, fields, false, seen, visit);
                         }
+                    }
+                } else if let Some(value) = self
+                    .file
+                    .data_decls()
+                    .iter()
+                    .find(|d| d.name == name.trim_end_matches('@'))
+                    .and_then(|d| d.inline_expr.as_ref())
+                {
+                    if seen.values.insert((name, fields.to_vec())) {
+                        self.results(value, &[], fields, false, seen, visit);
                     }
                 }
             }
@@ -350,6 +398,30 @@ impl<'a> Scope<'a> {
                 self.results(&args[0], locals, fields, false, seen, visit)
             }
             Expr::Call(_, args, _) | Expr::RecordUpdate { fields: args, .. } => {
+                if let Expr::Call(name, _, _) = e {
+                    if let Some(f) = self.file.fns.iter().find(|f| f.name == *name) {
+                        // The source graph can run before recursion has been rejected.
+                        if seen.calls.insert(e) {
+                            // A component binding may hide file data at the call site.
+                            let mut params: Locals = self
+                                .file
+                                .data_decls()
+                                .iter()
+                                .filter(|d| self.values.contains_key(d.name.as_str()))
+                                .map(|d| {
+                                    (
+                                        d.name.as_str(),
+                                        d.inline_expr.as_ref().map_or(Local::Unknown, Local::Value),
+                                    )
+                                })
+                                .collect();
+                            params.extend(arguments(&f.params, args, locals));
+                            self.results(&f.body, &params, fields, false, seen, visit);
+                            seen.calls.remove(&std::ptr::from_ref(e));
+                        }
+                        return;
+                    }
+                }
                 let Some((field, rest)) = fields.split_last() else {
                     return;
                 };

@@ -945,10 +945,19 @@ component App:
     Logo()
 "#;
     app.write("app.contract", source);
-    let logo = r#"component Logo:
+    let logo = r#"data home: string = "assets/home.svg"
+fn badge() -> string = "assets/badge.svg"
+component Logo:
+  state picked = ""
+  action pick():
+    picked = "assets/work.svg"
   state active = false
   view:
     column:
+      image home alt=""
+      image badge() alt=""
+      image picked alt=""
+      button "Work" press=pick
       image "assets/logo.svg" alt="" width=48 height=48
       image (active ? "./assets/one.SVG" : "assets/two.svg") alt="" width=48 height=48
 "#;
@@ -956,8 +965,15 @@ component App:
     let android = ["--target", "android"];
     for command in [PREFLIGHT, BUILD] {
         let errors = app.run(&[command, &android].concat(), 1);
-        assert_eq!(errors.len(), 3, "{errors:?}");
-        for path in ["assets/logo.svg", "./assets/one.SVG", "assets/two.svg"] {
+        assert_eq!(errors.len(), 6, "{errors:?}");
+        for path in [
+            "assets/home.svg",
+            "assets/badge.svg",
+            "assets/work.svg",
+            "assets/logo.svg",
+            "./assets/one.SVG",
+            "assets/two.svg",
+        ] {
             assert!(
                 errors.iter().any(|error| {
                     error["file"]

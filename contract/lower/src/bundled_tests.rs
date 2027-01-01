@@ -137,3 +137,40 @@ component App:
     .unwrap();
     assert_eq!(super::image_svg_paths(&file), ["assets/home.svg"]);
 }
+
+#[test]
+fn image_paths_in_top_level_declarations() {
+    for (declaration, source) in [
+        (r#"fn mark() -> string = "assets/work.svg""#, "mark()"),
+        (r#"data mark: string = "assets/work.svg""#, "mark"),
+    ] {
+        let file = contract_syntax::parse(&format!(
+            "{declaration}\ncomponent App:\n  view:\n    image {source} alt=\"\"\n"
+        ))
+        .unwrap();
+        assert_eq!(
+            super::image_svg_paths(&file),
+            ["assets/work.svg"],
+            "{source}"
+        );
+    }
+}
+
+#[test]
+fn function_results_keep_file_data_and_caller_arguments_in_scope() {
+    let file = contract_syntax::parse(
+        r#"data home: string = "assets/home.svg"
+fn selectMark(active: bool, mark: string) -> string = active ? mark : home
+component App:
+  state home = "assets/work.svg"
+  view:
+    column:
+      image selectMark(true, home) alt=""
+      image selectMark(false, "assets/other.svg") alt="""#,
+    )
+    .unwrap();
+    assert_eq!(
+        super::image_svg_paths(&file),
+        ["assets/work.svg", "assets/home.svg", "assets/other.svg"]
+    );
+}
