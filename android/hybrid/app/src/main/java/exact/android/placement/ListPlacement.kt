@@ -125,7 +125,9 @@ internal class ListPlacement {
             // the rows on screen at the start are the ones it knows about.
             // A trip to the end shifts no rows while the finger rests.
             val known = request?.takeUnless(::ends)?.let(::remainder) ?: 0.0
-            if (rtl && list.along >= list.maximum && remainder(next) == known) return next
+            if (rtl && list.along + held >= list.maximum && remainder(next) == known) {
+                return next.copy(shownShift = held)
+            }
             if (!rtl && start <= 0 && remainder(next) == known) return next.copy(shownShift = start - list.along)
             val rows = ArrayList<MovedRow>()
             fun visit(id: Int, oldStart: Float, newStart: Float, levels: Int) {
@@ -343,15 +345,30 @@ internal class ListPlacement {
                 node.along = gestureMin(node)
                 state.offset = node.along
             }
+            // A bounds change moves the gesture with the right edge even without a touch event.
+            if (node.fromRight && state.holding) state.offset = node.along
             if (state.gesture === RestOnCommit) rest(scene, id, RestOnCommit)
             else settle(scene, node, state, wrote)
         }
     }
 
-    private fun report(scene: SceneState, node: SceneNode): ListReport {
-        val maximum = gestureMax(node)
-        return ListReport(scene.revision, node.id, node.generation, node.along.coerceIn(gestureMin(node), maximum), maximum)
+    private fun reportedOffset(node: SceneNode, minimum: Float, maximum: Float): Float {
+        val offset = node.along.coerceIn(minimum, maximum)
+        return if (node.fromRight) offset - minimum else offset
     }
+
+    private fun report(scene: SceneState, node: SceneNode): ListReport {
+        val minimum = gestureMin(node)
+        val maximum = gestureMax(node)
+        // Core subtracts the reported offset from the right edge before adding the
+        // pending displacement. Measure both from the same translated left edge.
+        val end = if (node.fromRight) (node.maximum - minimum).coerceAtLeast(0f) else maximum
+        return ListReport(scene.revision, node.id, node.generation, reportedOffset(node, minimum, maximum), end)
+    }
+
+    // Acknowledgements carry no range. Core uses the scene's own right edge.
+    private fun ListReport.gesture(node: SceneNode, epoch: Int, resting: Boolean = false) =
+        copy(sequence = 0, epoch = epoch, resting = resting, offset = if (node.fromRight) node.along else offset)
 
     fun begin(scene: SceneState, id: Int, gesture: Any) {
         val node = scene.nodes[id] ?: return
@@ -363,7 +380,7 @@ internal class ListPlacement {
         state.epoch++
         val start = report(scene, node)
         state.reported = start.offset
-        send(start.copy(sequence = 0, epoch = state.epoch))
+        send(start.gesture(node, state.epoch))
     }
 
     private fun sendLive(state: Mount, position: ListReport) {
@@ -427,7 +444,7 @@ internal class ListPlacement {
         if (report.resting) {
             // A recovery or publication under way will settle the surviving mount.
             if (!recovering && incoming == null) settle(scene, node, state)
-        } else if (node.along.coerceIn(gestureMin(node), gestureMax(node)) != report.offset) {
+        } else if (reportedOffset(node, gestureMin(node), gestureMax(node)) != report.offset) {
             // Recheck any motion during delivery against the new quiet interval.
             move(scene, node, force = false)
         }
@@ -449,7 +466,7 @@ internal class ListPlacement {
         state.liveReport = null
         // The owner can withdraw the run on any live sample or on the last
         // report. Wait for the UI to receive that decision, even on an empty drain.
-        val finish = last.copy(sequence = 0, epoch = state.epoch, resting = true)
+        val finish = last.gesture(node, state.epoch, resting = true)
         state.restReport = finish
         send(last.copy(live = state.scrolled, completed = state.scrolled))
         send(finish)

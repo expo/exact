@@ -270,7 +270,10 @@ object ListPlacementTest {
         for (axis in listOf(false, true)) {
             across = axis
             checkPlacements()
-            if (axis) checkRightToLeft()
+            if (axis) {
+                checkRightToLeft()
+                checkHeldStrip()
+            }
         }
     }
 
@@ -323,6 +326,76 @@ object ListPlacementTest {
         check(fling.end == 47812) { "fling stopped at ${fling.end}" }
         publish(3, kind = 0, epoch = 2)
         check(at == 0f) { "end at $at" }
+    }
+
+    private fun checkHeldStrip() {
+        fun Trace.cards(vararg starts: Int) = starts.mapIndexed { i, x ->
+            listOf((8 + i).toString(), "1", x.toString(), "40")
+        }
+        for (change in listOf(114f, -1140f)) with(Trace()) {
+            rtl = true
+            extent = 113986f
+            viewport = 390f
+            wrappers = cards(840, 780, 720)
+            publish(top = -113096f)
+            check(at == 500f)
+            val finger = Any()
+            begin(finger)
+            extent += change
+            publish(1, 1, -change, quietHi = extent, incremental = true)
+            check(shown == 500f)
+            val position = at
+            at = scene.placements.gestureMin(node)
+            check(shown == 0f)
+            at = scene.placements.gestureMax(node)
+            check(shown == node.maxScrollX)
+            at = position - 1f
+            scene.placements.move(scene, node, true)
+            val live = reports.last()
+            check(live.live && live.offset == 499f && live.maximum - live.offset == 113097f) { "distance after $change: $live" }
+            repeat(2) { i ->
+                extent += 114f
+                publish(i + 2, 1, -change - (i + 1) * 114f, incremental = true)
+                check(shown == 499f) { "edit $i after $change at $shown" }
+            }
+            rest(finger)
+            check(reports.last { it.completed }.offset == 499f && at == 499f)
+        }
+        with(Trace()) {
+            rtl = true
+            wrappers = cards(740, 680, 620, 560)
+            publish(top = -40f)
+            begin(node)
+            extent += 60f
+            publish(1, 1, -60f, incremental = true)
+            at = node.maxScrollX
+            scene.placements.move(scene, node, true)
+            check(shown == 600f)
+            // A change beyond the reader moves the right edge by more than the visible cards.
+            extent += 200f
+            wrappers = cards(880, 820, 760, 700)
+            publish(2, 1, -60f, incremental = true)
+            check(shown == 740f) { "held row at $shown" }
+        }
+        with(Trace()) {
+            rtl = true
+            wrappers = cards(540, 480, 420, 360, 300, 240)
+            publish(top = -300f)
+            begin(node)
+            at -= 5f
+            scene.placements.move(scene, node, false)
+            val start = reports.last()
+            scene.placements.report(scene, listOf(100013))
+            check(reports.last() === start)
+            scene.placements.report(scene, listOf(100008))
+            check(reports.last().live && reports.last().offset == 295f)
+            // The first two visible cards swap. The next card grows at its right edge.
+            wrappers = cards(550, 420, 470, 360, 280, 220).toMutableList().apply {
+                this[3] = listOf("11", "1", "360", "50")
+            }
+            publish(1, 1, 0f, incremental = true)
+            check(shown == 305f) { "reordered strip at $shown" }
+        }
     }
 
     private fun checkPlacements() {
