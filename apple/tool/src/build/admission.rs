@@ -148,11 +148,8 @@ pub(super) fn admit(
         {
             own.config.uikit.actor_probe = matches!(action, BuildAction::ActorProbe);
         }
-        let actor_build = development;
-        #[cfg(test)]
-        let actor_build = actor_build || own.config.uikit.actor_probe;
         manifest
-            .admit_data_actor(shares, actor_build)
+            .admit_data_actor(shares, true)
             .map_err(|why| Failure::finding(why, &fix))?;
         own.config.data_actor = manifest.data_actor();
         own.config.event_streams = (streams::rows(

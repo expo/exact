@@ -567,6 +567,8 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                         ("setWindowOpacity", args)
                     }
                     Focus(id) => ("focus", text(&id.id)),
+                    #[cfg(all(exact_native, exact_choice_keys))]
+                    ChoiceFocus(_) => continue,
                     ReplaceText(..) | Format(..) => {
                         unreachable!("text edits are only drained on Apple hosts")
                     }
@@ -657,6 +659,15 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             self.view.status.changed(false);
         }
         closed
+    }
+
+    /// A dialog that leaves the page is open no longer (HTML, "removing steps" of `dialog`).
+    pub fn forget_removed_modals(&mut self) {
+        for id in self.open_modals() {
+            if self.terminal_dialog(&id).is_none() {
+                self.close_terminal_modal_silently(&id);
+            }
+        }
     }
 
     /// The Linux host sends Cancel before dismissing and Close only after a transition.
