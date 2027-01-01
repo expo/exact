@@ -955,7 +955,33 @@ component App:
         canvas surface=other() width="100%" height=220
 ```
 
-**Load a model from an Android Contract button.** In the two-canvas example, change both packages in `app.json` to `exact-game-animated-preview`. The [preview](../fixtures/model-preview/animated/src/lib.rs) reserves a place called `stage` for an animated or still model. Serve the bytes from `Converted::bundle()` at a direct HTTPS URL and replace the example address below.
+**Load a model from a Contract button on iOS, macOS or Android.** In the two-canvas example, change both packages in `app.json` to `exact-game-animated-preview`. The [preview](../fixtures/model-preview/animated/src/lib.rs) reserves a place called `stage` for an animated or still model. Serve the bytes from `Converted::bundle()` at a direct HTTPS URL and replace the example address below.
+
+```contract
+component App:
+  mutation shown as shape bool
+  action preview(url: string):
+    send shown = loadModel("other", "stage", url)
+  action clear:
+    send shown = unloadModel("other", "stage")
+  view:
+    column:
+      canvas surface=world() width="100%" height=160
+      canvas surface=other() width="100%" height=160
+      button "Preview" press=preview("https://example.org/chair.model")
+      button "Clear" press=clear
+      if pending(shown):
+        text "Loading…"
+      text match failure(shown) { case some(why) => why.message, case none => (shown ?? false) ? "Loaded" : "Empty" }
+```
+
+On iOS and macOS, build the preview without an origin collection. The collection host cannot answer model calls. To add these calls to an existing iOS or Mac app, ship a new binary before sending a plan update.
+
+Each canvas has its own places. You can reveal a mounted canvas and load a model in the same action. A request fails if the canvas is missing or still hidden after the action. On iOS and macOS the action can also create the canvas. The download waits for the game to finish starting. Use a separate mutation for the first canvas if both can load at once. A later request for the same place cancels the earlier download. Each file has 30 seconds and 96 MiB. The server must return HTTP 200 without redirecting.
+
+The mutation returns `true` for a load and `false` for a clear after the display takes a frame with the change. A skipped frame leaves the reply pending. On devices without presentation times the host keeps drawing until the first changed frame leaves the GPU’s three in-flight slots. Home keeps the model. Removing the canvas ends its requests, even if another canvas takes the same name.
+
+**List the animations on Android.** Declare the mutation as `shape LoadedModel` to get the same flag as `shown` and the names and durations in seconds as `clips`, in file order. Each load replaces the list. A still model and a clear both give an empty list. A refused load leaves the previous picture and list in place. iOS and macOS answer only `shape bool` and `exact check` refuses `LoadedModel` there.
 
 ```contract
 component App:
@@ -977,11 +1003,10 @@ component App:
         text `${clip.name}, ${clip.duration.toFixed(2)} s`
 ```
 
-Each canvas has its own places. You can reveal a mounted canvas and load a model in the same action. A new request fails if the canvas is still hidden after the action. Use a separate mutation for the first canvas if both can load at once. A later request for the same place cancels the earlier download. Each file has 30 seconds and 96 MiB. The server must return HTTP 200 without redirecting.
+For your own game, set `models = true` in `[package.metadata.exact.world]` in the game’s `Cargo.toml`. For an animated model like Fox, use `Solids::new().animated_models(assets, 1, 256)` as above. Add the solids to the renderer and return the animation state from the reservation. Fox needs room for 24 joints and a 1,024 px colour texture. To make it walk, emit `Animate` beside its `ModelLook` using the Walk clip.
 
-After the display takes a frame with the change, `model.shown` is `true` for a load and `false` for a clear. Each load replaces `model.clips` with the animation names and durations in seconds, in file order. A still model and a clear both give an empty list. A refused load leaves the previous picture and list in place. If you only need the flag, declare `mutation shown as shape bool` and send to `shown`. A skipped frame leaves the reply pending. On devices without presentation times the host keeps drawing until the first changed frame leaves the GPU’s three in-flight slots. Home keeps the model. Removing the canvas ends its requests, even if another canvas takes the same name.
-
-For your own game, export `places` and set `models = true` in `[package.metadata.exact.world]`. For an animated model like Fox, reserve its joints with `animated_models`. Android takes converted bundles only.
+- On iOS and macOS, enable the `models` feature of `exact-apple-world`. In `apple_world`, pass the reservation to `sides.install_models(&mut world, uploads)?` before calling `RenderedWorld::from_hosted`, as in the [preview constructor](../fixtures/model-preview/src/hosted.rs). The app supplies the download controller. A 60 Hz game can enable `glb` to accept a self-contained GLB at a direct HTTPS URL too.
+- On Android, export `places`. Send the converted bundle.
 
 **A Java worker with an embedded Android world.** For a custom host with one game, enable the `models` feature on `exact-game-android`. In the game's `impl Library`, set `const PLACES: Option<exact_game_android::Places> = Some(places);`. Compile [WorldModels.java](../../android/shell/models/dev/exact/shell/WorldModels.java) with the shell. Keep its class name and native methods when shrinking the app.
 
@@ -1058,7 +1083,7 @@ models.sendWithClips(canvas, place: "stage", url: url) { shown, clips, error in
 }
 ```
 
-Call `models.close()` before releasing the canvas. Closing or replacing a request cancels its download and answers with an error. A load already drawing can finish before its replacement. You can have requests for two places at once. Each download has 30 seconds and 96 MiB. Serve the file directly with HTTP status 200. The host declines redirects. This interface is for Swift hosts. Apple Contract apps still cannot send `loadModel` or `unloadModel`.
+Call `models.close()` before releasing the canvas. Closing or replacing a request cancels its download and answers with an error. A load already drawing can finish before its replacement. You can have requests for two places at once. Each download has 30 seconds and 96 MiB. Serve the file directly with HTTP status 200. The host declines redirects.
 
 The [preview game](../fixtures/model-preview/src/hosted.rs) exports `exact_game_model_preview::apple_world` for an Apple world table. It reserves the same `stage` as the web preview. The example draws static models. For a skinned model such as Fox, use an animated producer and reserve space for its joints.
 

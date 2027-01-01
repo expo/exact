@@ -7,6 +7,7 @@ struct WorldModelClip: Equatable, Sendable {
 
 /// One per canvas. Close before releasing the canvas handle.
 @MainActor final class WorldModels {
+  static let placeLimit = 2
   typealias Answer = (Bool, String?) -> Void
   private let configuration: URLSessionConfiguration
   private let submissions = DispatchQueue(label: "Exact.WorldModels")
@@ -26,6 +27,10 @@ struct WorldModelClip: Equatable, Sendable {
     return configuration
   }
 
+  static func accepts(_ url: URL) -> Bool {
+    url.scheme?.lowercased() == "https" && url.host?.isEmpty == false
+  }
+
   func send(_ canvas: OpaquePointer, place: String, url: URL?, answer: @escaping Answer) {
     sendWithClips(canvas, place: place, url: url) { shown, _, error in answer(shown, error) }
   }
@@ -35,10 +40,10 @@ struct WorldModelClip: Equatable, Sendable {
     answer: @escaping (Bool, [WorldModelClip], String?) -> Void
   ) {
     guard !closed else { return answer(false, [], "The canvas is closed.") }
-    if let url, url.scheme?.lowercased() != "https" || url.host?.isEmpty != false {
+    if let url, !Self.accepts(url) {
       return answer(false, [], "Use an HTTPS address for the model.")
     }
-    guard active[place] != nil || active.count < 2 else {
+    guard active[place] != nil || active.count < Self.placeLimit else {
       return answer(false, [], "Wait for a model request to finish before starting another place.")
     }
     let handle = Array(place.utf8).withUnsafeBufferPointer {
