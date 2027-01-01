@@ -1038,6 +1038,24 @@ impl Lowerer<'_> {
         children: &[contract_syntax::Node],
         span: Span,
     ) -> Result<(), LowerError> {
+        let image_only = self.check_native_face(attrs, children, span)?;
+        if !button_labelled(attrs) && image_only {
+            return err(
+                "lower-button-content",
+                "a native button that shows only an image needs an `aria-label` that is never empty",
+                span,
+            );
+        }
+        Ok(())
+    }
+
+    /// Whether the button can show only an image, before checking its name.
+    pub(crate) fn check_native_face(
+        &self,
+        attrs: &[contract_syntax::Attr],
+        children: &[contract_syntax::Node],
+        span: Span,
+    ) -> Result<bool, LowerError> {
         let alternative = "write a custom `button` (without `appearance=\"auto\"`) there";
         if let Some(place) = self.button_context {
             return err(
@@ -1269,14 +1287,7 @@ impl Lowerer<'_> {
                 span,
             );
         }
-        if !button_labelled(attrs) && faces.contains(&(0, 1)) {
-            return err(
-                "lower-button-content",
-                "a native button that shows only an image needs an `aria-label` that is never empty",
-                span,
-            );
-        }
-        Ok(())
+        Ok(faces.contains(&(0, 1)))
     }
 
     /// A native button's `transition`: only its opacity and transforms.

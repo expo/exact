@@ -93,12 +93,13 @@ impl Lowerer<'_> {
             return Ok(None);
         }
         let attr = |key: &str| attrs.iter().rfind(|a| a.name == key);
-        let hidden = attr("aria-hidden").filter(|a| matches!(a.value, Expr::Bool(true, _)));
-        if let Some(a) = hidden {
-            if !controls::button_labelled(button) {
-                return err("lower-button-content", "An `image` with `aria-hidden=true` cannot name its bar button. Give the `button` an `aria-label` that is never empty.", a.span);
-            }
-        }
+        let hidden = attr("aria-hidden").filter(|a| {
+            matches!(a.value, Expr::Bool(true, _))
+                || matches!(
+                    crate::values::aria_bool_literal(&a.value),
+                    Some(Expr::Bool(true, _))
+                )
+        });
         let points = |key| match attr(key)?.value {
             Expr::Number(n, _) if n > 0.0 && n.is_finite() => Some(n),
             _ => None,
@@ -121,6 +122,13 @@ impl Lowerer<'_> {
             }
             _ => true,
         });
+        if let Some(a) = hidden {
+            if !controls::button_labelled(button)
+                && self.check_native_face(button, &face, a.span).is_ok()
+            {
+                return err("lower-button-content", "An `image` with `aria-hidden=true` cannot name its bar button. Give the `button` an `aria-label` that is never empty.", a.span);
+            }
+        }
         Ok(Some(face))
     }
 

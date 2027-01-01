@@ -105,6 +105,7 @@ component App:
         " width=24 height=24",
         " aria-hidden=true",
         " width=24 height=24 aria-hidden=true",
+        r#" width=24 height=24 aria-hidden="true""#,
     ] {
         let found = check("", more, "");
         assert!(found.is_empty(), "{more}: {found:?}");
@@ -113,7 +114,12 @@ component App:
 
 #[test]
 fn custom_header_buttons_keep_their_own_accessibility() {
-    for look in [r#"appearance="none""#, r##"background-color="#336699""##] {
+    for (look, image) in [
+        (r#"appearance="none""#, ""),
+        (r##"background-color="#336699""##, ""),
+        (r#"display="block""#, ""),
+        ("", r#"color="red""#),
+    ] {
         let source = format!(
             r#"routes nav:
   home "/"
@@ -128,7 +134,7 @@ component App:
           header:
             h2 "Favorite"
             button press=toggle aria-hidden=true {look}:
-              image "symbol:star" width=24 height=24 aria-hidden=true
+              image "symbol:star" width=24 height=24 aria-hidden=true {image}
 "#
         );
         for command in ["exact check ios", "exact check macos"] {
@@ -137,7 +143,7 @@ component App:
                 assert_ne!(
                     finding.severity,
                     exact_diag::Severity::Error,
-                    "{look}: {}",
+                    "{look} {image}: {}",
                     finding.message
                 );
             }

@@ -147,7 +147,7 @@ This app passes `exact check` on the web, iOS, Android, macOS, Linux and Windows
 
 `destructive=true` marks a button that deletes or discards. On iOS and macOS the native button takes the platform’s destructive role. The platform chooses how to show it. For example, a plain iOS button outside a list can keep its accent color when the role changes. An authored color or tint keeps the role. The web draws its text in the system red, and Linux gives the button GTK's `destructive-action` style. An alert's action on iOS, macOS and Android, and a menu item on iOS, take the platform's destructive style. In a grouped list, the title of a `button` row is red. The value can change while the app runs: with `destructive=archived`, an enabled row turns red when `archived` becomes true.
 
-In a native iOS or macOS toolbar, name an icon button with `aria-label`. If its only child is a symbol, you can mark the image `aria-hidden=true`. Give it equal, positive, constant `width` and `height` to request that point size, or omit both for the system size. The bar still sets the tap target.
+In a native iOS or macOS toolbar, name an icon button with `aria-label`. If its only child is a fixed symbol such as `image "symbol:ellipsis"`, you can mark the image `aria-hidden=true`. To request a point size, give `width` and `height` the same positive number, as in `width=24 height=24`. Omit both when you set `font-size` or want the system size. The bar still sets the tap target.
 
 This iOS header button opens a menu. Put `press` on the menu action and `popovertargetaction="show"` on the opener.
 

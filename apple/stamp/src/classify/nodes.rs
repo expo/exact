@@ -323,27 +323,33 @@ pub fn menu_button_error(plan: &Plan, refused: &[NodesId]) -> Option<(NodesId, S
     use exact_schema::PropId::*;
     let prop = |id, key| last_prop(plan, &plan.node(id), key);
     let word = |id, key| single_constant_word(plan, &prop(id, key)?);
+    let is_menu = |id| word(id, AccessibilityRole).as_deref() == Some("menu");
+    let targets_menu = |target: &str| {
+        refused.iter().any(|&at| {
+            word(at, Id).as_deref() == Some(target) && prop(at, Popover).is_some() && is_menu(at)
+        })
+    };
     for &id in refused {
         let node = plan.node(id);
         if prop(id, Popovertarget).is_none() {
             continue;
         }
         let action = word(id, Popovertargetaction);
-        let parent = node
-            .parent
-            .filter(|&p| word(p, AccessibilityRole).as_deref() == Some("menu"));
-        if let Some(menu) = parent {
+        let parent = node.parent.and_then(|p| {
+            if word(p, AccessibilityRole).as_deref() == Some("group") {
+                plan.node(p).parent
+            } else {
+                Some(p)
+            }
+        });
+        if let Some(menu) = parent.filter(|&p| is_menu(p)) {
             if let Some((_, target)) = word(menu, Id)
                 .zip(word(id, Popovertarget))
                 .filter(|(name, target)| name != target)
             {
                 if node.handlers.len == 0
                     && prop(id, Popovertargetaction).is_none()
-                    && refused.iter().any(|&at| {
-                        word(at, Id).as_ref() == Some(&target)
-                            && prop(at, Popover).is_some()
-                            && word(at, AccessibilityRole).as_deref() == Some("menu")
-                    })
+                    && targets_menu(&target)
                 {
                     continue;
                 }
@@ -368,9 +374,10 @@ pub fn menu_button_error(plan: &Plan, refused: &[NodesId]) -> Option<(NodesId, S
             {
                 return Some((id, "Give this menu action a `press` handler.".into()));
             }
-        } else if ancestor_nodes(plan, node.parent, node.arm)
-            .into_iter()
-            .any(|p| word(p, SemanticTag).as_deref() == Some("header"))
+        } else if word(id, Popovertarget).as_deref().is_some_and(targets_menu)
+            && ancestor_nodes(plan, node.parent, node.arm)
+                .into_iter()
+                .any(|p| word(p, SemanticTag).as_deref() == Some("header"))
         {
             if prop(id, Popovertargetaction).is_some()
                 && !action.as_deref().is_some_and(is_popover_show_action)

@@ -318,6 +318,28 @@ component App:
         let inspect = inspect_app(sdk);
         let result = inspect(source);
         assert!(result.stampable, "{:?}", result.native_reasons);
+        let grouped = source.replace(
+            r#"button "Favorite""#,
+            r#"column role="group":
+              button "Favorite""#,
+        );
+        assert!(inspect(&grouped).stampable);
+        let panel = source
+            .split_once(r#"role="menu""#)
+            .unwrap()
+            .0
+            .replace(r#"action="show""#, r#"action="show" press=toggle"#)
+            + "role=\"group\":\n            text \"Panel\"\n";
+        let panel = inspect(&panel);
+        assert!(
+            !panel.stampable
+                && !panel
+                    .native_reasons
+                    .iter()
+                    .any(|r| r.detail.contains("Remove `press`")),
+            "{:?}",
+            panel.native_reasons
+        );
         let nested = source.replace(
             r#"button "Favorite" role="menuitem" press=toggle popovertarget="actions""#,
             r#"button "More" role="menuitem" popovertarget="sub"
@@ -335,7 +357,7 @@ component App:
             boxed.native_reasons
         );
         for action in ["", r#" popovertargetaction="toggle""#] {
-            let result = inspect(&source.replace(r#" popovertargetaction="hide""#, action));
+            let result = inspect(&grouped.replace(r#" popovertargetaction="hide""#, action));
             assert!(
                 result
                     .native_reasons
@@ -354,6 +376,12 @@ component App:
                 "aria-hidden",
             ),
             ("press=toggle popovertarget", "popovertarget", "press"),
+            (
+                r#"button "Favorite" role="menuitem" press=toggle"#,
+                r#"column role="group":
+              button "Favorite" role="menuitem""#,
+                "press",
+            ),
             ("action=\"show\"", "action=\"hide\"", "popovertargetaction"),
             ("action=\"show\"", "action=\"show\" press=toggle", "press"),
         ] {
