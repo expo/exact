@@ -13,7 +13,7 @@ use std::fmt::Write;
 mod css;
 #[cfg(feature = "glass-trial")]
 mod glass;
-use css::{push_fill, push_insets};
+use css::{push_fill, push_insets, push_surface};
 pub(super) use css::{push_radii, Background};
 
 /// GTK keeps a direction for each widget, so the parts of a control do not follow it by themselves.
@@ -1206,17 +1206,7 @@ impl Native {
             }
             w.update_state(&[State::Expanded(Some(false))]);
         }
-        let panel = || c.meta.popover.as_ref()?.panel.as_ref();
-        if cfg!(feature = "context-menus") && panel().is_some_and(|p| p.default_surface) {
-            properties.push_str(
-                "background-color: @theme_bg_color; border-radius: 8px; box-shadow: 0 4px 12px #0003, 0 0 0 1px #0002;",
-            );
-        }
-        if c.role == Role::Menu {
-            properties.push_str(
-                "background-color: @theme_bg_color; box-shadow: 0 4px 12px #0003, 0 0 0 1px #0002;",
-            );
-        }
+        push_surface(&mut properties, c);
         if let Some(colour) = c.material {
             properties.push_str(&format!(
                 "background: #{colour:08x}; box-shadow: inset 0 0 0 1px #18224020, inset 0 1px #ffffffaa;"
