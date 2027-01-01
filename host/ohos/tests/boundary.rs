@@ -220,7 +220,7 @@ impl Phone {
         let lit = |&x: &usize| rows.clone().any(|y| self.at(x, y)[0] > 0x99);
         let mut columns = (0..320).filter(lit);
         let first = columns.next()?;
-        Some((first, columns.last().unwrap_or(first)))
+        Some((first, columns.next_back().unwrap_or(first)))
     }
 
     /// A finger taps a place of the page.

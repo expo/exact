@@ -86,8 +86,9 @@ void exact_ohos_close(ExactOhosSession *session);
 const char *exact_ohos_error(const ExactOhosSession *session);
 
 /* Runs the app and draws it if it has changed. Call it at the next display frame after every other
- * call, after wake and when exact_ohos_next_frame says. Rows of pixels are red, green, blue and alpha bytes, stride bytes
- * apart. The answer is 1 for a new picture, 0 if the last one still holds, and -1 for an error. */
+ * call, after wake and when exact_ohos_next_frame says. A pixel is a red, a green, a blue and an
+ * alpha byte, and rows are stride bytes apart. The answer is 1 for a new picture, 0 if the last one
+ * still holds, and -1 for an error. */
 int32_t exact_ohos_frame(ExactOhosSession *session, uint8_t *pixels, size_t length, size_t stride);
 /* Milliseconds until a timer needs the next exact_ohos_frame, or -1 for none. */
 double exact_ohos_next_frame(ExactOhosSession *session);
