@@ -4,7 +4,7 @@ use super::run;
 /// names that button once, also when it is not the one that opens the menu.
 #[test]
 fn a_header_menu_refusal_names_the_button_whose_style_draws_a_box() {
-    let check = |done: &str, more: &str, header: &str, label: &str| {
+    let check = |done: &str, more: &str, header: &str, label: &str, handler: &str| {
         let app = format!(
             r##"routes nav:
   home "/"
@@ -22,7 +22,7 @@ component App:
             button popovertarget="m"{label}:
               image "symbol:more"{more}
           column id="m" popover="auto" role="menu":
-            button "A" press=set("a") popovertarget="m" popovertargetaction="hide"
+            button "A" role="menuitem"{handler} popovertarget="m" popovertargetaction="hide"
           button x press=set("b") background-color="#336699"
 "##
         );
@@ -33,6 +33,12 @@ component App:
             .map(|f| (f.range.unwrap().line, f.message, f.related.len()))
             .collect::<Vec<_>>()
     };
+    let missing = check("", "", "", r#" aria-label="More""#, "");
+    assert!(
+        matches!(&missing[..], [(17, message, 0)] if message.contains("`press`")),
+        "{missing:?}"
+    );
+    let check = |done, more, header, label| check(done, more, header, label, r#" press=set("a")"#);
     let unnamed = check("", " aria-hidden=true", "", "");
     assert!(
         unnamed
