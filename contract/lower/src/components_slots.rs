@@ -19,6 +19,8 @@ pub(crate) struct Scrolled<'a> {
     grouped: BTreeSet<&'a str>,
     /// Those whose `children` are the rows of a virtualized list.
     row_windows: BTreeSet<&'a str>,
+    /// Native windows whose supplied sections or swipe rows must stay in the caller's region.
+    regional: BTreeSet<&'a str>,
     /// Those of `row_windows` whose list has a border.
     bordered: BTreeSet<&'a str>,
     /// Those whose caller or placement decides how to size a scroll in `children`.
@@ -77,13 +79,28 @@ impl<'a> Scrolled<'a> {
             let places = places(c, components, &style);
             places.iter().any(|p| p.vertical) && places.iter().any(|p| !p.vertical)
         }));
+        let grouped = around(|_, tag, attrs| grouped_look(tag, attrs).is_some());
+        let row_windows = around(|_, tag, attrs| crate::collection::is_virtual_list(tag, attrs));
+        let regional = if native && !row_windows.is_empty() {
+            holding(components, |c| {
+                let name = c.name.as_str();
+                grouped.contains(name) && row_windows.contains(name)
+                    || Node::walk(&c.view).any(|node| {
+                        matches!(node, Node::Use { name, children, .. }
+                            if row_windows.contains(name.as_str()) && children.iter().any(crate::swipe_rows::says))
+                    })
+            })
+        } else {
+            BTreeSet::new()
+        };
         Self {
             scrollers: around(|_, tag, _| is_scroller(tag)),
             lists: around(|_, tag, attrs| {
                 tag == "list" && !attrs.iter().any(|a| a.name == "listStyle")
             }),
-            grouped: around(|_, tag, attrs| grouped_look(tag, attrs).is_some()),
-            row_windows: around(|_, tag, attrs| crate::collection::is_virtual_list(tag, attrs)),
+            grouped,
+            row_windows,
+            regional,
             bordered: around(|_, tag, attrs| {
                 crate::collection::is_virtual_list(tag, attrs)
                     && attrs.iter().any(|a| property(a).starts_with("border"))
@@ -153,7 +170,11 @@ impl<'a> Scrolled<'a> {
     /// Specialize a bare list for sections. A swipe can be lowered once only if every place
     /// draws the row the same way. A web window cannot hold the scroll of a swipe, and differently
     /// positioned fills stay inline.
-    pub(crate) fn reads_children(&self, name: &str, children: &[Node]) -> bool {
+    pub(crate) fn reads_children(&self, name: &str, children: &[Node], region: bool) -> bool {
+        // Updating the enclosing region can otherwise lose the owner of a window's rows.
+        if region && self.regional.contains(name) {
+            return true;
+        }
         let positioned = |n: &Node| match n {
             Node::Use { name, .. } => self.positioned.contains(name.as_str()),
             _ => has_position(n, self.file),
@@ -163,7 +184,7 @@ impl<'a> Scrolled<'a> {
         }
         let swipe = children.iter().any(crate::swipe_rows::says);
         if self.in_window(name)
-            && (swipe && !self.native
+            && (swipe && (!self.native || region)
                 || !one_loop(children, self.bordered.contains(name), self.file))
             || Node::walk(children).any(windowed)
             || self.repeated.contains(name) && Node::walk(children).any(positioned)

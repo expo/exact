@@ -278,3 +278,110 @@ test('both windows that draw the same sections keep their group role', () => {
     ['a row in it', page => press(page, 'Pick meals 1')],
   ]);
 }, 120000);
+
+const redBlue = `      Feed():
+        section:
+          header:
+            text "Red"
+          text "Row"
+      Feed():
+        section:
+          header:
+            text "Blue"
+          text "Row"
+`;
+const repeated = `      for name in ["Red", "Blue"] key=name:
+        Feed():
+          section:
+            header:
+              text name
+            text "Row"
+      Feed():
+        section:
+          header:
+            text "Green"
+          text "Row"
+`;
+const list = `      list height=200 listStyle="inset-grouped":
+        children
+`;
+const stateless = `      Group(id="Red")
+      Group(id="Blue")
+component Group(id: string):
+  view:
+    column:
+      Feed():
+        for day in range(2) key=day:
+          section:
+            header:
+              text \`\${id} \${day}\`
+            text id
+`;
+
+// Each list of rows must name its own header, in the document and after the script mounts it.
+async function labels(name, calls, copies, expected, route = false) {
+  const button = `  state n = 0
+  action inc:
+    n = n + 1
+  view:
+    column:
+      button \`Add \${n}\` press=inc
+`;
+  const stack = `routes nav:
+  home "/"
+component App:
+  action follow(url: string):
+    nav = go(nav, url)
+  view:
+    column navigate=follow navigationKey=\`\${top(nav).id}\`:
+      for e in stack(nav) key=e.id:
+        column navigationKey=\`\${e.id}\` height=740:
+`;
+  for (const start of route ? [stack] : ['  view:\n    column:\n', button]) {
+    const app = route ? stack + calls.replace(/^      Group/gm, '          Group') : 'component App:\n' + start + calls;
+    const feed = '  slot\n  view:\n    column:\n' + list.repeat(copies);
+    const shared = app + 'component Feed:\n' + feed;
+    const separate = app.includes('component Group(')
+      ? app.replace('Group(id="Blue")', 'Second(id="Blue")') + 'component Second(' + app.split('component Group(')[1]
+      : app;
+    const copied = separate.replace('Feed()', 'Other()') + 'component Feed:\n' + feed + 'component Other:\n' + feed;
+    for (const source of [shared, copied]) {
+      const site = publish(name, source).site;
+      const html = readFileSync(join(site, 'index.html'), 'utf8');
+      const page = await newPage(), errors = [];
+      page.on('pageerror', error => errors.push(error.message));
+      try {
+        const read = markup => page.evaluate(html => {
+          const doc = html ? new DOMParser().parseFromString(html, 'text/html') : document;
+          return [...doc.querySelectorAll('[aria-labelledby]')].map(node => {
+            const id = node.getAttribute('aria-labelledby');
+            return [doc.querySelectorAll(`[id="${id}"]`).length, doc.getElementById(id)?.textContent];
+          });
+        }, markup);
+        const names = expected.map(label => [1, label]);
+        expect(await read(html)).toEqual(names);
+        await page.route('https://app.test/**', request => {
+          const path = new URL(request.request().url()).pathname;
+          return request.fulfill({path: join(site, path === '/' ? 'index.html' : path)});
+        });
+        await page.goto('https://app.test/');
+        if (start === button) {
+          await press(page, 'Add 0');
+          await page.getByRole('button', {name: 'Add 1', exact: true}).waitFor();
+        }
+        expect(await read()).toEqual(names);
+        expect(errors).toEqual([]);
+      } finally {
+        await page.close();
+      }
+    }
+  }
+}
+test('a repeated call names its own headers', () =>
+  labels('repeated', repeated, 1, ['Red', 'Blue', 'Green']), 30000);
+test('both lists that draw a fill name their own headers', () =>
+  labels('twice', redBlue, 2, ['Red', 'Red', 'Blue', 'Blue']), 30000);
+test('stateless callers keep distinct names for the same loop keys', async () => {
+  for (const route of [false, true])
+    await labels('stateless', stateless, 1, ['Red 0', 'Red 1', 'Blue 0', 'Blue 1'], route);
+}, 30000);

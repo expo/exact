@@ -422,32 +422,7 @@ pub(crate) fn route_choices<'a>(
     if scrollers.is_empty() || !components.iter().any(|c| Node::walk(&c.view).any(grouped)) {
         return BTreeSet::new();
     }
-    let may_scroll = |n: &Node| match n {
-        Node::Use { name, .. } => scrollers.contains(name.as_str()),
-        Node::Children { .. } => true,
-        _ => scrolls(n),
-    };
-    holding(components, |c| {
-        Node::walk(&c.view).any(|n| {
-            let Node::When {
-                cond,
-                then,
-                otherwise,
-                ..
-            } = n
-            else {
-                return false;
-            };
-            if NavPlace::arm_background(then)
-                .is_some_and(|grouped| NavPlace::arm_background(otherwise) == Some(grouped))
-            {
-                return false;
-            }
-            let names = crate::components_styles::free_names(cond);
-            crate::components::component_inputs(c).any(|p| names.contains(&p.name))
-                && (Node::walk(then).any(may_scroll) || Node::walk(otherwise).any(may_scroll))
-        })
-    })
+    holding(components, |c| !NavPlace::stable_scroller(&c.view))
 }
 
 /// Whether a scroller inside `n` lowers by what `n` says: it covers the sides of a window, or

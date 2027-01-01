@@ -228,6 +228,44 @@ fn supplied_sections_take_the_sheet_of_their_list() {
     }
 }
 
+#[test]
+fn each_supplied_loop_sets_its_own_section_margins() {
+    let source = r#"component App:
+  state open = true
+  action flip:
+    open = !open
+  view:
+    column width=340 height=900:
+      button (open ? "On" : "Off") press=flip testId="flip"
+      Feed():
+        for i in range(3) key=i:
+          section:
+            text `Bare ${i}`
+      Feed():
+        for i in range(15) key=i:
+          section:
+            header:
+              if open:
+                text `Title ${i}`
+            text `Row ${i}`
+component Feed:
+  slot
+  view:
+    list height=144 listStyle="inset-grouped" virtualized=true estimated-item-height=60:
+      children
+"#;
+    let steps = [("flip", None), ("flip", None)];
+    compare(source, 2, &steps);
+
+    let (app, body) = source.split_once("  view:\n").unwrap();
+    let (body, feed) = body.split_once("component Feed").unwrap();
+    let guarded = format!(
+        "{app}  view:\n    column:\n      if true:\n{}component Feed{feed}",
+        nest(body, 4)
+    );
+    compare(&guarded, 0, &steps);
+}
+
 /// A feed with sections of its own, called with text, with no text and with a state.
 fn own(list: &str, rows: &str, routed: bool) -> String {
     let calls: String = (["\"one\"", "\"\"", "named"].iter())
@@ -438,7 +476,40 @@ component Feed(grouped: bool):
       list listStyle="none" height=120:
         text "Row"
 "#;
-    compare(source, 0, &[]);
+    let derived = source.replace(
+        "  view:\n    if grouped:",
+        "  derive choose = grouped\n  view:\n    if choose:",
+    );
+    let (app, _) = source.split_once("    if grouped:").unwrap();
+    let earlier = format!(
+        r#"{app}    column:
+      if grouped:
+        column height=20 overflow="auto":
+          text "Earlier"
+      list listStyle="inset-grouped" height=120:
+        section:
+          text "Later"
+"#
+    );
+    let matched = app
+        .replace("grouped: bool", "grouped: string?")
+        .replace("grouped=false", "grouped=none")
+        .replace("grouped=true", "grouped=some(\"Title\")");
+    let matched = format!(
+        r#"{matched}    column:
+      match grouped:
+        some(title):
+          list listStyle="inset-grouped" height=120:
+            section:
+              text title
+        none:
+          list listStyle="none" height=120:
+            text "Row"
+"#
+    );
+    for page in [source, &derived, &earlier, &matched] {
+        compare(page, 0, &[]);
+    }
 }
 
 #[test]

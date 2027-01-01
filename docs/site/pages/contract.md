@@ -1242,8 +1242,11 @@ component Feed(title: string):
         children
 ```
 
-Each virtualized list needs an `estimated-item-height` and a `listStyle`: `"none"` for rows of your own drawing, or a grouped style when each use supplies a `for` of `section`s. Put `children` inside the list. On the web the same [fixed views](#long-lists) can go beside `children` as beside a loop, in one arm or both. A list with a `class`, `display`, `scroll-snap-type`, `keep-mounted`, `bind`, `refresh` or a reorder handler is copied for each use, even with `display="block"`. Each use supplies one `for`, whose rows are a box, a text, an image, a link or a button. A use gets a copy of its own in these cases:
+Give each virtualized list an `estimated-item-height`. For a grouped style, put only `children` inside the list and supply one `for` of `section`s at each call. For rows you draw yourself, use `listStyle="none"`. With that style on the web, [fixed views](#long-lists) can go beside `children` in one arm or both.
 
+A list with a `class`, `display`, `scroll-snap-type`, `keep-mounted`, `bind`, `refresh` or a reorder handler is copied for each use, even with `display="block"`. Each use supplies one `for`, whose rows are a box, a text, an image, a link or a button. The compiler also copies the list in the following cases.
+
+- On native hosts, a call inside `if`, `match` or `for` supplies grouped sections or swipe actions to a virtualized list.
 - The row has a `position`, an offset, a `transform`, a `max-height`, or a `height` in percent.
 - The row has a computed `height`, and also a margin or a `min-height`, or the list has a border.
 
@@ -1254,7 +1257,7 @@ A component can also share a grouped list around `children` or with sections of 
 - For sections of its own, use `if` with conditions that read only the component's state. A `match`, a control or another component in a section gives each call a copy.
 - Text, `press`, `href` and `testId` in those sections can read props. Give other attributes literal strings, numbers or booleans. A computed style or `none` gives each call a copy, even on a row of text.
 - For a list around `children`, leave off `compact`, `class`, `role` and `cardInset`.
-- A sidebar gets a copy. The first scroller sets the route's background. A call gets a copy if a prop can change whether that scroller is a grouped list.
+- A sidebar gets a copy. The first scroller sets the route's background. Under `navigationKey`, a call gets a copy unless the compiler can tell that every branch puts the same kind of scroller first.
 
 On the web, a list with sections of its own is shared where that makes the page smaller: in an app with routes when the sections hold more than text rows, and in a page without routes when they hold only text rows.
 

@@ -271,7 +271,7 @@ fn use_contexts<'a>(
                     (None, Some("open-guard"))
                 } else if holds_page(children) {
                     (None, Some("page_scroll"))
-                } else if around.scrolled.reads_children(name, children) {
+                } else if around.scrolled.reads_children(name, children, at.region) {
                     (None, Some("scroller_reads_children"))
                 } else if sized_scroll {
                     (None, Some("sized_children_scroll"))
@@ -354,6 +354,9 @@ fn use_contexts<'a>(
                     && attrs.iter().any(|a| a.name == "navigationKey");
                 at.scroller |= !around.scrollers.is_empty() && places_scroller(n, styles);
             }
+            Node::When { .. } | Node::Each { .. } | Node::Match { .. } | Node::MatchArms { .. } => {
+                at.region = true;
+            }
             _ => {}
         }
         // This also visits the calls in the children of a call.
@@ -395,6 +398,7 @@ struct Place {
     /// Where an element around it changes how a scroller lowers.
     scroller: bool,
     route: bool,
+    region: bool,
 }
 
 /// The components that read more of their place than the others, also through a component that

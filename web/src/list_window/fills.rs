@@ -1,7 +1,7 @@
 //! The windows of a plan, with those over rows that the calls of a component supply.
 use super::{admit, pitch, visit_list, Window};
 use crate::plan::Plan;
-use exact_core_engine::DevStyleSnapshot;
+use exact_core_engine::{style_snapshot::SsrOccurrence, DevStyleSnapshot};
 use exact_kernel_style::NodeType;
 use exact_plan::{ArmsId, NodesId, NodesRow, RegionsRow};
 use std::collections::BTreeMap;
@@ -216,10 +216,20 @@ pub(crate) fn shown(plan: &Plan, runner: &DevStyleSnapshot, view: u32) -> Option
     let list = runner.view_site(view)?;
     let window = pitch(plan, list)?;
     let supplied = || {
-        let row = runner.collection(view)?.rows.first()?;
-        let arm = plan.node(runner.view_site(row.root)?).arm?;
-        let fill = plan.region(plan.arm(arm).region).arm?;
-        all_windows(plan).fills.get(&(fill, list)).copied()
+        let fills = &all_windows(plan).fills;
+        if let Some(row) = runner.collection(view)?.rows.first() {
+            let arm = plan.node(runner.view_site(row.root)?).arm?;
+            let fill = plan.region(plan.arm(arm).region).arm?;
+            return fills.get(&(fill, list)).copied();
+        }
+        // An empty window has no row to identify the fill. Its list still belongs to a call.
+        runner.view_occurrences(view).rev().find_map(|step| {
+            let SsrOccurrence::Component(id) = step else {
+                return None;
+            };
+            let arm = plan.use_frame(id)?.slot_arm?;
+            fills.get(&(arm, list)).copied()
+        })
     };
     let own = (window.by_call || window.spaced_by_call)
         .then(supplied)
@@ -272,6 +282,47 @@ component Feed:
         let own = page.replacen("Feed()", "Other()", 1);
         let apart = format!("{own}component Feed:{feed}component Other:{feed}");
         [source, &apart].map(|source| component_page(MANIFEST, source))
+    }
+
+    #[test]
+    fn an_empty_window_has_its_own_section_spacing() {
+        let source = r#"component App:
+  state open = true
+  view:
+    column:
+      Feed():
+        for i in range(20) key=i:
+          section:
+            header:
+              if open:
+                text "Title"
+            text `Row ${i}`
+      Feed():
+        for i in range(0) key=i:
+          section:
+            header:
+              text "Title"
+            text `Row ${i}`
+component Feed:
+  slot
+  view:
+    list height=120 listStyle="inset-grouped" virtualized=true estimated-item-height=80:
+      children
+"#;
+        let mut raw = contract::compile(source).unwrap();
+        crate::grouped::neutral(&mut raw);
+        assert_eq!(raw.component_uses.len(), 2);
+        let plan = super::Plan::new(&raw);
+        let tree = plan.boot("/").unwrap();
+        assert_eq!(super::all_windows(&plan).fills.len(), 2);
+        let gaps = tree
+            .view_sites_all()
+            .into_iter()
+            .filter_map(|(view, _, _)| {
+                let window = super::shown(&plan, &tree, view)?;
+                Some((tree.collection(view)?.count, window.section_gap.is_some()))
+            });
+        assert_eq!(gaps.collect::<Vec<_>>(), [(20, true), (0, false)]);
     }
 
     /// Rows of 30 points take fixed places, and the others follow each other.

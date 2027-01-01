@@ -51,14 +51,55 @@ impl NavPlace {
         )
     }
 
-    /// A choice between two such scrollers at the same depth keeps the route's background.
-    pub(crate) fn arm_background(arm: &[Node]) -> Option<bool> {
-        match arm {
-            [Node::Element { tag, attrs, .. }] if scrolls_y(tag, attrs) == Some(true) => {
-                Some(Self::grouped_list(tag, attrs))
+    /// Every arm must agree on the first scroller's depth and kind. A different depth
+    /// can put a sibling first in the route's breadth-first search. Never assume which
+    /// arm survives substitution, even when the condition reads a derive.
+    pub(crate) fn stable_scroller(body: &[Node]) -> bool {
+        fn first(nodes: &[Node], in_choice: bool) -> Result<Option<(usize, bool)>, ()> {
+            let mut best = None;
+            for node in nodes {
+                let found = match node {
+                    Node::Element {
+                        tag,
+                        attrs,
+                        children,
+                        ..
+                    } => match scrolls_y(tag, attrs) {
+                        None => return Err(()),
+                        Some(true) => Some((0, NavPlace::grouped_list(tag, attrs))),
+                        Some(false) => first(children, in_choice)?.map(|(d, g)| (d + 1, g)),
+                    },
+                    Node::When { .. } | Node::Match { .. } | Node::MatchArms { .. } => {
+                        let mut arms = node.child_lists();
+                        let common = first(arms.next().unwrap_or_default(), true)?;
+                        for arm in arms {
+                            if first(arm, true)? != common {
+                                return Err(());
+                            }
+                        }
+                        common
+                    }
+                    // Unconditional calls and fills are checked separately. Inside
+                    // a choice they can put an unknown scroller ahead of the rest.
+                    Node::Use { .. } | Node::Children { .. } if in_choice => return Err(()),
+                    _ => {
+                        for children in node.child_lists() {
+                            if first(children, in_choice)?.is_some() && in_choice {
+                                return Err(());
+                            }
+                        }
+                        None
+                    }
+                };
+                if let Some((depth, _)) = found {
+                    if best.is_none_or(|(d, _)| depth < d) {
+                        best = found;
+                    }
+                }
             }
-            _ => None,
+            Ok(best)
         }
+        first(body, false).is_ok()
     }
 
     fn is_root(&self, first_root: bool, attrs: &[Attr]) -> bool {

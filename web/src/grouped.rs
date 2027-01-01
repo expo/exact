@@ -227,24 +227,27 @@ fn header_id(plan: &Plan, id: usize) -> String {
     direct(plan, id, PropId::Id).map_or_else(|| format!("{HEADER}{id}"), str::to_owned)
 }
 
-/// Whether each call of a shared component draws `site` again, in its body or in the children that
-/// the body supplies to another call.
+/// A header site can repeat in a shared body, in the loop around a call or at several
+/// outlets of the same fill. The fill's own arm stops before all three.
 pub(crate) fn by_call(plan: &Plan, site: usize) -> bool {
     let mut arm = plan.node(NodesId(site as u32)).arm;
     while let Some((outer, _)) = plan.arm_path(arm).last() {
         if plan.component_defs.iter().any(|def| def.arm == outer) {
             return true;
         }
-        let mut frames = plan.component_use_frames.iter();
-        let Some(frame) = frames.find(|f| f.slot_arm == Some(outer)) else {
+        let Some(call) = plan.fill_call(outer) else {
             return false;
         };
-        arm = plan.component_use(frame.use_id).arm;
+        arm = plan.caller_arm(call);
+        if plan.repeated(arm) || plan.keyed_fills().contains(&call.def) {
+            return true;
+        }
     }
     false
 }
 
-/// The id of the header `id`, as JavaScript at `from`. The key of a call holds those of its rows.
+/// A caller that writes a section outside its own list expands inline, so two such
+/// calls have distinct header sites. A list in a shared body uses the call's key.
 fn live_id(plan: &Plan, from: usize, id: usize) -> String {
     let name = header_id(plan, id);
     if by_call(plan, id) {

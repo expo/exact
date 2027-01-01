@@ -583,7 +583,7 @@ impl List {
         let index = SizeIndex::new(options.estimate).map_err(corrupt)?;
         let placement = placement::Placement::new(&options);
         let mut list = List {
-            section_space: crate::lists::cells::section_spacing(program.program, parent),
+            section_space: crate::lists::cells::section_spacing(program.program, site.region),
             site,
             options,
             #[cfg(all(target_os = "ios", exact_list_selection))]
