@@ -508,6 +508,7 @@ impl Host {
         hooks.underline_offset = super::text_language::underline_offset(plan);
         hooks.symbol_variants = selection::symbol_variants(plan);
         hooks.symbol_value = hooks.images && selection::symbol_value(plan);
+        hooks.button_symbols = hooks.images && hooks.button;
         hooks.symbol_modes = hooks.images && selection::symbol_modes(plan);
         hooks.symbol_paint |= hooks.symbol_modes;
         hooks.symbol_scale = hooks.images && selection::symbol_scale(plan);

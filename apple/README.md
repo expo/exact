@@ -368,6 +368,22 @@ component App:
       text size text-transform="uppercase"
 ```
 
+A symbol beside a button uses the image view. To put it on the button
+face, nest it inside the button. A fixed build includes the button symbol
+reader when the image can appear there, even under a condition. A host
+that accepts replacement plans keeps the reader for later buttons.
+
+```contract
+component App:
+  state shown = true
+  view:
+    column:
+      button:
+        text "Play"
+        if shown:
+          image "symbol:play-fill" -exact-symbol-effect="replace"
+```
+
 The `bytes::feature_bytes_follow_the_image_plan` test in `exact-apple-tool`
 builds the sample and a control with empty boxes in place of its images.
 Both use keyed rows and load data without an account. Their link maps must

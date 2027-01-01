@@ -355,8 +355,44 @@ fn symbol_effects_and_values_link_only_for_images_that_request_them() {
             );
             assert_eq!(
                 links.contains("func buttonReplacement("),
-                button && (reloadable || effect.contains("replace"))
+                button && reloadable
             );
+        }
+    }
+}
+
+#[test]
+fn button_symbols_follow_the_mount_even_when_the_image_is_conditional() {
+    for (indent, nested) in [("      ", false), ("        ", true)] {
+        let plan = contract::compile(&format!(
+            r#"component App:
+  state shown = true
+  view:
+    column:
+      button:
+        text "Play"
+{indent}if shown:
+{indent}  image "symbol:play-fill" -exact-symbol-effect="replace"
+"#
+        ))
+        .unwrap();
+        for reloadable in [false, true] {
+            let mut hooks = swift_hooks::SwiftHooks {
+                images: true,
+                button: true,
+                ..Default::default()
+            };
+            hooks.select_image_readers(&plan, reloadable);
+            let mut links = String::new();
+            hooks.emit(&mut links);
+            for reader in [
+                "func buttonSymbolUpdate(",
+                "symbolUpdate: buttonSymbolUpdate",
+                "func buttonReplacement(",
+                "func queueButtonFaceSizeHook(",
+            ] {
+                assert_eq!(links.contains(reader), nested || reloadable, "{reader}");
+            }
         }
     }
 }
