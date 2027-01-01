@@ -254,7 +254,9 @@ pub(super) fn emit_checks(
     header: &mut String,
     swift: &mut String,
 ) {
-    if delivery && selected.archive_plan.mac_relaunch {
+    let relaunch = delivery && selected.archive_plan.mac_relaunch;
+    crate::links_window::emit_window_records(selected, relaunch, header, swift);
+    if relaunch {
         swift.push_str(include_str!("../swift/Relaunch.swift"));
         swift_sources!(swift; selected.multi_window => [r#"
 @MainActor private func relaunchSettingsRoot(_ host: SessionView) -> String? {
@@ -280,6 +282,7 @@ private func reopenAuxiliary(_: ExactMacAppDelegate, _: RelaunchWindow) {}
         swift.push_str(
             r#"
 @inline(__always) func requestMacRelaunch(_: SessionView) {}
+@inline(__always) func macQuitReply(_: ExactMacAppDelegate, _ reply: NSApplication.TerminateReply) -> NSApplication.TerminateReply { reply }
 let macRestoringUpdate = false
 @inline(__always) func reopenMacUpdate(_: ExactMacAppDelegate) -> Bool { false }
 @inline(__always) func macRelaunchAfterQuit(_: ExactMacAppDelegate) -> (() -> Void)? { nil }
@@ -882,13 +885,15 @@ fn relaunch_requires_the_installed_command_even_with_other_window_commands() {
     let mut installed = update.clone();
     assert!(installed.remove(feature));
     assert!(stage(&installed, update).contains(feature));
-    for (source, enabled) in [
-        (source.to_owned(), true),
-        (source.replace("relaunch", "focus"), false),
+    for (source, enabled, router) in [
+        (source.to_owned(), true, false),
+        (source.replace("relaunch", "focus"), false, false),
+        (format!("routes nav:\n  home \"/\"\n{source}"), true, true),
     ] {
         let plan = contract::compile(&source).unwrap();
         let (selected, args) = crate::build::preview_recipe_args(&plan, &config, true).unwrap();
-        assert!(selected.window_commands);
+        assert!(selected.window_commands && !selected.archive_plan.restoration_state);
+        assert_eq!(selected.router, router);
         assert_eq!(
             args.iter().any(|arg| arg.contains("exact_mac_relaunch")),
             enabled
@@ -896,6 +901,17 @@ fn relaunch_requires_the_installed_command_even_with_other_window_commands() {
         for delivery in [false, true] {
             let (_, swift) = super::emit_with_updates(&selected, delivery, false, false);
             assert_eq!(swift.contains("let next = Process()"), enabled && delivery);
+            for entry in [
+                "let exportMacRecord =",
+                "let restoreMacRecord =",
+                "class MacWindowRecord:",
+            ] {
+                assert_eq!(
+                    swift.contains(entry),
+                    router && delivery,
+                    "{entry}, delivery={delivery}, router={router}"
+                );
+            }
         }
     }
 }

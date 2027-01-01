@@ -383,8 +383,10 @@ component App:
 ```
 
 With no update staged, the call does nothing. Otherwise macOS asks the
-app to quit. Cancelling leaves the current windows open and the update
-ready. Approving reopens the installed app with the windows in place.
+app to quit. The restart waits for the app to finish reviewing the quit.
+Cancelling leaves the current windows open and the update ready. A later
+ordinary quit exits normally. On approval, the installed app reopens the
+windows in place. If all windows were closed, they stay closed.
 Mark a window's state with `restore` to bring it back with the window.
 The same startup checks and rollback apply as on a normal launch.
 

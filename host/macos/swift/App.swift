@@ -343,12 +343,12 @@ final class ExactMacAppDelegate: NSObject, NSApplicationDelegate {
     let review = reviewMacQuit { approved in
       self.replyToQuit(approved ? self.finishQuit() : .terminateCancel)
     }
-    return review == .terminateNow ? finishQuit() : review
+    return macQuitReply(self, review == .terminateNow ? finishQuit() : review)
   }
 
   @MainActor func replyToQuit(_ reply: NSApplication.TerminateReply) {
     if reply != .terminateLater {
-      NSApp.reply(toApplicationShouldTerminate: reply == .terminateNow)
+      NSApp.reply(toApplicationShouldTerminate: macQuitReply(self, reply) == .terminateNow)
     }
   }
 

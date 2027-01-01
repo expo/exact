@@ -61,46 +61,22 @@ struct MacWindowPage {
     .unwrap();
 }
 
-pub(crate) fn emit_window_links(selected: &SelectedPlan, header: &mut String, swift: &mut String) {
-    hooks! { swift, selected.archive_plan.mac_before_unload;
-        @MainActor "retireMacUnload(_ host: SessionView)" =>
-            "MacUnloadReview.retire(host)";
-    }
-    if selected.archive_plan.mac_before_unload {
-        hooks! { swift, selected.clock;
-            @MainActor "advanceMacQuitClock(_ host: SessionView)" =>
-                "(host.wakeStorage as? MacWakeHost)?.advanceDuringQuit(host)";
-        }
-        swift.push_str(include_str!("../swift/BeforeUnload.swift"));
-    } else {
-        swift.push_str("@inline(__always) func allowsMacClose(_ window: ExactWindow) -> Bool { true }\n@inline(__always) func answerMacClose(_ host: SessionView, _ approve: Bool) -> Bool { false }\n");
-        hooks! { swift, selected.workspace;
-            @MainActor "reviewMacQuit(_ completion: @escaping @MainActor (Bool) -> Void) -> NSApplication.TerminateReply" => [r#"{
-  MacWorkspace.review(windows: NSApp.windows.compactMap { $0 as? ExactWindow }, quitting: true, completion: completion)
-}"#], ".terminateNow";
-        }
-    }
-    swift_sources!(swift; selected.archive_plan.show_picker && selected.archive_plan.file_picker => [
-        include_str!("../swift/PickerCommand.swift")
-    ] else r#"struct MacPickerCommand {
-  @inline(__always) mutating func consume(_ host: SessionView, _ kind: UInt32, _ arg: UInt32) -> Bool { false }
-}
-struct MacPickerFocus {
-  @inline(__always) func restore(_ host: SessionView?) {}
-}
-@inline(__always) func rememberPickerMenu(_ host: SessionView?, _ item: UInt32, _ button: () -> (UInt32, UInt32)?) {}
-"#);
-    swift_sources!(swift; selected.window_commands => [include_str!("../swift/WindowCommands.swift")]
-        else "struct MacWindowFade { @inline(__always) mutating func consume(_: SessionView, _: UInt32, _: UInt32) -> Bool { false } }\n@inline(__always) func applyMacWindowCommand(_ host: SessionView, _ kind: UInt32, _ arg: UInt32) {}\n");
-    let windows = selected.multi_window && !selected.origin;
-    let local_origin = selected.origin && selected.account.is_none();
-    swift_sources!(header; local_origin => ["bool exact_origin_view_waiting_for_records(void *);\n"]);
-    hooks! { swift, local_origin;
-        @MainActor "waitingForRecords(_ host: SessionView, _ session: UnsafeMutableRawPointer) -> Bool" =>
-            "host.firstFrameTime == nil && exact_origin_view_waiting_for_records(session)", "false";
-    }
+pub(crate) fn emit_window_records(
+    selected: &SelectedPlan,
+    relaunch: bool,
+    header: &mut String,
+    swift: &mut String,
+) {
     let restoration = selected.archive_plan.restoration_state;
-    let window_records = restoration || selected.archive_plan.mac_relaunch;
+    let window_records = restoration || (relaunch && selected.router);
+    if relaunch {
+        hooks! { swift, window_records;
+            @MainActor "exportRelaunchRecord(_ raw: UnsafeMutableRawPointer) -> Data?" =>
+                "MacWindowReply(raw).bytes", "nil";
+            @MainActor "restoreRelaunchRecord(_ window: ExactWindow, _ record: Data?)" =>
+                "MacWindowRecord.state(window).pending = record";
+        }
+    }
     if window_records {
         swift_sources!(swift; !restoration => ["let macRestoreWindows = false\n"]
             else if selected.archive_plan.development { "let macRestoreWindows = Bundle.main.object(forInfoDictionaryKey: \"ExactRestoreWindows\") as? Bool == true\n" }
@@ -139,6 +115,7 @@ struct MacPickerFocus {
 "#,
             );
         }
+        let windows = selected.multi_window && !selected.origin;
         let handle = optional(
             windows,
             "  guard let handle = app.appHandle else { return }\n",
@@ -162,6 +139,46 @@ struct MacPickerFocus {
     }
     if !window_records || !selected.worker_engine {
         swift.push_str(include_str!("../swift/NoWorkerRecord.swift"));
+    }
+}
+
+pub(crate) fn emit_window_links(selected: &SelectedPlan, header: &mut String, swift: &mut String) {
+    hooks! { swift, selected.archive_plan.mac_before_unload;
+        @MainActor "retireMacUnload(_ host: SessionView)" =>
+            "MacUnloadReview.retire(host)";
+    }
+    if selected.archive_plan.mac_before_unload {
+        hooks! { swift, selected.clock;
+            @MainActor "advanceMacQuitClock(_ host: SessionView)" =>
+                "(host.wakeStorage as? MacWakeHost)?.advanceDuringQuit(host)";
+        }
+        swift.push_str(include_str!("../swift/BeforeUnload.swift"));
+    } else {
+        swift.push_str("@inline(__always) func allowsMacClose(_ window: ExactWindow) -> Bool { true }\n@inline(__always) func answerMacClose(_ host: SessionView, _ approve: Bool) -> Bool { false }\n");
+        hooks! { swift, selected.workspace;
+            @MainActor "reviewMacQuit(_ completion: @escaping @MainActor (Bool) -> Void) -> NSApplication.TerminateReply" => [r#"{
+  MacWorkspace.review(windows: NSApp.windows.compactMap { $0 as? ExactWindow }, quitting: true, completion: completion)
+}"#], ".terminateNow";
+        }
+    }
+    swift_sources!(swift; selected.archive_plan.show_picker && selected.archive_plan.file_picker => [
+        include_str!("../swift/PickerCommand.swift")
+    ] else r#"struct MacPickerCommand {
+  @inline(__always) mutating func consume(_ host: SessionView, _ kind: UInt32, _ arg: UInt32) -> Bool { false }
+}
+struct MacPickerFocus {
+  @inline(__always) func restore(_ host: SessionView?) {}
+}
+@inline(__always) func rememberPickerMenu(_ host: SessionView?, _ item: UInt32, _ button: () -> (UInt32, UInt32)?) {}
+"#);
+    swift_sources!(swift; selected.window_commands => [include_str!("../swift/WindowCommands.swift")]
+        else "struct MacWindowFade { @inline(__always) mutating func consume(_: SessionView, _: UInt32, _: UInt32) -> Bool { false } }\n@inline(__always) func applyMacWindowCommand(_ host: SessionView, _ kind: UInt32, _ arg: UInt32) {}\n");
+    let windows = selected.multi_window && !selected.origin;
+    let local_origin = selected.origin && selected.account.is_none();
+    swift_sources!(header; local_origin => ["bool exact_origin_view_waiting_for_records(void *);\n"]);
+    hooks! { swift, local_origin;
+        @MainActor "waitingForRecords(_ host: SessionView, _ session: UnsafeMutableRawPointer) -> Bool" =>
+            "host.firstFrameTime == nil && exact_origin_view_waiting_for_records(session)", "false";
     }
     let retains_window = selected.account.is_some()
         || selected.archive_plan.mac_before_unload

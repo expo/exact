@@ -4,6 +4,9 @@
 @MainActor func addMacListDelete(to menu: NSMenu) {}
 @MainActor func closeMacUpdates(_ app: ExactMacAppDelegate) {}
 @MainActor func finishMacStreams() {}
+func macQuitReply(_: ExactMacAppDelegate, _ reply: NSApplication.TerminateReply)
+  -> NSApplication.TerminateReply
+{ reply }
 func reopenMacUpdate(_: ExactMacAppDelegate) -> Bool { false }
 func macRelaunchAfterQuit(_: ExactMacAppDelegate) -> (() -> Void)? { nil }
 @MainActor func installMacWorkspace(_ win: ExactWindow, _ view: SessionView) {}

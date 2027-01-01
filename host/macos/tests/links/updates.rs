@@ -140,47 +140,27 @@ fn seeded_static_release_test_ids_select_the_session_abi_swift_calls() {
 
 #[cfg(target_os = "macos")]
 #[test]
-fn macos_relaunch_only_brings_forward_visible_windows() {
-    let source = include_str!("../../swift/Relaunch.swift");
-    let show = &source[source.find("@MainActor func show(").unwrap()..];
-    let show = show.split_once("\n}").unwrap().0;
+fn macos_relaunch_reviews_quit_and_restores_windows() {
+    let app = include_str!("../../swift/App.swift");
+    let quit = &app[app.find("  func applicationShouldTerminate(").unwrap()
+        ..app.find("  @MainActor private func finishQuit(").unwrap()];
+    let documents = include_str!("../../swift/Documents.swift");
+    let install = &documents[documents
+        .find("extension MacWorkspace: NSWindowDelegate")
+        .unwrap()
+        ..documents.find("  func windowShouldClose(").unwrap()];
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("main.swift");
-    let probe = r#"
-import AppKit
-final class ExactWindow: NSWindow {
-  static let headless = false
-  var actions: [String] = []
-  override func miniaturize(_ sender: Any?) { actions.append("minimize") }
-}
-@MainActor func showMacWindow(_ window: ExactWindow) { window.actions.append("activate") }
-@MainActor func hideMacWindowIfKept(_ window: ExactWindow) -> Bool {
-  window.actions.append("hide")
-  return true
-}
-struct Saved {
-  let miniaturized: Bool
-  let hidden: Bool
-  SHOW
-}
-NSApplication.shared.setActivationPolicy(.prohibited)
-let window = ExactWindow(contentRect: .zero, styleMask: [], backing: .buffered, defer: true)
-for (minimized, hidden, action) in [
-  (false, true, "hide"), (false, false, "activate"), (true, false, "minimize")
-] {
-  window.actions = []
-  MainActor.assumeIsolated { Saved(miniaturized: minimized, hidden: hidden).show(window) }
-  if window.actions != [action] {
-    print("Expected \(action), got \(window.actions)")
-    exit(1)
-  }
-}
-"#;
-    std::fs::write(&path, probe.replace("SHOW", show)).unwrap();
+    let source = format!(
+        "{}\nextension ExactMacAppDelegate {{\n{quit}}}\n{install}}}\n{}",
+        include_str!("../../swift/Relaunch.swift"),
+        include_str!("Relaunch.swift"),
+    );
+    std::fs::write(&path, source).unwrap();
     assert!(std::process::Command::new("xcrun")
         .arg("swift")
         .arg(path)
-        .arg("--exact-background")
+        .args(["-ExactRelaunch", "--exact-background"])
         .status()
         .unwrap()
         .success());

@@ -347,8 +347,20 @@ fn restart(cancel: bool) {
     fs::copy(dir.join("private/delivery.json"), dir.join("delivery.json")).unwrap();
     let source = include_str!("relaunch.contract");
     let source = if cancel {
-        source.replace("    column:", "    column beforeunload=review:")
-            .replace("  view:", "  state stopped = false\n  action review:\n    if !stopped:\n      stopped = true\n      preventDefault()\n  view:")
+        source
+            .replace("    column:", "    column beforeunload=review:")
+            .replace(
+                "  view:",
+                r#"  state stopped = false
+  action review:
+    preventDefault()
+    if stopped:
+      close()
+    else:
+      stopped = true
+      cancelClose()
+  view:"#,
+            )
             + "      if stopped:\n        text \"Stayed\" testId=\"stayed\"\n"
     } else {
         String::from("routes nav:\n  home \"/\":\n    settings \"/settings\"\n    account \"/settings/account\"\n")

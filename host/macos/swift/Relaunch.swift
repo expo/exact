@@ -23,13 +23,13 @@ private struct RelaunchWindow: Codable {
     // Reusing Settings compares its original request with the new one, even on a subpage.
     settingsRoot = relaunchSettingsRoot(host)
     // Signed builds use a direct session, so the snapshot is ready before teardown.
-    record = MacWindowReply(raw).bytes
+    record = exportRelaunchRecord(raw)
   }
 
   @MainActor func prepare(_ window: ExactWindow, _ host: SessionView) {
     window.restored = frame
     window.setFrame(frame, display: false)
-    MacWindowRecord.state(window).pending = record
+    restoreRelaunchRecord(window, record)
   }
 
   @MainActor func show(_ window: ExactWindow?) {
@@ -44,38 +44,57 @@ private struct RelaunchWindow: Codable {
 }
 
 private enum MacRelaunch {
+  case checking, requesting, deferred
+
   static let key = unsafeBitCast(MacRelaunch.self, to: UnsafeRawPointer.self)
   static let flag = "-ExactRelaunch"
+
+  @MainActor static func set(_ app: ExactMacAppDelegate, _ state: MacRelaunch?) {
+    objc_setAssociatedObject(app, key, state, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
+  }
+
+  @MainActor static func state(_ app: ExactMacAppDelegate) -> MacRelaunch? {
+    objc_getAssociatedObject(app, key) as? MacRelaunch
+  }
 }
 
 var macRestoringUpdate: Bool { CommandLine.arguments.dropFirst().first == MacRelaunch.flag }
 
 @MainActor func requestMacRelaunch(_ view: SessionView) {
   guard let app = NSApp.delegate as? ExactMacAppDelegate,
-    objc_getAssociatedObject(app, MacRelaunch.key) == nil
+    MacRelaunch.state(app) == nil
   else { return }
   guard let host = DeliveryHost.attached(to: app) else {
     view.presentRefusal("relaunch() needs a working signed update store.")
     return
   }
   // Coalesce presses while checking. An unrelated quit must still exit normally.
-  objc_setAssociatedObject(app, MacRelaunch.key, true, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
+  MacRelaunch.set(app, .checking)
   host.readStaged { [weak view] staged in
-    defer {
-      objc_setAssociatedObject(app, MacRelaunch.key, nil, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
+    if staged, let view, !view.retired, DeliveryHost.attached(to: app) === host {
+      MacRelaunch.set(app, .requesting)
+      NSApp.terminate(nil)
     }
-    guard staged, let view, !view.retired, DeliveryHost.attached(to: app) === host
-    else { return }
-    // terminate returns if the app cancels, including after a deferred reply.
-    objc_setAssociatedObject(app, MacRelaunch.key, host, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
-    NSApp.terminate(nil)
+    // AppKit can cancel before consulting the delegate. Only an outstanding review survives.
+    if MacRelaunch.state(app) != .deferred { MacRelaunch.set(app, nil) }
   }
 }
 
+@MainActor func macQuitReply(_ app: ExactMacAppDelegate, _ reply: NSApplication.TerminateReply)
+  -> NSApplication.TerminateReply
+{
+  if let state = MacRelaunch.state(app), state != .checking {
+    if reply == .terminateLater { MacRelaunch.set(app, .deferred) }
+    if reply == .terminateCancel { MacRelaunch.set(app, nil) }
+  }
+  return reply
+}
+
 @MainActor func macRelaunchAfterQuit(_ app: ExactMacAppDelegate) -> (() -> Void)? {
-  guard objc_getAssociatedObject(app, MacRelaunch.key) is DeliveryHost,
+  guard let state = MacRelaunch.state(app), state != .checking,
     let executable = Bundle.main.executableURL
   else { return nil }
+  MacRelaunch.set(app, nil)
   let windows = NSApp.windows.compactMap { RelaunchWindow($0) }
   return {
     do {
@@ -109,7 +128,7 @@ var macRestoringUpdate: Bool { CommandLine.arguments.dropFirst().first == MacRel
     if let main = windows.first(where: { $0.primary }) {
       app.startIfNeeded(presentation: .restore, prepare: main.prepare)
       main.show(app.sessionView?.window as? ExactWindow)
-    } else if !windows.isEmpty {
+    } else {
       app.startIfNeeded(presentation: .auxiliariesOnly)
     }
     for other in windows where !other.primary { reopenAuxiliary(app, other) }

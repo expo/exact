@@ -455,14 +455,18 @@ file for a signed update, relaunches and then serves the intact file.
 
 A standalone Mac app with `delivery.json` can call `relaunch()`. Its signed
 capability selects the command. The delegate checks its update store.
-Only a staged release requests termination. AppKit reviews the quit as
-usual. Cancellation drops the request. At approved termination the host
-captures the open windows and their fenced navigation and state records
-(LLP 1212.000 D4). After clean shutdown it starts the installed executable
-with a private, single-use copy of those records. Ordinary launch selection
-and recovery still apply. Minimized windows stay minimized without taking
-focus. Settings keeps its opening URL so a request for the same window
-leaves the restored pane in place. The installed-app checks
+Only a staged release requests termination. The request survives a deferred
+quit review. Cancellation clears it so the next ordinary quit can exit.
+After approval the host captures the open windows. Only an app with routes
+or `restore` state needs the navigation and state records (LLP 1212.000 D4).
+After clean shutdown the host starts the installed executable with a private,
+single-use copy of the window list. Ordinary launch selection and recovery
+still apply.
+
+An empty list opens no window. Each window gets its frame at quit, even if
+the workspace saved a different frame. Minimized windows stay minimized
+without taking focus. Settings keeps its opening URL so a request for the
+same window leaves the restored pane in place. The installed-app checks
 `relaunch_after_cancel` and `relaunch_windows` use a signed release from
 a loopback origin. The latter closes the primary window before restart,
 reuses Settings and waits for the new release to become healthy.
