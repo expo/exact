@@ -1268,10 +1268,16 @@ fn only_a_word_edit_can_update_the_open_page() {
     };
     let (updated, version) = save("de", &de.replace("Mehr", "Weiter"));
     assert_eq!(version, format!("{} de", updated.revision));
+    let (updated, version) = save("en", &en.replace("Add", "More"));
+    assert_eq!(version, format!("{} en", updated.revision));
+    let extra = r#"{"count":"{n} items","add":"Add","extra":"Word"}"#;
     for (tag, text, pass) in [
         ("fr", de, true),
         ("fr", "", true),
-        ("en", &en.replace("Add", "More"), true),
+        ("en", &en.replace("Add", "{who}"), false),
+        ("en", en, true),
+        ("en", extra, true),
+        ("en", en, true),
         ("de", r#"{"count":"{n} Dinge"}"#, true),
         ("de", r#"{"count":"{wrong} Dinge"}"#, false),
         ("de", "{", false),

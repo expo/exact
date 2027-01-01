@@ -484,6 +484,7 @@ pub(crate) fn shell_codec(plan: &Plan, launch: bool, activation: &mut String) ->
 
 fn shell_boot(
     plan: &Plan,
+    census: &Census,
     runtime: &str,
     manifest: &str,
     codec: &str,
@@ -542,10 +543,15 @@ fn shell_boot(
         "const opening=()=>{{const d=codec.routeURL(location.pathname+location.search,true),names=[{first}d.row.name];{asks}{parents}{roots}return names}};"
     ));
     let start = pick(hides, "document.body.exactStart=");
-    let load = pick(texts.is_some(), ",texts.open(names)");
-    if let Some(texts) = texts {
+    let load = if let Some(texts) = texts {
         setup.push_str(&hold_texts(texts));
-    }
+        ",texts.open(names)".to_owned()
+    } else if crate::texts::base_file(plan, census) {
+        let read = crate::texts::fetch_base(plan);
+        format!(",{read}.then(table=>r.exactBase=table)")
+    } else {
+        String::new()
+    };
     let open = format!(
         concat!(
             "Promise.resolve().then(()=>{{let names;try{{names=opening()}}",
@@ -1049,6 +1055,7 @@ pub(crate) fn split(
             let object = object.transpose()?;
             shell_boot(
                 plan,
+                census,
                 &runtime,
                 &manifest,
                 codec,

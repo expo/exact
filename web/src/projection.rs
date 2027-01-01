@@ -561,6 +561,16 @@ pub(crate) fn project_plan<'p>(
             crate::control::activate(plan, &mut page).map_err(unsupported)?;
             crate::markup::row::finish(context.census, &mut page);
             crate::mutation::listen_before_start(plan, &mut page);
+            if crate::texts::base_file(plan, context.census) {
+                // The opening markup can predate a save. Show it once the live view has its texts.
+                page.host_head
+                    .push_str("<style data-exact-texts>body{visibility:hidden}</style>");
+                if !page.activation_module {
+                    // The split shell loads the table with its modules. An inline script awaits it.
+                    std::sync::Arc::make_mut(&mut page.activation)
+                        .insert_str("<script>(".len(), "async ");
+                }
+            }
         }
     } else if literal_mode.is_none() {
         page.activation = page

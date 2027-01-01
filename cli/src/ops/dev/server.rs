@@ -348,10 +348,7 @@ impl DevServer {
         let active = Arc::clone(&self.state.active.lock().unwrap());
         let edit = changed
             .filter(|_| {
-                !self.release
-                    && active.error_html.is_none()
-                    && self.last_app_code_error.is_none()
-                    && self.warnings.is_empty()
+                !self.release && active.error_html.is_none() && self.last_app_code_error.is_none()
             })
             .and_then(|path| {
                 self.session
@@ -368,7 +365,7 @@ impl DevServer {
                     paths,
                     true,
                     false,
-                    Vec::new(),
+                    self.warnings.clone(),
                     summary,
                 )
             } else {
@@ -392,6 +389,10 @@ impl DevServer {
                 }
                 let mut warnings: Vec<_> =
                     envelope.findings.iter().map(exact_diag::render).collect();
+                // Wording edits keep the compiler's warnings. Other findings need a fresh build.
+                if !warnings.is_empty() {
+                    self.session.forget_translation();
+                }
                 let compiler = envelope.result["layout_warnings"].as_array();
                 let compiler = compiler.into_iter().flatten().filter_map(|w| w.as_str());
                 warnings.extend(compiler.map(|warning| format!("warning: {warning}")));
@@ -478,7 +479,10 @@ impl DevServer {
         } else if passed {
             match self.serve_previews(&out) {
                 Ok(previews) => next.previews = previews,
-                Err(why) => warnings.push(format!("warning: {why}")),
+                Err(why) => {
+                    self.session.forget_translation();
+                    warnings.push(format!("warning: {why}"));
+                }
             }
         }
         let repeated = !publish_web && warnings == self.warnings;
