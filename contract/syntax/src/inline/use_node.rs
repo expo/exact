@@ -1235,7 +1235,15 @@ fn prepare_use<'a>(
             path: ctx.path.clone(),
         })
     });
-    let provides = providers::place(&c.provides, Origin::View, c, &derives, &mut child, &shared, ctx);
+    let provides = providers::place(
+        &c.provides,
+        Origin::View,
+        c,
+        &derives,
+        &mut child,
+        &shared,
+        ctx,
+    );
     let reusable = !rename && !shared.is_empty();
     let cached = ctx.placed_views.get(&index).filter(|v| {
         reusable
