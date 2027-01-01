@@ -67,7 +67,7 @@ Native hosts impose no batch size, record count, or kept-table limit of Exact's 
 
 **Gaps**
 
-- `app.kt` on watchOS (2026-12-31): The Kotlin kit lacks Watch bindings and a verified watchOS build. Use app.swift on watchOS.
+- `app.kt` on watchOS (2026-12-31): watchOS cannot build app.kt because the Kotlin kit lacks Watch bindings. Use app.swift on watchOS.
 - `app.aln` on watchOS (2026-12-31): Alien 0.1.1 has no watchOS target; remove app.aln or use app.rs, app.c, app.cpp, app.zig, app.lsr, app.blood, or app.swift on watchOS.
 - `app.aln` on Windows (2026-12-31): Alien 0.1.1 publishes no Windows host compiler binary (its unreleased cross-built alien.exe rejects --lib); remove app.aln on Windows or use another language.
 
@@ -88,7 +88,7 @@ Native hosts impose no batch size, record count, or kept-table limit of Exact's 
 
 **Gaps**
 
-- `app.kt` on watchOS (2026-12-31): The Kotlin kit lacks Watch bindings and a verified watchOS build. Use app.swift on watchOS.
+- `app.kt` on watchOS (2026-12-31): watchOS cannot build app.kt because the Kotlin kit lacks Watch bindings. Use app.swift on watchOS.
 - `app.aln` on watchOS (2026-12-31): Alien 0.1.1 has no watchOS target; remove app.aln or use app.rs, app.c, app.cpp, app.zig, app.lsr, app.blood, or app.swift on watchOS.
 - `app.aln` on Windows (2026-12-31): Alien 0.1.1 publishes no Windows host compiler binary (its unreleased cross-built alien.exe rejects --lib); remove app.aln on Windows or use another language.
 
@@ -116,7 +116,7 @@ Native hosts impose no batch size, record count, or kept-table limit of Exact's 
 - `app.ts` on Web (2026-12-30): Ordinary app.ts on the web cannot call fetch without modules app-sources or dataActor.
 - `app.ts` on Linux (2026-12-30): Linux runs app.ts calls one at a time on one worker thread.
 - `app.ts` on Windows (2026-12-30): Windows runs app.ts calls one at a time on one worker thread.
-- `app.kt` on watchOS (2026-12-31): The Kotlin kit lacks Watch bindings and a verified watchOS build. Use app.swift on watchOS.
+- `app.kt` on watchOS (2026-12-31): watchOS cannot build app.kt because the Kotlin kit lacks Watch bindings. Use app.swift on watchOS.
 - `app.aln` on watchOS (2026-12-31): Alien 0.1.1 has no watchOS target; remove app.aln or use app.rs, app.c, app.cpp, app.zig, app.lsr, app.blood, or app.swift on watchOS.
 - `app.aln` on Windows (2026-12-31): Alien 0.1.1 publishes no Windows host compiler binary (its unreleased cross-built alien.exe rejects --lib); remove app.aln on Windows or use another language.
 
@@ -144,7 +144,7 @@ Native hosts impose no batch size, record count, or kept-table limit of Exact's 
 - `app.ts` on Web (2026-12-30): Ordinary app.ts on the web requires modules app-sources or dataActor to send HTTP.
 - `app.ts` on Linux (2026-12-30): Ordinary app.ts on Linux can send exact:http only from a sent mutation, not from a resource.
 - `app.ts` on Windows (2026-12-30): Ordinary app.ts on Windows can send exact:http only from a sent mutation, not from a resource.
-- `app.kt` on watchOS (2026-12-31): The Kotlin kit lacks Watch bindings and a verified watchOS build. Use app.swift on watchOS.
+- `app.kt` on watchOS (2026-12-31): watchOS cannot build app.kt because the Kotlin kit lacks Watch bindings. Use app.swift on watchOS.
 - `app.aln` on watchOS (2026-12-31): Alien 0.1.1 has no watchOS target; remove app.aln or use app.rs, app.c, app.cpp, app.zig, app.lsr, app.blood, or app.swift on watchOS.
 - `app.aln` on Windows (2026-12-31): Alien 0.1.1 publishes no Windows host compiler binary (its unreleased cross-built alien.exe rejects --lib); remove app.aln on Windows or use another language.
 
@@ -184,7 +184,7 @@ Native hosts impose no batch size, record count, or kept-table limit of Exact's 
 
 **Gaps**
 
-- `app.kt` on watchOS (2026-12-31): The Kotlin kit lacks Watch bindings and a verified watchOS build. Use app.swift on watchOS.
+- `app.kt` on watchOS (2026-12-31): watchOS cannot build app.kt because the Kotlin kit lacks Watch bindings. Use app.swift on watchOS.
 - `app.aln` on watchOS (2026-12-31): Alien 0.1.1 has no watchOS target; remove app.aln or use app.rs, app.c, app.cpp, app.zig, app.lsr, app.blood, or app.swift on watchOS.
 - `app.aln` on Windows (2026-12-31): Alien 0.1.1 publishes no Windows host compiler binary (its unreleased cross-built alien.exe rejects --lib); remove app.aln on Windows or use another language.
 
@@ -213,7 +213,7 @@ Native hosts impose no batch size, record count, or kept-table limit of Exact's 
 - `app.ts` on Web (2026-12-30): Ordinary app.ts forbids top-level mutable state on the web outside dataActor.
 - `app.ts` on Linux (2026-12-30): Ordinary app.ts keeps no state between calls on Linux outside dataActor.
 - `app.ts` on Windows (2026-12-30): Ordinary app.ts keeps no state between calls on Windows outside dataActor.
-- `app.kt` on watchOS (2026-12-31): The Kotlin kit lacks Watch bindings and a verified watchOS build. Use app.swift on watchOS.
+- `app.kt` on watchOS (2026-12-31): watchOS cannot build app.kt because the Kotlin kit lacks Watch bindings. Use app.swift on watchOS.
 - `app.aln` on watchOS (2026-12-31): Alien 0.1.1 has no watchOS target; remove app.aln or use app.rs, app.c, app.cpp, app.zig, app.lsr, app.blood, or app.swift on watchOS.
 - `app.aln` on Windows (2026-12-31): Alien 0.1.1 publishes no Windows host compiler binary (its unreleased cross-built alien.exe rejects --lib); remove app.aln on Windows or use another language.
 
@@ -234,7 +234,7 @@ Native hosts impose no batch size, record count, or kept-table limit of Exact's 
 
 **Gaps**
 
-- `app.kt` on watchOS (2026-12-31): The Kotlin kit lacks Watch bindings and a verified watchOS build. Use app.swift on watchOS.
+- `app.kt` on watchOS (2026-12-31): watchOS cannot build app.kt because the Kotlin kit lacks Watch bindings. Use app.swift on watchOS.
 - `app.aln` on watchOS (2026-12-31): Alien 0.1.1 has no watchOS target; remove app.aln or use app.rs, app.c, app.cpp, app.zig, app.lsr, app.blood, or app.swift on watchOS.
 - `app.aln` on Windows (2026-12-31): Alien 0.1.1 publishes no Windows host compiler binary (its unreleased cross-built alien.exe rejects --lib); remove app.aln on Windows or use another language.
 
