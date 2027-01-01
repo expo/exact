@@ -692,7 +692,31 @@ pub(crate) fn prove(
             why: "translated text",
         });
     }
+    if shows_context(plan, url, runner) {
+        return Proof::Refused(Reason::Unproved {
+            why: "the address can open this page over another tab",
+        });
+    }
     Proof::Static
+}
+
+/// Whether an address can open a page over another tab. `_context` cannot name a tab with a
+/// required query.
+pub(crate) fn page_contexts(plan: &Plan) -> bool {
+    let needs_query = |route: usize| {
+        let mut params = plan.route_params.iter();
+        params.any(|p| p.route.0 as usize == route && p.is_query && p.required)
+    };
+    let mut named = (plan.routes.iter().enumerate())
+        .filter(|(id, row)| row.tab && !row.notfound && !needs_query(*id));
+    named.nth(1).is_some() && plan.routes.iter().any(|r| !r.notfound && !r.tab)
+}
+
+/// Whether `_context` in the address of the page at `url` can change what it shows.
+pub(crate) fn shows_context(plan: &Plan, url: &str, runner: &DevStyleSnapshot) -> bool {
+    page_contexts(plan)
+        && (plan.route_pattern(url)).is_some_and(|id| !plan.routes[id].tab)
+        && crate::active::reads_context(plan, crate::regions::shown_codes(plan, runner))
 }
 
 /// For a page without a script of its own. A link can have opened it in the document of the page before.
@@ -702,7 +726,7 @@ pub(crate) const RELOAD: &str = concat!("<script>", include_str!("back-reload.js
 
 /// The pages that can open another one in place: those with a script, if an action writes the
 /// address or the app follows its links itself. Each has its route and the routes it cannot draw.
-#[derive(Default)]
+#[derive(Default, serde::Serialize, serde::Deserialize)]
 pub(crate) struct Openers(Vec<(Option<usize>, BTreeSet<String>)>);
 
 impl Openers {

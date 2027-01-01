@@ -526,6 +526,22 @@ The type check and those passes still copy `children` into each place in cases s
 
 On a page with more than 8,192 elements and regions, the type check also reads calls of one component once when their arguments are equal. It still copies a call that passes `children`. It also copies a call whose component contains an `id`, a `resource`, a `mutation`, a `task`, a `report`, a `button` without an `appearance` or a status read of a prop such as `pending(data)`, directly or in a component that it calls.
 
+To stop a compile before a machine or job runs out of memory, set either or both limits. Leave room below the external limit.
+
+```sh
+contract check app.contract --max-sites 400000 --json
+contract build app.contract --max-memory 8GiB -o out.plan
+exact build web --max-memory 8GiB
+exact dev web --max-sites 400000 --max-memory 8GiB
+```
+
+Both limits are off by default. A third always applies: a value that a component receives can hold at most 4,194,304 expressions. To share them across builds, add `"compiler": {"maxSites": 400000, "maxMemory": "8GiB"}` to `app.json`. Each command-line flag overrides its own setting.
+
+- `--max-sites` limits one expansion at a time. Use the `sites` count from `--progress`. A shared component can serve many calls with one body. A repeated `children` fill counts at each placement. The count starts over for the next expansion.
+- `--max-memory` takes a positive whole number of bytes, optionally followed by `B`, `KiB`, `MiB` or `GiB`. It measures the compiler process on the machine running the build. On macOS it reads physical footprint, which can differ from the RSS in `--progress`. On Linux it reads resident memory and on Windows private bytes. Exact samples during expansion, on each selection pass and during lowering. Memory can cross the limit between samples. A reading can be unavailable, and other processes have their own memory use. Keep the external guard.
+
+A `compile-budget` error leaves the previous plan untouched. In `exact dev`, the terminal shows the error and the last good page stays open. Save a smaller edit to try again. With `--json`, the diagnostic's `budget` gives the phase, the latest selection pass (zero before selection), the metric, observed value, limit and unit, and up to five components with the most call sites so far. If a large value caused it, `related` lists the values it was built from in order, each with its place and the number of expressions it holds. A value that grows by a fixed amount is fine. Where each holds at least twice the one before, [put the condition around the whole record](contract.md#provide-and-inject).
+
 Use `--costs` to find out which calls share a body and how much space each component takes in the plan.
 
 ```sh
@@ -590,7 +606,13 @@ EXACT_FRAMING_CENSUS=progress exact dev web --once --no-interactive 2> progress.
 grep '"boundary":"web_publish"' progress.txt
 ```
 
-If a constant removes a branch, the publisher first checks the full plan for errors. Those `web_prepare` lines have `"check_only":1`. The `web_publish` line follows that check, after the build releases the full plan and its source locations. Here `nodes` counts the final plan and `kept` counts the view nodes in parsed files saved for the next edit, at most 16,384.
+If a constant removes a branch, the publisher first checks the full plan for errors. Those `web_prepare` lines have `"check_only":1`. To see the memory of both steps, run this.
+
+```sh
+grep -E '"phase":"web_prepare"|"ended":"web_views"' progress.txt
+```
+
+In most apps the check keeps no pages, so `bytes` on its `web_views` line is small however many pages there are. Compare `peak_rss_mib` on the two `web_views` lines: the second is higher only if publishing needs more than the check did. The check keeps its pages if the app uses `client_shell`, live replies or server-driven screens. In a release it also keeps them if the build splits a page into regions or modules, or if a page can start its script at the first input. The `web_publish` line follows that check, after the build releases the full plan and its source locations. Here `nodes` counts the final plan and `kept` counts the view nodes in parsed files saved for the next edit, at most 16,384.
 
 Compare `live_bytes` with `footprint_bytes` on that line. The first counts memory the allocator still has in use across the process. The second is the physical footprint on macOS, or the process's share of resident and swapped pages on Linux. A large gap can include freed space on pages that still hold live data. These fields appear only where the host supplies both measurements. If memory grows after this line, look at `web_prepare`, `web_views`, `web_regions`, `web_documents` and `web_assets` to see which step is running.
 
@@ -627,4 +649,4 @@ component Frame(wide: bool):
 
 For example, if a call passes `Choice(on=true)` and its view branches on `if on:`, the compiler checks both arms. At `prune` it releases the full view and action bodies before expanding the chosen arm. A second `lower` after `prune` builds the smaller candidate. An error in the other arm still stops the build.
 
-A build for one platform compiles the app twice if the app has conditions on `exactPage().platform`: the whole app, and the app for that platform. The two run at the same time while the view is small, and the lines of the second then have `"program":"selected"`. When the view has more than 16,384 nodes, with `children` counted in every branch that draws them, the second waits until the first has given its memory back. The `nodes` after `check` can be far fewer, because they count such `children` once. Its lines then stand between the `phase` and the `ended` of `selected`.
+A build for one platform compiles the app twice if the app has conditions on `exactPage().platform`: the whole app, and the app for that platform. The two run at the same time while the view is small, and the lines of the second then have `"program":"selected"`. When the view has more than 16,384 nodes, with `children` counted in every branch that draws them, the second waits until the first has given its memory back. It also waits under `--max-sites`, `--max-memory` or their `app.json` settings. The `nodes` after `check` can be far fewer, because they count such `children` once. Its lines then stand between the `phase` and the `ended` of `selected`.

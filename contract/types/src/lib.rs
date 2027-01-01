@@ -94,7 +94,7 @@ pub use payload::{
 };
 pub use selection::{
     alternate_event_record, defaults_to_empty, event_hands, event_record, optional_field,
-    OPTIONAL_EVENT_FIELDS,
+    takes_image_load_size, OPTIONAL_EVENT_FIELDS,
 };
 pub use url::normalize_http_origin;
 /// The strings call and the tables it is checked against (LLP 1060).
@@ -1224,6 +1224,9 @@ fn check_with_sites(
     } else {
         contract_syntax::inline::expand_checked_for_verification(&called)
     };
+    if file.excess().is_some() {
+        return (Err(Vec::new()), sink.holes);
+    }
     for e in refused {
         sink.push(TypeError::new(e.id, e.message, e.span));
     }

@@ -804,6 +804,7 @@ dependencies = [
  "exact-plan-observe",
  "exact-route",
  "exact-scene",
+ "exact-svg-file",
  "icu_casemap",
  "icu_normalizer",
  "libc",
@@ -2059,6 +2060,7 @@ dependencies = [
  "exact-op",
  "exact-origin-state",
  "exact-partition-writer",
+ "exact-pkg-auth-session",
  "exact-pkg-background",
  "exact-pkg-clipboard",
  "exact-pkg-contacts",
@@ -2683,10 +2685,12 @@ dependencies = [
 name = "exact-diag"
 version = "0.1.0"
 dependencies = [
+ "libc",
  "serde",
  "serde_json",
  "sha2 0.10.9",
  "toml",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -4513,7 +4517,6 @@ dependencies = [
  "serde",
  "serde_json",
  "tempfile",
- "tz-rs",
  "tzdb",
  "ureq",
 ]
@@ -4966,6 +4969,7 @@ dependencies = [
  "cssparser 0.37.0",
  "exact-kernel-style",
  "exact-num",
+ "resvg",
 ]
 
 [[package]]
