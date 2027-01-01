@@ -303,8 +303,24 @@ export function modalLiveRows({publish, published, test}) {
       filled(repriced);
       if (shadow) await press(page, 'Close Viewer');
       else {
+        // What stands in the window after each paint that follows Back.
+        await page.evaluate(() => {
+          window.painted = [];
+          addEventListener('popstate', () => {
+            const list = document.querySelector('[data-testid=rows]');
+            const look = () => requestAnimationFrame(() => setTimeout(() => {
+              painted.push([...list.querySelectorAll('[data-testid=row]')].some(row => {
+                const box = row.getBoundingClientRect();
+                return box.bottom > 1 && box.top < innerHeight - 1;
+              }));
+              if (painted.length < 4) look();
+            }));
+            look();
+          }, {once: true});
+        });
         await page.goBack();
-        await settle(page);
+        await page.waitForFunction(() => painted.length === 4);
+        expect(await page.evaluate(() => painted)).toEqual([true, true, true, true]);
       }
       const closed = await reading(page);
       filled(closed);

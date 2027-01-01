@@ -324,7 +324,7 @@ pub(crate) fn publish(plan: &Plan, page: &mut Page) {
     page.run_fixed(&script);
 }
 
-/// Only offsets, commands and metrics refer to the port after the embed rewrites.
+/// Only offsets, scroll handlers and metrics refer to the port after the embed rewrites.
 pub(crate) fn embed_port(plan: &Plan, script: &str) -> &'static str {
     pick(selected(plan) && script.contains("__page"), EMBED_PORT)
 }

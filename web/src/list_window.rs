@@ -588,7 +588,9 @@ fn admit(
     let options = role.as_deref() == Some("listbox");
     let images = lazy && (image(&row, 0) || descendants(plan, parent, row.arm, 0, &image));
     let covered = document && crate::page_scroll::selected(plan) && crate::routes::layered(plan);
-    let presented = (covered || fixed.is_none() || images)
+    // Measured heights serve the return to a visit. An app that restores no scroll box keeps none.
+    let keeps = fixed.is_none() && crate::route_scroll::places(plan);
+    let presented = (covered || keeps || images)
         && !plan.facts.split_navigation
         && crate::routes::layered(plan)
         && crate::output::has_overlay(plan);

@@ -341,6 +341,13 @@ component Feed:{feed}"#
             assert!(html.contains("function _c0"));
             assert_eq!(html.contains("function windowImages("), row == pictures);
             assert_eq!(html.contains("routePresenters()"), presents, "{row}");
+
+            // Without a restored box, the page keeps no heights and only the pictures need the mark.
+            let manual = source.replace("list height", "list scroll-restoration=\"manual\" height");
+            assert_ne!(manual, source);
+            let html = component_page(MANIFEST, &manual);
+            assert!(!html.contains("savedPixel"));
+            assert_eq!(html.contains("routePresenters()"), row == pictures, "{row}");
         }
     }
 
