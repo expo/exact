@@ -43,9 +43,7 @@ pub(crate) fn icons<C: Sources>(
     rows.iter()
         .flatten()
         .filter_map(|row| {
-            let display::host::status::Face::Drawn(image) =
-                host.row_face(row, side, 0xffffffff, false)?
-            else {
+            let display::host::status::Face::Drawn(image) = host.row_symbol(row, side)? else {
                 return None;
             };
             Some((row.node, (*image).clone()))
