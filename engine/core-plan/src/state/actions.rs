@@ -271,7 +271,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
             args.extend(extra_args.iter().take(remaining).cloned());
             #[cfg(exact_host_appkit)]
             let before = s.commands().len();
-            let changed = s.invoke_from(action, &args, context, |_, _| Ok(()), true, Some(kind))?;
+            let changed = s.invoke_event(action, &args, context, kind)?;
             #[cfg(exact_host_appkit)]
             if kind == EventKind::Wheel
                 || (crate::PARAGRAPH_MENUS && kind == EventKind::Contextmenu)
@@ -294,7 +294,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         context: Context<Value>,
         before_settlement: impl FnOnce(&mut Turn<'_>, &State) -> Result<(), CoreFault>,
     ) -> Result<Vec<SlotsId>, ActionError> {
-        self.invoke_from(id, params, context, before_settlement, false, None)
+        self.invoke_from(id, params, context, before_settlement, false, false)
     }
 
     pub(super) fn invoke_input(
@@ -303,23 +303,37 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         params: &[Value],
         context: Context<Value>,
     ) -> Result<Vec<SlotsId>, ActionError> {
-        self.invoke_from(id, params, context, |_, _| Ok(()), true, None)
+        self.invoke_from(id, params, context, |_, _| Ok(()), true, false)
     }
 
-    pub(super) fn invoke_from(
+    pub(super) fn invoke_event(
+        &mut self,
+        id: ActionsId,
+        params: &[Value],
+        context: Context<Value>,
+        _kind: EventKind,
+    ) -> Result<Vec<SlotsId>, ActionError> {
+        #[cfg(any(not(exact_core_product), exact_mac_reports))]
+        if _kind == EventKind::Beforeunload {
+            return self.invoke_from(id, params, context, |_, _| Ok(()), true, true);
+        }
+        self.invoke_input(id, params, context)
+    }
+
+    fn invoke_from(
         &mut self,
         id: ActionsId,
         params: &[Value],
         context: Context<Value>,
         before_settlement: impl FnOnce(&mut Turn<'_>, &State) -> Result<(), CoreFault>,
         _user_move: bool,
-        _event: Option<EventKind>,
+        _collect: bool,
     ) -> Result<Vec<SlotsId>, ActionError> {
         let input = Call::new(&self.plan, id, params)?;
         let writes = |plan: &Plan, state: &State, _: &mut Turn<'_>| {
             let snapshot = BTreeMap::new();
             #[cfg(any(not(exact_core_product), exact_mac_reports))]
-            let snapshot = if _event == Some(EventKind::Beforeunload) {
+            let snapshot = if _collect {
                 reports::<DATA, SELECT>(plan, state)?
             } else {
                 snapshot
