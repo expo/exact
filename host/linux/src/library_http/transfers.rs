@@ -24,7 +24,7 @@ use std::{
     path::{Path, PathBuf},
     sync::{
         atomic::{AtomicU64, Ordering},
-        Arc, Mutex,
+        Arc, Mutex, Weak,
     },
     time::{Duration, Instant},
 };
@@ -71,10 +71,10 @@ struct Owner {
     next_id: Arc<AtomicU64>,
 }
 
-/// All openings of compiled code in one app share the journal. Only the first
-/// reconciles an interrupted run. Each opening checks its own grants.
+/// Concurrent windows share recovery and running transfers. A launcher can
+/// outlive all windows, so only windows keep the transfer owner alive.
 #[derive(Default)]
-pub(crate) struct Journal(Mutex<Option<Arc<Owner>>>);
+pub(crate) struct Journal(Mutex<Weak<Owner>>);
 
 impl std::fmt::Debug for Journal {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -91,17 +91,20 @@ impl Journal {
     ) -> Result<Arc<DesktopTransferBackend>, String> {
         let session = fetch_session_from_grants(grants)?;
         let mut slot = self.0.lock().unwrap();
-        if slot.is_none() {
-            *slot = Some(Owner::open(dir.clone(), make_client)?);
-        }
-        let owner = slot.as_ref().unwrap();
-        if owner.state.lock().unwrap().store_file.parent() != Some(dir.as_path()) {
-            return Err("Transfer folder changed during this app session.".into());
-        }
+        let owner = if let Some(owner) = slot.upgrade() {
+            if owner.state.lock().unwrap().store_file.parent() != Some(dir.as_path()) {
+                return Err("Transfer folder changed during this app session.".into());
+            }
+            owner
+        } else {
+            let owner = Owner::open(dir, make_client)?;
+            *slot = Arc::downgrade(&owner);
+            owner
+        };
         Ok(Arc::new(DesktopTransferBackend {
-            owner: owner.clone(),
-            session,
             window: owner.next_id.fetch_add(1, Ordering::Relaxed),
+            owner,
+            session,
         }))
     }
 }
@@ -441,6 +444,9 @@ impl TransferRunner {
                     }
                     HeadAction::Continue(total) => {
                         let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
+                        if st.closed {
+                            return;
+                        }
                         if let Some(r) = st.records.get_mut(&self.id) {
                             r.info.status = Some(status);
                             if total.is_some() {
@@ -684,6 +690,9 @@ fn finish_transfer(
 ) {
     let (listeners, update) = {
         let mut st = state.lock().unwrap_or_else(|e| e.into_inner());
+        if st.closed {
+            return;
+        }
         st.active.remove(id);
         let Some(rec) = st.records.get_mut(id) else {
             return;

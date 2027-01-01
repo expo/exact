@@ -733,7 +733,7 @@ fn portable_verify_checks_embedded_app_code_digest_without_unpacking() {
     let dll = dir.path().join(exact_windows_api::APP_CODE_FILE);
     std::fs::write(&dll, b"fake-dll-bytes").unwrap();
     let mut app = describe(dir.path(), false).unwrap();
-    let mut code = AppCode::new(false, vec!["greeting".into()]);
+    let mut code = AppCode::new(cfg!(feature = "app-code-http"), vec!["greeting".into()]);
     code.seal(&dll).unwrap();
     app.app_code = Some(code);
     let runner = admit(&plan, &app).unwrap();
@@ -768,6 +768,28 @@ fn portable_verify_checks_embedded_app_code_digest_without_unpacking() {
     .err()
     .unwrap();
     assert!(bad.contains("damaged"), "{bad}");
+
+    #[cfg(feature = "app-code-http")]
+    {
+        let package = Package {
+            bytes: bytes.into(),
+            dir: Some(dir.path().into()),
+            ..Default::default()
+        };
+        let open = || {
+            // The fixture reaches the loader but contains no executable code.
+            let error = package
+                .load(runner, Request::Open, |_, _, _| Ok(()))
+                .err()
+                .unwrap();
+            assert!(
+                error.contains("dlopen") || error.contains("LoadLibraryExW"),
+                "{error}"
+            );
+            package.identity.get().unwrap()
+        };
+        assert!(std::ptr::eq(open(), open()));
+    }
 }
 
 #[cfg(feature = "app-code-background")]
@@ -836,6 +858,26 @@ pub fn check_linked(
         ..Default::default()
     };
     check_linked_for(&package, runner, Request::Open, link)
+}
+
+#[cfg(all(feature = "portable", feature = "app-code"))]
+fn open_embedded<T, G>(library: (PathBuf, G), open: impl FnOnce(&std::path::Path) -> T) -> T {
+    // Keep the cache read lock until the loader has acquired its own.
+    open(&library.0)
+}
+
+#[cfg(all(feature = "portable", feature = "app-code"))]
+#[test]
+fn compiled_code_holds_the_file_only_until_the_loader_returns() {
+    use std::sync::Arc;
+    let file = tempfile::NamedTempFile::new().unwrap();
+    let guard = Arc::new(file.reopen().unwrap());
+    let held = Arc::downgrade(&guard);
+    open_embedded((file.path().to_owned(), guard), |path| {
+        assert_eq!(path, file.path());
+        assert!(held.upgrade().is_some());
+    });
+    assert!(held.upgrade().is_none());
 }
 
 fn check_linked_for(
@@ -973,16 +1015,28 @@ fn check_linked_for(
                 )?;
             }
         } else {
-            let lib_path = if let Some(dll_bytes) = package.app_code {
+            let identity = || {
+                exact_windows::app_code::AppIdentity::new(
+                    &app.id,
+                    _request == Request::Dev || app.dev,
+                )
+            };
+            #[cfg(feature = "app-code-http")]
+            let identity = || package.identity.get_or_init(identity).clone();
+            let open = |path: &std::path::Path| {
+                exact_windows::AppCode::open_file(path, Some(digest), &plan, code.http, identity())
+            };
+            let mut app_code = if let Some(dll_bytes) = package.app_code {
                 #[cfg(feature = "portable")]
                 {
-                    // AppCode::open_file verifies the digest and holds its own file.
-                    let (path, _) = modules::embedded_library(
-                        exact_windows_api::APP_CODE_FILE,
-                        digest,
-                        dll_bytes,
-                    )?;
-                    path
+                    open_embedded(
+                        modules::embedded_library(
+                            exact_windows_api::APP_CODE_FILE,
+                            digest,
+                            dll_bytes,
+                        )?,
+                        open,
+                    )?
                 }
                 #[cfg(not(feature = "portable"))]
                 {
@@ -996,23 +1050,8 @@ fn check_linked_for(
                     .ok_or("Missing folder for exact_app_code.dll")?;
                 let path = dir.join(exact_windows_api::APP_CODE_FILE);
                 code.check(&path)?;
-                path
+                open(&path)?
             };
-            let identity = || {
-                exact_windows::app_code::AppIdentity::new(
-                    &app.id,
-                    _request == Request::Dev || app.dev,
-                )
-            };
-            #[cfg(feature = "app-code-http")]
-            let identity = || package.identity.get_or_init(identity).clone();
-            let mut app_code = exact_windows::AppCode::open_file(
-                &lib_path,
-                Some(digest),
-                &plan,
-                code.http,
-                identity(),
-            )?;
             if _request == Request::Dev && plan.router.is_some() {
                 app_code = app_code.with_dev_nav(folder(&app).ok());
             }

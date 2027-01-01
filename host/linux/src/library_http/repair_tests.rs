@@ -154,24 +154,31 @@ fn a_second_window_joins_a_running_download() {
     let app = crate::app_code::AppIdentity::new("test.download", false);
     let first = app
         .transfers
-        .window(dir.path().into(), "", Arc::new(move || Ok(client.clone())))
+        .window(
+            dir.path().into(),
+            "net.fetch https://first.test",
+            Arc::new(move || Ok(client.clone())),
+        )
         .unwrap();
-    first
-        .start(TransferSpec {
-            id: "note".into(),
-            direction: TransferDirection::Download,
-            url: "http://127.0.0.1:9/note".into(),
-            method: HttpMethod::Get,
-            headers: Vec::new(),
-            file_path: dir.path().join("note").to_string_lossy().into_owned(),
-            user_initiated: None,
-        })
-        .unwrap();
+    let download = |id: &str, host: &str| TransferSpec {
+        id: id.into(),
+        direction: TransferDirection::Download,
+        url: format!("https://{host}.test/note"),
+        method: HttpMethod::Get,
+        headers: Vec::new(),
+        file_path: dir.path().join(id).to_string_lossy().into_owned(),
+        user_initiated: None,
+    };
+    first.start(download("note", "first")).unwrap();
     let finish = receive.try_recv().unwrap();
     let second = app
         .clone()
         .transfers
-        .window(dir.path().into(), "", Arc::new(|| panic!("restarted")))
+        .window(
+            dir.path().into(),
+            "net.fetch https://second.test",
+            Arc::new(|| panic!("restarted")),
+        )
         .unwrap();
     let state = || second.status("note").unwrap().unwrap().state;
     assert_eq!(state(), TransferState::Running);
@@ -201,6 +208,21 @@ fn a_second_window_joins_a_running_download() {
     assert_eq!(state(), TransferState::Completed);
     assert_eq!(received.try_recv().unwrap(), 4);
     assert_eq!(original.try_recv(), Err(mpsc::TryRecvError::Disconnected));
+    assert!(second.start(download("blocked", "first")).is_err());
+    assert!(receive.try_recv().is_err());
+    second.start(download("next", "second")).unwrap();
+    let _pending = receive.try_recv().unwrap();
+    drop(second);
+    let count = cancelled.lock().unwrap().len();
+    assert_eq!(count, 1);
+    let reopened = app
+        .transfers
+        .window(dir.path().into(), "", Arc::new(|| panic!()))
+        .unwrap();
+    assert_eq!(
+        reopened.status("next").unwrap().unwrap().state,
+        TransferState::Failed
+    );
 }
 
 #[test]
