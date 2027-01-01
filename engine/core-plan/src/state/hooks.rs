@@ -616,7 +616,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         };
         #[cfg(exact_date_metrics)]
         crate::check_date_limits(&self.plan, &plan)?;
-        self.republish(plan, links, roots, None)
+        self.republish::<false>(plan, links, roots, None)
     }
 
     /// Commit a checked literal edit on current mounts, including rows
@@ -630,10 +630,91 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         if !crate::PlanRef::ptr_eq(&edit.before, &self.plan) {
             return Err("Prepare this edit against the current release.".into());
         }
-        self.republish(edit.after, links, roots, Some(&edit.sites))
+        self.republish::<false>(edit.after, links, roots, Some(&edit.sites))
     }
 
-    fn republish(
+    /// Check a development save against the mounted plan. Only this path can
+    /// change the result strings of an otherwise unchanged text expression.
+    pub fn save_presentation(
+        &mut self,
+        plan: crate::PlanRef,
+        links: crate::Links,
+        roots: &[SlotId],
+    ) -> Result<(), String> {
+        let edit = crate::presentation::literals::Edit::prepare_save::<SELECT>(
+            self.plan.clone(),
+            plan,
+            links,
+        )?;
+        self.republish::<true>(edit.after, links, roots, Some(&edit.sites))
+    }
+
+    /// Recover the text of read-only rows from the saved plan and the current instances.
+    /// Take only the labels. Installing a new list would reset its measured window.
+    fn replay_labels(
+        &self,
+        p: &Plan,
+        publish: &crate::Repeated<'_>,
+        mut take: impl FnMut(u32, String, Value),
+    ) -> Result<(), String> {
+        let state = self.state.as_ref().ok_or("No mounted state")?;
+        let region = state.region.as_ref().ok_or("No mounted region")?;
+        let source = region.program::<SELECT>();
+        let base = region.kept_links.map(|links| {
+            rows::Program::new::<SELECT>(state, links, source, region.positions, publish)
+        });
+        let changes = BTreeMap::new();
+        let mut image = Image::<DATA>::new(state, &changes);
+        image.project_fields = state.project_fields;
+        let writes = LocalWrites::new();
+        let mut nodes = Vec::new();
+        let changed = BTreeSet::new();
+        let mut sites = None;
+        let windows = self.window_reader();
+        if let Some(reader) = windows {
+            let program = base.expect("window link");
+            reader
+                .replay(p, &program, &mut image, &mut nodes)
+                .map_err(|e| e.message(p))?;
+            if let list::WindowReader::Forest(windows) = reader {
+                let kept = region.rows.as_ref().map(|(_, rows)| rows.as_ref());
+                let mut outer = windows.sites(program, &changed, &writes, kept);
+                exact_core_regions::template::Sole::begin(&mut outer);
+                sites = Some(RefCell::new(outer));
+            }
+        }
+        if !matches!(windows, Some(list::WindowReader::Single(..))) {
+            image.siblings = region.has_sites().then(Box::default);
+            let program = base.map(|program| rows::Program {
+                hook: list::forest::row_hook::<SELECT>(sites.as_ref()),
+                ..program
+            });
+            let keyed = program
+                .filter(|_| region.rows.is_some())
+                .and_then(|p| (p.links.rows)(source));
+            let (outer, _, _) = MountedRegion::whole(
+                p,
+                region.render,
+                source,
+                program.as_ref(),
+                keyed,
+                &mut image,
+                &region.live,
+                &writes,
+            )
+            .map_err(|e| e.message(p))?;
+            nodes.extend(outer);
+        }
+        while let Some(mut node) = nodes.pop() {
+            nodes.append(&mut node.children);
+            if let Some(text) = node.row.text {
+                take(node.declaration, node.row.key, text);
+            }
+        }
+        Ok(())
+    }
+
+    fn republish<const SAVE: bool>(
         &mut self,
         plan: crate::PlanRef,
         links: crate::Links,
@@ -674,6 +755,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         let theme = crate::theme::SessionTheme::of(&links, p);
         let datasets = core::cell::OnceCell::new();
         let mut labels = Vec::new();
+        let mut scoped = BTreeMap::new();
         #[cfg(exact_positions)]
         let moving = self.state.as_ref().and_then(|s| s.moving_region());
         // Limit the reader to the walk so the turn can reclaim the old projection.
@@ -763,7 +845,15 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                 } else if let (Some(field), Some(eval), Some(state)) =
                     (rule.field(b.written), run, self.state.as_ref())
                 {
-                    // Handler-free rows retain the result but have no item scope to run again.
+                    // A row without handlers can discard its caller and item scopes.
+                    if SAVE && field == Field::Text && ctx.is_none() {
+                        if let Some(exact_core::keyed::Scalar::Utf8(key)) =
+                            self.core.repeated_row(slot).and_then(|row| row.key(0))
+                        {
+                            scoped.insert((node_id.0, key.clone()), slot);
+                            continue;
+                        }
+                    }
                     let cached = crate::regions::computed_field(b.id, field);
                     if let Some((_, value)) =
                         self.row_fields(slot).iter().rfind(|(f, _)| *f == cached)
@@ -836,6 +926,16 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
             links.product.is_some_and(|product| !product.grid),
             &refused,
         );
+        if SAVE && !scoped.is_empty() {
+            self.replay_labels(p, &publish_row, |declaration, key, value| {
+                if let Some(slot) = scoped.remove(&(declaration, key)) {
+                    dynamic.push((slot, Field::Text, Some(value), None));
+                }
+            })?;
+            if !scoped.is_empty() {
+                return Err("A text binding needs its row to remount.".into());
+            }
+        }
         #[cfg(exact_theme_modes)]
         let modes = {
             let window = self.core.modes().window;

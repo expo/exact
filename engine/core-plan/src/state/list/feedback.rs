@@ -158,6 +158,40 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
 }
 
 impl<'a> WindowReader<'a> {
+    #[cfg(not(exact_core_no_std))]
+    pub(in crate::state) fn replay(
+        self,
+        p: &Plan,
+        program: &rows::Program<'_>,
+        scope: &mut dyn Scope,
+        nodes: &mut Vec<Node<Value>>,
+    ) -> Result<(), Trap> {
+        let writes = LocalWrites::new();
+        for (id, list) in Self::lists(Some(self)) {
+            let (_, previous) = self.get(id).expect("mounted list");
+            let mut live = Instances::default();
+            within(&list.site.frames, scope, |scope| {
+                for index in list.mounted_row_indices() {
+                    let rendered = list.render(
+                        Child::Row(index),
+                        program,
+                        p,
+                        scope,
+                        previous,
+                        &writes,
+                        &mut live,
+                        MAX_STRING,
+                        #[cfg(exact_list_selection)]
+                        None,
+                    )?;
+                    nodes.push(rendered.node);
+                }
+                Ok::<_, Trap>(())
+            })?;
+        }
+        Ok(())
+    }
+
     pub(super) fn lists(reader: Option<Self>) -> impl Iterator<Item = (SlotId, &'a List)> {
         let (single, forest) = match reader {
             Some(WindowReader::Single(id, list, _)) => (Some((id, list)), None),
