@@ -423,20 +423,29 @@ fn reads_the_final_binding_and_only_simple_titles() {
   view:
     list virtualized=true role="listbox" height=120 estimated-item-height=40:
       for i in range(500) key=i:
-        row testId=i.toString() role="option" press=pick(i) height=40 inert=(i == 498) visibility=(i == 499 ? "collapse" : "visible") aria-hidden=false aria-label=(i == 401 ? "Zebra" : ""):
+        row testId=i.toString() role="option" press=pick(i) height=40 inert=(i == 498) id=(i == 499 ? "collapse" : "visible") aria-hidden=false aria-label=(i == 401 ? "Zebra" : ""):
           if i > 0:
             text "Badge"
           text "Zoom"
 "#).unwrap();
+    use crate::IntoPlan;
+    let mut admitted = Admitted::<true, { u32::MAX }>::new(&p, crate::tests::DYNAMIC).unwrap();
+    // The test loader refuses computed visibility. Give the index the
+    // expression from the row's id after admission.
+    let bindings = p.bindings.to_mut();
+    let style = bindings.iter_mut().find(|b| b.is_prop(PropId::Id)).unwrap();
+    style.kind = exact_plan::BindingKind::Style;
+    style.id = StyleId::Visibility as u16;
     // Give the root two bindings for the same property.
-    let earlier = p
-        .bindings
-        .to_mut()
+    let earlier = bindings
         .iter_mut()
         .find(|b| b.is_prop(PropId::Inert))
         .unwrap();
     earlier.id = PropId::AccessibilityElementsHidden as u16;
-    let s = crate::boot(&p, 1, Constraints::new(120 * 64, 120 * 64)).unwrap();
+    admitted.plan = p.into_plan();
+    let s = admitted
+        .boot(1, Constraints::new(120 * 64, 120 * 64), "/", 0.)
+        .unwrap();
     let first = s.target("0").unwrap();
     let go = |key, typing| {
         s.choice_position(
