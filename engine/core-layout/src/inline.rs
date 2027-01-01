@@ -17,6 +17,8 @@ mod hyphens;
 pub use hyphens::{Divide, LabelBreaks, DIVIDES_WORDS};
 
 mod fragments;
+#[cfg(exact_run_room)]
+mod sides;
 use exact_core::layout_seam::driver::PlacedRuns;
 
 /// Session-local slot populated once by [`attach_shaper`] before the first layout turn.
@@ -122,8 +124,7 @@ impl InlineState {
 /// its element and after it at the end side (CSS 2.2 §8.6).
 #[cfg(exact_run_room)]
 fn run_box(plain: &Rc<BoxStyle>, run: &OwnedTextRun) -> Rc<BoxStyle> {
-    let mut room = run.placed;
-    if room == [0.; 2] && run.image.is_none() {
+    if run.placed == [0.; 2] && run.image.is_none() {
         return plain.clone();
     }
     let mut style = BoxStyle::clone(plain);
@@ -131,15 +132,23 @@ fn run_box(plain: &Rc<BoxStyle>, run: &OwnedTextRun) -> Rc<BoxStyle> {
         // A box without lines stands on the baseline (CSS 2.2 §10.8.1).
         style.display = Display::InlineBlock;
         style.size = [width, height].map(LengthValue::Px);
-        room[0] -= width;
     }
-    let [mut left, mut right] = room.map(LengthValue::Px);
     if run.turned {
         style.writing.direction = Direction::Rtl;
-        (left, right) = (right, left);
     }
-    (style.padding[3], style.padding[1]) = (left, right);
+    [style.padding[3], style.padding[1]] = beside(run).map(LengthValue::Px);
     Rc::new(style)
+}
+
+/// The room at the left and right of a run in the lines, without the width of an image.
+#[cfg(exact_run_room)]
+fn beside(run: &OwnedTextRun) -> [f32; 2] {
+    let mut room = run.placed;
+    room[0] -= run.image.map_or(0., |(_, [width, _])| width);
+    if run.turned {
+        room.reverse();
+    }
+    room
 }
 
 fn default_balance_policy() -> exact_text::lines::BalancePolicy {
@@ -1373,11 +1382,17 @@ impl CoreLayoutDriver {
                 ellipsis.as_ref(),
             )
         };
+        #[cfg(exact_run_room)]
+        let settled = |records: &[LineRecord]| self.settled(id, records);
+        #[cfg(not(exact_run_room))]
+        let settled = |_: &[LineRecord]| None::<Vec<LineRecord>>;
         Some(match (fitted, added) {
             (Some(records), _) => encode(records),
-            (None, None) => self.job.with_lines(lines_id?, encode),
+            (None, None) => self.job.with_lines(lines_id?, |records| {
+                encode(settled(records).as_deref().unwrap_or(records))
+            }),
             (None, Some(added)) => self.job.with_lines(lines_id?, |records| {
-                let mut records = records.to_vec();
+                let mut records = settled(records).unwrap_or_else(|| records.to_vec());
                 added.take_out(&mut records);
                 encode(&records)
             }),
