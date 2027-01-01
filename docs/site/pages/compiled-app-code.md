@@ -79,9 +79,15 @@ except watchOS (which runs no `app.ts`).
 | Zig (`app.zig`) | `pub const exact_sources = .{ ... };` | `pub const exact_direct = .{ ... };` |
 | Laser S (`app.lsr`) | `const EXACT_SOURCES = "..."` | `const EXACT_DIRECT = "..."` |
 | Blood (`app.blood`) | `pub const EXACT_SOURCES: str = "..."` | `pub const EXACT_DIRECT: str = "..."` |
-| Swift (`app.swift`) | `exactExport(App.self, ...)` | `exactExport(direct: ...)` |
-| Kotlin (`app.kt`) | `exactExport(::App, ...)` | `exactExport(direct = listOf(...))` |
+| Swift (`app.swift`) | `let exactApp = exactExport(App.self, ...)` | `let exactApp = exactExport(direct: ...)` |
+| Kotlin (`app.kt`) | `val exactApp = exactExport(::App, ...)` | `val exactApp = exactExport(direct = listOf(...))` |
 | Alien (`app.aln`) | `(def exact-sources () -> str "...")` | `(def exact-direct () -> str "...")` |
+
+Rust, Swift, and Kotlin allow only one column-1 export declaration per file:
+combine sources and direct functions in a single line (for example,
+`exact_app::export!(App: greeting; total);`,
+`let exactApp = exactExport(App.self, "greeting", direct: "total")`, or
+`val exactApp = exactExport(::App, "greeting", direct = listOf("total"))`).
 
 In this example, Contract reads `greeting()` straight from `app.rs`, while
 `report(5)` runs in `app.ts` and calls the synchronous `total` function in
@@ -168,7 +174,8 @@ export function report(least: number): string {
 
 Declare network, secret, and background grants under `grants` in `app.json`
 (`net.fetch`, `net.websocket`, `secret.keep`, `background.sync`), and list
-headless background entry points under `background_tasks`.
+headless background entry points under `background_tasks` (required on iOS and
+Android when scheduling background work).
 
 - **Rust (`app.rs`):** put `[dependencies]` (and target-specific dependencies)
   in a sibling `Cargo.toml` and commit the generated `Cargo.lock`.
@@ -181,13 +188,13 @@ headless background entry points under `background_tasks`.
 
 | Language | Required tools and environment variables |
 | --- | --- |
-| Rust (`app.rs`) | Rust toolchain (pinned in `rust-toolchain.toml`) and the Rust targets for each host you build |
-| C / C++ (`app.c`, `app.cpp`) | C11 / C++20 compiler (`clang` / `clang++` from Xcode Command Line Tools, LLVM, Android NDK, or MSVC on Windows) |
+| Rust (`app.rs`) | Rust toolchain (pinned in `rust-toolchain.toml`), the Rust targets for each host you build (such as `wasm32-unknown-unknown` for web), and MSVC on Windows (plus `clang-cl` when combining with `app.ts`) |
+| C / C++ (`app.c`, `app.cpp`) | C11 / C++20 compiler (`clang` / `clang++` from Xcode Command Line Tools, LLVM, or Android NDK, or MSVC on Windows; web builds require `clang` / `clang++` with the `wasm32` target) |
 | Zig (`app.zig`) | Zig `0.15.2` on `PATH` or pointed to by `EXACT_ZIG` |
-| Laser S (`app.lsr`) | Python 3, a C compiler, and Laser S at commit `ccbb448` pointed to by `EXACT_LASER_S` |
-| Blood (`app.blood`) | Blood `0.0.28` on `PATH` or pointed to by `EXACT_BLOOD` (plus LLVM `clang.exe` via `BLOOD_CC` or `PATH` on Windows) |
+| Laser S (`app.lsr`) | Python 3, a C compiler (`clang` with the `wasm32` target for web builds), and Laser S at commit `ccbb448` pointed to by `EXACT_LASER_S` |
+| Blood (`app.blood`) | Blood `0.0.28` on `PATH` or pointed to by `EXACT_BLOOD`, a C compiler for native hosts (LLVM `clang.exe` via `BLOOD_CC` or `PATH` on Windows), and `wasm-ld` (`lld` on `PATH` or `BLOOD_WASM_LD`) for web builds |
 | Swift (`app.swift`) | Xcode (Swift 6) on macOS |
-| Kotlin (`app.kt`) | JDK 17+ pointed to by `EXACT_JAVA_HOME`, Kotlin 2.5+ pointed to by `EXACT_KOTLIN_HOME` (with `kotlinc-js` and `kotlin-stdlib-wasm-js.klib` for web builds), and Android SDK for Android builds |
+| Kotlin (`app.kt`) | JDK 17+ pointed to by `EXACT_JAVA_HOME`, Kotlin pointed to by `EXACT_KOTLIN_HOME` (Kotlin 2.5+ with `kotlinc-js` and `kotlin-stdlib-wasm-js.klib` for web builds), and Android SDK for Android builds |
 | Alien (`app.aln`) | Alien `0.1.1` on `PATH` or pointed to by `EXACT_ALIEN`, plus a C compiler for native hosts (web compiles straight to plain WebAssembly) |
 
 ## Development, hot reload, and limits
@@ -219,10 +226,13 @@ runs its WebAssembly build in Chrome. See
 
 ### Packaging and runtime limits
 
-- **No `--host-pack`:** prebuilt host packs on Apple hosts, Android, and
-  Windows cannot link compiled app code. Omit `--host-pack` to build from
-  source (or use an installed toolchain with `android-builder` without
-  `--host-pack` on Android).
+- **No `--host-pack` on Apple and Android:** prebuilt host packs (`--host-pack`)
+  on Apple hosts and Android cannot link compiled app code. Omit `--host-pack`
+  to build from source (or use an installed toolchain with `android-builder`
+  without `--host-pack` on Android). On desktop hosts, install the
+  compiled-code presenters on [Linux](platforms/linux.md#install-the-tools) or
+  runners on [Windows](platforms/windows.md#install-the-tools), or let Exact
+  compile a host window when the app also uses host services or linked features.
 - **Signed updates:** `delivery.json` (and `host.linux.updates`) pin compiled
   app code by digest over source text, exported types, grants, and
   dependencies. Over-the-air updates can replace Contract screens and `app.ts`
@@ -232,10 +242,11 @@ runs its WebAssembly build in Chrome. See
   `app.zig`, `app.lsr`, `app.blood`, and `app.aln` evaluate at build time for
   `render=build` and `web.url_states` routes. An app that contains `app.kt`
   cannot evaluate any compiled source at build time, including pure sources in
-  its other compiled files; render routes that read those sources with
-  `render=client`. Server-side request rendering (`render_compiled`,
-  `prepare_public`) refuses apps with compiled app code (see
-  [Static web reference](../../@main/web/REFERENCE.md#refusals)).
+  its other compiled files, and `app.ts` sources that call direct `"exact:app"`
+  functions cannot run on build-time routes; render routes that read those
+  sources with `render=client`. Server-side request rendering
+  (`render_compiled`, `prepare_public`) refuses apps with compiled app code
+  (see [Static web reference](../../@main/web/REFERENCE.md#refusals)).
 - **Table and WebAssembly limits:** native IBSL v1 tables support up to 64
   columns per row and 4 GiB per table (2 GiB for `app.kt` on Android and
   hostless JVM), bounded by host memory. WebAssembly caps each turn batch at
