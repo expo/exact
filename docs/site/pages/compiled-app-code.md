@@ -24,7 +24,7 @@ Each compiled language uses a fixed file name beside `app.contract`:
 | [Laser S](laser-s.md) | `app.lsr` | macOS, iOS, watchOS, widgets, Android, Web, Linux, `exact test` | Refused: Windows |
 | [Blood](blood.md) | `app.blood` | macOS, iOS, watchOS, widgets, Web, Linux, Windows, `exact test` | Refused: Android |
 | [Swift](swift.md) | `app.swift` | macOS 14.0+, iOS 16.0+, watchOS 26.0+, widgets, Android, Web, Linux, Windows, `exact test` | None |
-| [Kotlin](kotlin.md) | `app.kt` | macOS, iOS, watchOS 26.0+, Android (API 29+), Web (Wasm-GC), Linux, Windows (x64), `exact test` | Windows Arm |
+| [Kotlin](kotlin.md) | `app.kt` | macOS, iOS, watchOS 26.0+, iPhone widgets, Android (API 29+), Web (Wasm-GC), Linux, Windows (x64), `exact test` | Windows Arm |
 
 - **Apple minimum versions for `app.swift`:** requires macOS 14.0+, iOS 16.0+,
   or watchOS 26.0+. `exact check` refuses lower `host.macos.minimumOS` or
@@ -32,8 +32,8 @@ Each compiled language uses a fixed file name beside `app.contract`:
 - **Apple Watch and widgets:** `app.rs`, `app.c`, `app.cpp`, `app.zig`,
   `app.lsr`, `app.blood`, and `app.swift` link into Apple Watch apps and into
   iPhone, Apple Watch, and Mac widget extensions when a `watch` entry or
-  `widgets` `refresh` source calls them. A Watch entry can also call
-  [Kotlin sources](kotlin.md#where-it-runs).
+  `widgets` `refresh` source calls them. A Watch entry or an iPhone widget refresh can
+  also call [Kotlin sources](kotlin.md#where-it-runs).
 - **Android ABIs:** `app.kt` runs on ART on Android API 29+.
 - **Host refusals:** `exact check <host>` stops when an app includes a language
   that host does not support (for example, `check.finding` on Android for

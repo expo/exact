@@ -733,6 +733,8 @@ Set `EXACT_JAVA_HOME` or `JAVA_HOME` to a JDK 17 or later. The examples use JDK 
 
 **Windows.** Kotlin/Native targets Windows x64 only (not Windows Arm). Use the x64 toolchain and its MinGW dependencies. The same release library took 1.55 MB. A warm edit took 29.79 s. The desktop compiler starts a fresh JVM per build even when the library caches are warm. Kotlin/Native links with the C runtime of MinGW, so on Windows `app.kt` cannot share an app with `app.swift` or `app.blood`, which use Microsoft's. Windows has no Contract collections.
 
+**iPhone widgets.** Set a widget’s `refresh` to a source exported by `app.kt`. For a source called `nextTrains`, implement `suspend fun nextTrains(now: Double): List<SnapshotTimelineEntry>`. Import the generated timeline entry and props from `exact.types`. Grant `net.fetch` for any origin the refresh reads.
+
 **Apple Watch.** A Watch Contract can call the sources in `app.kt`. Inside `Platform.mainThread`, the handles give you the current `WKApplication` and `WKInterfaceDevice`. Exact links the [Kotlin/Native targets](https://kotlinlang.org/docs/native-target-support.html) with 64-bit pointers, `watchosSimulatorArm64` (tier 2) and `watchosDeviceArm64` (tier 3). The tier 2 `watchosArm64` target uses 32-bit pointers and cannot link to the 64-bit host.
 
 **Testing.** `exact test` uses a JVM on Mac and Linux and Kotlin/Native on Windows. A JVM cannot load code that imports UIKit or another native SDK. Exercise those calls on the target. `exact test web` uses the browser. For `render=build` and `web.url_states`, the build calls pure sources through the same local library as `exact test`. Keep time, mutable state and device calls on client routes.
