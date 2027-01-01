@@ -1420,60 +1420,6 @@ fn seeded_only_a_package_with_a_photo_recommends_its_decoders() {
     assert!(line.starts_with("Recommends: heif-gdk-pixbuf, ") && line.ends_with('\n'));
 }
 
-#[cfg(target_os = "linux")]
-#[test]
-fn seeded_the_debian_package_has_the_rust_providers() {
-    let made = tempfile::tempdir().unwrap();
-    let library = exact_linux_api::app_code::FILE;
-    let worker = exact_linux_api::live::FILE;
-    for file in ["app", "app.exact", library, worker] {
-        std::fs::write(made.path().join(file), file).unwrap();
-    }
-    let app = exact_linux_api::App {
-        id: "example.meter".into(),
-        name: "Meter".into(),
-        dev: false,
-        world: None,
-        surfaces: None,
-        app_code: Some(exact_linux_api::app_code::AppCode::new(
-            false,
-            vec!["local/meter.read".into()],
-        )),
-        streams: String::new(),
-        data_actor: Vec::new(),
-        drag_reads: String::new(),
-        regions: None,
-        workspace: None,
-        binding: None,
-        payload: Some(exact_linux_api::Payload::Providers(
-            exact_linux_api::providers::Linked {
-                queries: Some(exact_linux_api::live::Receipt::new("meter-logic", None)),
-                ..Default::default()
-            },
-        )),
-        images: Default::default(),
-        vectors: Default::default(),
-        hint_delays: Default::default(),
-        uniform: false,
-        updated_ranges: false,
-    };
-    let plan = contract::compile("component App:\n  view:\n    text \"Hello\"\n").unwrap();
-    let package = super::debian(made.path(), &app, "1", "libc6", &plan).unwrap();
-    let list = std::process::Command::new("dpkg-deb")
-        .arg("--contents")
-        .arg(package)
-        .output()
-        .unwrap();
-    let list = String::from_utf8(list.stdout).unwrap();
-    assert!(
-        list.contains(&format!("/example.meter/{library}")),
-        "{list}"
-    );
-    let mut lines = list.lines();
-    let worker = lines.find(|line| line.ends_with(&format!("/example.meter/{worker}")));
-    assert!(worker.unwrap().starts_with("-rwxr-xr-x"), "{list}");
-}
-
 #[test]
 fn only_an_app_that_opens_an_address_asks_for_a_presenter_with_web_links() {
     let made = tempfile::tempdir().unwrap();

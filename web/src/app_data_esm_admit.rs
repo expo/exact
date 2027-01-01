@@ -319,3 +319,17 @@ pub(super) fn check_object_pattern_purity(
     }
     Ok(())
 }
+
+/// Check that all `app.ts` resource rows are supported by the browser ESM carrier.
+pub(crate) fn admit_resources(plan: &exact_plan::Plan, names: &[String]) -> Result<(), String> {
+    let wrapped = crate::plan::Plan::new(plan);
+    for row in &plan.resources {
+        let src = plan.str(row.source);
+        if !names.iter().any(|n| n == src) {
+            continue;
+        }
+        let member = crate::resource::sources::family_member(&wrapped, row)?;
+        crate::resource::sources::resource(&wrapped, &member)?;
+    }
+    Ok(())
+}

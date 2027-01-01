@@ -320,10 +320,9 @@ host_tool exact-android-tool \
 if [ -f "$stage/assets/app.collection" ]; then has_collection=1; else has_collection=0; fi
 
 app_code_dev=0
-kotlin_folder=kotlin
 app_code_probe=0
 app_code_meta_vars="has_app_code:has_app_code needs_ts:app_code_ts sends_http:app_code_http \
-    is_kotlin:app_code_kotlin uses_timers:app_code_timers uses_life:app_code_life \
+    is_kotlin:app_code_kotlin kotlin_folder:kotlin_folder uses_timers:app_code_timers uses_life:app_code_life \
     keeps_secrets:app_code_secrets uses_files:app_code_files has_background:app_code_background \
     uses_packages:app_code_packages uses_platform:app_code_platform uses_streams:app_code_streams \
     uses_refresh:app_code_refresh uses_sockets:app_code_sockets uses_transfers:app_code_transfers"
@@ -335,15 +334,13 @@ if [ -f "$app_dir/app.rs" ] || [ -f "$app_dir/app.c" ] || [ -f "$app_dir/app.cpp
 fi
 if [ "$app_code_probe" = 1 ] || [ -d "$app_dir/modules" ]; then
     app_code_pack=0
-    if [ -n "$export_kit" ] && [ "$profile" != host-dev ]; then
-        app_code_pack=1
-    elif [ "$installed" = 1 ] && [ ! -f "$root/app-library/sdk/Cargo.toml" ]; then
+    if { [ -n "$export_kit" ] && [ "$profile" != host-dev ]; } ||
+        { [ "$installed" = 1 ] && [ ! -f "$root/app-library/sdk/Cargo.toml" ]; }; then
         app_code_pack=1
     fi
     host_tool exact-android-tool app-code-info \
         "$app_dir" "$stage/assets/app.plan" "$has_collection" "$app_code_pack" > "$stage/app-code.meta"
     while IFS='=' read -r meta_k meta_v; do
-        if [ "$meta_k" = kotlin_folder ]; then kotlin_folder=$meta_v; continue; fi
         for pair in $app_code_meta_vars; do
             [ "${pair%%:*}" = "$meta_k" ] || continue
             eval "${pair#*:}=\$meta_v"
@@ -1450,12 +1447,11 @@ else
         fi
         set -- "$@" "$stage/app-modules.jar"
         for lib in "$nv_stage"/src/*.jar; do
-            [ ! -f "$lib" ] || {
-                if [ -f "$stage/kotlin-aars/drop-nv-jars.list" ] && grep -Fxq "$lib" "$stage/kotlin-aars/drop-nv-jars.list"; then
-                    continue
-                fi
-                set -- "$@" "$lib"
-            }
+            [ -f "$lib" ] || continue
+            if [ -f "$stage/kotlin-aars/drop-nv-jars.list" ] && grep -Fxq "$lib" "$stage/kotlin-aars/drop-nv-jars.list"; then
+                continue
+            fi
+            set -- "$@" "$lib"
         done
     fi
     app_code_kotlin_dev=0
