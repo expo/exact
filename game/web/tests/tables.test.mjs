@@ -3,7 +3,7 @@ import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
 import { describe, test } from 'bun:test';
-import { assertNoDeliveryQueue, games, gateSeams, protocolOf, readSource, selectGame, withoutSound } from '../build.mjs';
+import { assertNoDeliveryQueue, embedSource, games, gateSeams, protocolOf, readSource, selectGame, withoutSound } from '../build.mjs';
 import { sentences } from '../sound.mjs';
 import { assertMessagesCovered, assertMessagesRun, messageDrivers, RUN_BY_A_GAME } from './messages.mjs';
 import { assertSeedsExpected, expectations, refusedAsExpected } from './seeds.mjs';
@@ -28,9 +28,13 @@ describe('the seed table', () => {
     const declared = [...seeds, ...pageSeeds];
     const sound = Object.fromEntries(await Promise.all(['sound.mjs', 'sound-worker.mjs', 'worklet.mjs'].map(async name => [name, await readSource(`game/web/${name}`)])));
     const edited = new Set();
-    for (const [name, heard, tried] of [['drift', false, seeds], ['sounding', true, seeds], ['plant-life', false, pageSeeds]]) {
+    // Each seed is tried on a page its own check builds: host-count's has a bridge and an embed.
+    const bridged = pageSeeds.filter(seed => /^(?:publish|embed)-/.test(seed));
+    for (const [name, heard, tried] of [['drift', false, seeds], ['sounding', true, seeds], ['plant-life', false, pageSeeds.filter(seed => !bridged.includes(seed))], ['host-count', false, bridged]]) {
+      const game = await selectGame(['--game', name]), bridge = name === 'host-count';
       const built = { './host.mjs': await readSource('game/web/host.mjs'), './worker.mjs': await readSource('game/web/worker.mjs'), './ring/ring.mjs': await readSource('gpu/ring/ring.mjs'), './store.mjs': await readSource('game/web/store.mjs'), './embed.mjs': await readSource('game/web/embed.mjs') };
-      gateSeams(built, await selectGame(['--game', name]), heard, false);
+      if (bridge) built['./embed.mjs'] = embedSource(built['./embed.mjs'], game.embed.command, { [game.embed.command]: 'Str' }, bridge);
+      gateSeams(built, game, heard, false, bridge);
       const copies = seed => {
         const delivery = { ...built };
         deliverySeed(delivery, seed);

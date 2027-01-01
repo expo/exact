@@ -5,6 +5,7 @@ export function swap(source, from, to, name) {
   if (found !== 1) throw Error(`seed source ${found ? 'repeated' : 'missing'}: ${name} looks for ${from} and finds it ${found} times; fix: write it in inject.mjs as the source now has it`);
   return source.replace(from, to);
 }
+/** Edits every place of `source` that holds `from`, and throws when there is none. */
 const swapAll = (source, from, to, name) => {
   if (!source.includes(from)) throw Error(`seed source missing: ${name} looks for ${from}; fix: write it in inject.mjs as the source now has it`);
   return source.replaceAll(from, to);
@@ -180,8 +181,6 @@ const nativeAdvance = advance;
 /** The check page alone asks for counters and copies cue keys from the worker. */
 export function soundCheck(sources) {
   const page = sources['./sound.mjs'], worker = sources['./sound-worker.mjs'];
-  const mixerSeam = '// Test mixer seam.', workerSeam = '// Test sound seam.';
-  if (!page.includes(mixerSeam) || !worker.includes(workerSeam)) throw Error('a sound check seam is missing');
   const counters = `const COUNTS = ['frames', 'ticks', 'starved', 'lateBatches', 'lateCommands', 'held', 'shrunk', 'resyncs', 'skipped', 'starts', 'dropped', 'repeated', 'idle', 'refusals', 'digest', 'next', 'arrived', 'beyond'];
   const asked = new Map(), receive = node.port.onmessage;
   let id = 0;
@@ -201,16 +200,14 @@ export function soundCheck(sources) {
       const keys = Array.from({ length: words.length / 5 }, (_, i) => words.slice(5 * i, 5 * i + 5).join(':'));
       return { cues: Number(count(0)), history: Number(count(1)), dropped: Number(count(2)), paused: Number(count(3)), beyond: Number(count(4)), keys };`;
   return {
-    'sound.mjs': page.replaceAll("new URL('./", "new URL('../").replace(mixerSeam, counters),
-    'sound-worker.mjs': worker.replace(workerSeam, ledger),
+    'sound.mjs': swap(swapAll(page, "new URL('./", "new URL('../", CHECK), '// Test mixer seam.', counters, CHECK),
+    'sound-worker.mjs': swap(worker, '// Test sound seam.', ledger, CHECK),
   };
 }
 
 /** The check worker is one directory deeper than the page assets it fetches. */
 export function pictureCheck(source) {
-  const checked = source.replaceAll('`./assets/${name}`', '`../assets/${name}`');
-  if (checked === source || checked.includes('`./assets/${name}`')) throw Error('picture check did not rebase every asset URL');
-  return checked;
+  return swapAll(source, '`./assets/${name}`', '`../assets/${name}`', CHECK);
 }
 
 /** The sounding page's seeded files: what a seed breaks in the worklet or the page's part. */
