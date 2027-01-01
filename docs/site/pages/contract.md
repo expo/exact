@@ -2481,13 +2481,19 @@ Declare a timer with `task`. Each use of a child component gets its own timer. I
 
 A component in a tab panel can own a task when all of these are true:
 
-- The panel is outside every route's screen and every other tab panel.
+- The panel is not inside another tab panel.
 - No `for`, `if` or `match` surrounds the panel or the component.
 - Neither the component nor a component around it has a `key=`.
 
 Its timers and requests do not wait for its tab to be selected, and they continue while another tab is selected.
 
-A route's screen can own a task if it declares a `state`. Use `after`, `every`, `every(frame)` or `change` without scheduling options. Each visit gets its own timer. The same rules apply to a child that supplies the page element. A child inside that element needs its own component frame. If it declares a mutation or a data resource, keep the task on the screen or in the root. See [Pause while a page is covered](#pause-while-a-page-is-covered). tvOS refuses these tasks. A component in an optional `match` arm of the root cannot own a task (`syntax-child-request-place`).
+A route's screen can own a task if it declares a `state`. Use `after`, `every`, `every(frame)` or `change` without scheduling options. Each visit gets its own timer. See [Pause while a page is covered](#pause-while-a-page-is-covered).
+
+The same rules apply to a child that supplies the page element. A child inside that element needs local state and its own component frame. On a screen shown by `outlet`, this also holds in a tab panel, and the limits on panels above do not apply. If the child declares a mutation, a data resource or `provide`, keep the task on the screen or in the root.
+
+`exact check tvos` and `exact build tvos` refuse every task and route, including a task in the root. In an [Apple TV game](platforms/index.md), read HUD values from the game record with `exactSurface` in the root and pass them to the child as props.
+
+A component in an optional `match` arm of the root cannot own a task (`syntax-child-request-place`).
 
 When a component cannot own the task, declare the task and the state that it uses in the root. Pass them to a component in a panel or an arm as props, and to a screen with [`provide` and `inject`](#provide-and-inject). Here the root saves a note half a second after the last edit on its screen:
 
@@ -2532,7 +2538,7 @@ component Note:
       text(draft == saved ? "Saved" : "Not saved yet", role="status")
 ```
 
-A keyed child owns its state and timers until its key changes or it leaves the view. A child with local state can use `after`, `every`, `every(frame)` or `change`, without scheduling options. It cannot also own a mutation or a data resource. If the compiler refuses the component frame, keep the task in the parent with `key=selected` and put the display inside `for id in [selected] key=id:`.
+A keyed child owns its state and timers until its key changes or it leaves the view. A child with local state can use `after`, `every`, `every(frame)` or `change`, without scheduling options. It cannot also own a mutation, a data resource or `provide`. If the compiler refuses the component frame, keep the task in the parent with `key=selected` and put the display inside `for id in [selected] key=id:`.
 
 A keyed `for` row can call a timed child directly in a `column` or a virtualized list, if the child declares a `state`. Without one, the compiler refuses the call (`syntax-child-request-place`), so add a state even if nothing reads it. For a non-virtualized list, set `listStyle="none"` and call the child directly in the loop. If that list also has `reorderdrop`, wrap the call in a `column`, `row` or `view` with a fixed `width` and `height`.
 

@@ -1523,6 +1523,8 @@ main navigationKey=`${top(nav).id}` navigationBack="back" width="100%" height="1
 - The value can read state or `exactViewport()`. An open page then changes its presentation when the value changes.
 - On Android the page opens in the box that holds the `outlet`, as a `modal` route without `detents` does. For a sheet with heights there, write `modal` and `detents` on the route line.
 - In a browser, a computed `"modal"` makes the page a modal dialog with the size that you give it, not a sheet. The page below stays visible behind it, so set a `background-color`. For a sheet in the browser, write `modal` on the route line and leave out `navigationPresentation`.
+- In a browser, Escape on that modal page presses the control that the root's `navigationBack` names. With `navigationBack="back"`, give the Cancel button `id="back"` and let its action ask before it closes the page. While Cancel is disabled, Escape leaves the page open. Without such a control, Escape goes back.
+- While a popover or a modal `dialog` is open, Escape in a browser neither presses that control nor goes back. When a published modal page has only links, opening it directly runs no script and Escape does nothing (and if no page has an action, Escape never runs on it), so make Cancel a button with an action.
 - Linux and Windows refuse the attribute.
 
 ### Return a choice from a sheet
