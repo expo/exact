@@ -1196,14 +1196,16 @@ final class DialogHost: NSObject, UIPopoverPresentationControllerDelegate {
       let barrier = closeBarrierSeq()
       for item in targets where !reopened(item) {
         let (seq, target, popover) = item
-        if !popover && barrier > seq {
-          deferredRetirements.append((seq, target))
+        if popover {
+          reportPopover(self, target, open: false)
           continue
         }
-        if !popover, let current = dialogTarget(target, in: host) {
+        if barrier > seq {
+          deferredRetirements.append((seq, target))
+        } else if let current = dialogTarget(target, in: host) {
           host.nativeInput(current, .close)
+          reportPopover(self, current, open: false)
         }
-        reportPopover(self, target, open: false)
       }
     }
   }
