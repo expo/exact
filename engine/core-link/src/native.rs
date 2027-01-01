@@ -429,6 +429,7 @@ pub fn enable_plan_updates(links: &mut String) {
         ACCENT_ROLES,
         THEME_MODES,
         VISIT_VISIBLE,
+        VISIT_STATUS,
         CODE_SHAPES,
     ] {
         if !links.contains(marker) {

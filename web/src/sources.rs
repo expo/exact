@@ -629,7 +629,8 @@ pub(crate) fn request_mount(template: &str, plan: &Plan) -> Checked<String> {
         use std::fmt::Write;
         runtime.push_str("const refusalFields={__proto__:null");
         for row in &plan.refusals {
-            let name = quote(plan.str(plan.sources[row.source.0 as usize].name));
+            let name = plan.str(plan.sources[row.source.0 as usize].name);
+            let name = quote(exact_plan::authored_source(name));
             write!(runtime, ",[{name}]:\"").unwrap();
             // Keep field names distinct from the hooks in the request templates.
             for unit in plan.str(row.field).encode_utf16() {
@@ -651,6 +652,14 @@ pub(crate) fn request_mount(template: &str, plan: &Plan) -> Checked<String> {
     }
     runtime.push_str(&failure);
     Ok(runtime)
+}
+
+/// Prepares the gates for a document that holds a read which failed for its argument.
+pub(crate) fn any_number(plan: &Plan, runtime: &mut String) -> Checked<()> {
+    if plan.has_http_context() || !plan.resource_pages.is_empty() {
+        pages::any_number(runtime)?;
+    }
+    Ok(())
 }
 
 fn replace_section(runtime: &mut String, from: &str, to: &str, body: &str) -> Checked<()> {
@@ -745,6 +754,9 @@ pub(crate) fn wire(
     if keyed(plan) {
         let head = "function gates(){";
         let mut gates = include_str!("sources-keyed.js").to_owned();
+        if crate::visit_status::enabled(plan) {
+            gates.before("return rows;", "f.tell?.(rows);\n  ")?;
+        }
         // Only another gate can require a second pass over an answer. A scalar
         // platform, world or app read updates its own row outside familyRows.
         let observed = plan.any_instruction(plan.all_resource_inputs().collect(), |op| {
@@ -1353,7 +1365,7 @@ pub(crate) fn scalar_row(
             None,
             Marks::of(plan, plan.str(row.source)),
         )?,
-        quote(plan.str(row.source)),
+        quote(exact_plan::authored_source(plan.str(row.source))),
         quote(plan.str(plan.fetches[source].origin))
     ))
 }
@@ -1408,8 +1420,9 @@ pub(crate) fn keyed_row(plan: &Plan, row: &exact_plan::ResourcesRow) -> Checked<
         )
     };
     let gate = crate::mutation::keyed_gate(&gates(plan, row)?, !row.each.is_empty());
+    let status = crate::visit_status::member(plan, row);
     Ok(format!(
-        "{{each:{},entries:()=>{entries},members:[],initial:()=>{initial},value:{},pending:false,failed:false,failure:null,gate:{gate},args:p0=>[{args}],{carrier},decode:v=>{},source:{}{origin}}}",
+        "{{each:{},entries:()=>{entries},members:[],initial:()=>{initial},value:{},pending:false,failed:false,failure:null,gate:{gate},args:p0=>[{args}],{carrier},{status}decode:v=>{},source:{}{origin}}}",
         !row.each.is_empty(),
         choose(row.each.is_empty(), initial.as_str(), "[]"),
         decode_reply(
@@ -1421,7 +1434,7 @@ pub(crate) fn keyed_row(plan: &Plan, row: &exact_plan::ResourcesRow) -> Checked<
             app_reply(plan, row),
             Marks::of(plan, plan.str(row.source)),
         )?,
-        quote(plan.str(row.source))
+        quote(exact_plan::authored_source(plan.str(row.source)))
     ))
 }
 

@@ -246,6 +246,7 @@ mod tests;
 
 pub fn native_hints(plan: &Plan) -> bool {
     shared_native_hints(plan)
+        || combobox(plan)
         || exact_apple_stamp::classify::unlinked_template(plan).is_some()
         || fields::number_field(plan)
         || exact_apple_stamp::classify::url_results(plan)
@@ -697,13 +698,7 @@ pub fn paste(plan: &Plan) -> bool {
 }
 
 pub(crate) fn marked_input(plan: &Plan) -> bool {
-    fields::inputs(plan).any(|node| {
-        node.handlers.iter().any(|id| {
-            let handler = plan.handler(id);
-            handler.event == EventKind::Input
-                && plan.action(handler.action).params.len > handler.args.len + 1
-        })
-    })
+    fields::inputs(plan).any(|node| exact_core_plan::native_tables::takes_input_record(plan, &node))
 }
 
 pub(crate) fn field_selection(plan: &Plan) -> bool {
@@ -1085,8 +1080,8 @@ pub fn image_roots(symbols: &str) -> crate::Result<Vec<&'static str>> {
 mod access;
 use access::names_role;
 pub(crate) use access::{
-    access_disabled, accessibility_focus, disclosures, element_access, may_have_role,
-    radio_segments, scroll_status, status_announcements,
+    access_disabled, accessibility_focus, combobox, disclosures, element_access, may_have_role,
+    page_toolbars, radio_segments, scroll_status, status_announcements,
 };
 pub use access::{accessibility, has_role, key_groups, landmarks, segments, spoken_ranges};
 mod keys;
