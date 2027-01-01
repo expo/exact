@@ -2558,8 +2558,10 @@ the plan already decoded for that window from the collection envelope.
 Route Swift calls to its module instances and ordinary calls to its
 worker. Settle replies through the collection engine so an action that
 writes a row observes the same ordering as a press. A window without
-TypeScript needs no script carrier. Account windows keep their own
-admission and actor lifetime.
+TypeScript needs no script carrier. In an account window the account
+door owns the actor. It dispatches compiled sources separately and
+does not install their libraries in the actor. Refuse direct imports
+from `exact:app` and `exact:table` there before linking.
 
 The build reads the pinned tools in `EXACT_TS_TOOLS_DIR` or the shared
 `exact/ts-tools/esbuild-0.28.2-tsc-7.0.2` cache. On Apple Silicon macOS,

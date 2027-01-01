@@ -303,6 +303,45 @@ fn account_list_clicks_open_links_and_select_rows() {
 }
 
 #[test]
+fn an_account_actor_accepts_separate_compiled_sources_and_refuses_direct_calls() {
+    let app = account_app("controls");
+    let dir = app.path();
+    let manifest = dir.join("app.json");
+    let mut json: serde_json::Value =
+        serde_json::from_slice(&fs::read(&manifest).unwrap()).unwrap();
+    json["dataActor"] = serde_json::json!({"scope":"session-reset","sources":["score"]});
+    fs::write(manifest, json.to_string()).unwrap();
+    let entry = dir.join("app.contract");
+    let source = fs::read_to_string(&entry).unwrap();
+    let mixed = source
+        .replace("  resource wall", "  resource points = score() as shape number\n  resource label = fromRs() as shape string\n  resource wall")
+        .replace(r#"text "Alerts""#, "text `${label} ${points}`");
+    fs::write(entry, mixed).unwrap();
+    fs::write(
+        dir.join("app.rs"),
+        "exact_app::export!(App: fromRs; best);\nfn best() -> f64 { 1.0 }\n",
+    )
+    .unwrap();
+    let script = dir.join("app.ts");
+    fs::write(&script, "export function score(): number { return 1 }").unwrap();
+    let (plan, map, _, account) = compile_mapped_app(None, dir, None).unwrap();
+    assert!(account.is_some());
+    let check = || crate::admit::check_build_plan(&plan, dir, &map, true, true, true);
+    check().unwrap();
+    fs::write(
+        script,
+        "import { best } from 'exact:app';\nexport function score(): number { return best() }",
+    )
+    .unwrap();
+    let error = check().unwrap_err();
+    let reason = &error[0].message;
+    assert!(
+        reason.contains("exact:app") && reason.contains("Contract"),
+        "{reason}"
+    );
+}
+
+#[test]
 fn a_collection_refuses_the_update_manifest_before_linking() {
     let app = login_notes();
     let dir = app.path();

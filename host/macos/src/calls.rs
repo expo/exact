@@ -295,10 +295,12 @@ pub(crate) fn compile_mapped(
     if release && !actor.is_empty() {
         exact_apple_tool::build::admit_release_sockets(&dir.join("app.ts"), &bytes)?;
     }
+    let uses_direct = config.app_code && exact_apple_tool::build::app_direct(Some(&bytes));
     if account_actor {
         exact_apple_tool::build::admit_account_actor(&bytes)?;
+        reject_if!(uses_direct =>
+            "A macOS account dataActor cannot use `exact:app` or `exact:table`. Export a compiled source and call it from Contract.");
     }
-    let uses_direct = config.app_code && exact_apple_tool::build::app_direct(Some(&bytes));
     Ok(Provider {
         ibc: (!sources.is_empty()).then_some(bytes),
         uses_app_code: uses_app_code || uses_direct,
