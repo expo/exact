@@ -423,7 +423,7 @@ fn macos_scroll_selection_preserves_workspace_panes_and_matches_full_check() {
     let (mut fast, map) = contract::compile_path_mapped(&contract_path).unwrap();
     let mut full = fast.clone();
     exact_macos::admit::select_scroll_views(&mut fast, &map);
-    map.select_native_scroll_views(&mut full, "macos", |p, linked, _| {
+    map.select_native_scroll_views(&mut full, "macos", |p, linked| {
         exact_macos::admit::check_macos_plan(p, map.compiled_app_root(), Some(&map), false, linked)
     });
     let kinds = |p: &exact_plan::Plan| p.nodes.iter().map(|n| n.node_type).collect::<Vec<_>>();

@@ -72,10 +72,21 @@ impl SourceMap {
     }
 
     /// Compare whole-plan findings and sites, including those on dependent lists
-    /// and positioned children. `presenter` passes the site and the text of each refusal
-    /// to its last argument, so that only the box at the site stays a view. Use
-    /// `select_scroll_views` if a later substitution can hide an earlier presenter refusal.
+    /// and positioned children. Use `select_scroll_views` if a later substitution
+    /// can hide an earlier presenter refusal.
     pub fn select_native_scroll_views<E: Eq>(
+        &self,
+        plan: &mut Plan,
+        host: &str,
+        presenter: impl Fn(&Plan, bool) -> E,
+    ) {
+        self.select_presented_scroll_views(plan, host, |p, linked, _| presenter(p, linked));
+    }
+
+    /// The same selection with a presenter that passes the site and the text of each refusal to
+    /// its last argument. Without them, a box that only the presenter refuses takes inspections
+    /// of its own.
+    pub fn select_presented_scroll_views<E: Eq>(
         &self,
         plan: &mut Plan,
         host: &str,

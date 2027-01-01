@@ -5,7 +5,7 @@ use exact_plan::{NodesId, Plan};
 fn native(source: &str, host: &str) -> Plan {
     let (mut plan, map) =
         contract::compile_path_source_mapped(std::path::Path::new("app.contract"), source).unwrap();
-    map.select_native_scroll_views(&mut plan, host, |_, _, _| ());
+    map.select_native_scroll_views(&mut plan, host, |_, _| ());
     plan
 }
 
@@ -346,7 +346,7 @@ fn many_admitted_scroll_boxes_are_checked_in_one_batch() {
         contract::compile_path_source_mapped(std::path::Path::new("app.contract"), &source)
             .unwrap();
     let calls = Cell::new(0usize);
-    map.select_native_scroll_views(&mut plan, "macos", |_, _, _| {
+    map.select_native_scroll_views(&mut plan, "macos", |_, _| {
         calls.set(calls.get() + 1);
     });
     assert_eq!(calls.get(), 2);
@@ -383,7 +383,7 @@ fn refused_scroll_boxes_share_inspections_of_the_plan() {
         contract::compile_path_source_mapped(std::path::Path::new("app.contract"), &source)
             .unwrap();
     let calls = Cell::new(0);
-    map.select_native_scroll_views(&mut plan, "ios", |_, _, _| calls.set(calls.get() + 1));
+    map.select_native_scroll_views(&mut plan, "ios", |_, _| calls.set(calls.get() + 1));
     // The plan as written, every box at once, and at most two for each of the three layers.
     assert!(calls.get() <= 8, "{} inspections", calls.get());
     let gradients = |n: &exact_plan::NodesRow| {
@@ -411,7 +411,7 @@ fn a_refusal_without_a_site_leaves_only_its_own_box_alone() {
         let (mut plan, map) =
             contract::compile_path_source_mapped(std::path::Path::new("app.contract"), &source)
                 .unwrap();
-        map.select_native_scroll_views(&mut plan, "ios", |p, _, site| {
+        map.select_presented_scroll_views(&mut plan, "ios", |p, _, site| {
             let refused = p.node(NodesId(4)).node_type == NodeType::ScrollView as u8;
             if refused && wrong_site {
                 site(exact_core_plan::AdmissionSite::Node(NodesId(2)), "refused");
@@ -455,7 +455,7 @@ fn batch_scroll_selection_matches_sequential_with_mixed_refusals() {
             contract::compile_path_source_mapped(std::path::Path::new("app.contract"), source)
                 .unwrap();
         let mut sequential = batched.clone();
-        map.select_native_scroll_views(&mut batched, host, |_, _, _| ());
+        map.select_native_scroll_views(&mut batched, host, |_, _| ());
         map.select_scroll_views(&mut sequential, |p| {
             let (links, target) = contract::target_links(host, p);
             let mut sites = Vec::new();
@@ -511,7 +511,7 @@ fn equal_refusal_counts_can_refer_to_different_scroll_boxes() {
     }
     for host in ["ios", "macos", "android"] {
         let mut batched = plan.clone();
-        map.select_native_scroll_views(&mut batched, host, |_, _, _| ());
+        map.select_native_scroll_views(&mut batched, host, |_, _| ());
         for id in [1, 3] {
             assert_eq!(
                 batched.node(NodesId(id)).node_type,
