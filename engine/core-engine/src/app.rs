@@ -832,15 +832,17 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     /// input or landing any async reply (`LLP 1212.000` D4, P14). Returns `true` if a
     /// sibling auth-fence was applied.
     pub fn sync_auth_fence(&mut self) -> bool {
-        let remaining = self.apply_sibling_fence();
-        let fenced = remaining.is_some();
+        let (remaining, through) = self.apply_sibling_fence().unzip();
         #[cfg(any(not(exact_core_product), exact_shared_settings))]
         self.adopt_saved_settings();
         // Its requests read the settings of the next person.
         self.hear_reset(remaining);
+        if let Some(sent) = through {
+            self.fail_fenced_sends(sent);
+        }
         #[cfg(all(exact_kept_mutations, not(exact_core_no_std)))]
         self.poll_kept();
-        fenced
+        through.is_some()
     }
 
     /// Whether shared settings or kept operations changed outside an input.
@@ -878,7 +880,35 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         }
     }
 
-    fn apply_sibling_fence(&mut self) -> Option<Vec<usize>> {
+    fn fail_fenced_sends(&mut self, through: u64) {
+        use exact_engine_api::{CallFailure, CallFailureKind, FailureKind, Reply};
+        let mut row = 0;
+        while let Some(session) = self.session.as_mut() {
+            let Some((record, source, unsent)) = session.fenced_send(&mut row, through) else {
+                break;
+            };
+            let reply = if session.is_http(record) {
+                Reply::Failed {
+                    kind: if unsent {
+                        FailureKind::Unsent
+                    } else {
+                        FailureKind::Network
+                    },
+                    message: "Login changed".into(),
+                }
+            } else {
+                let message = format!("{}: [js:retired]", self.plan.str(source));
+                Reply::Called(Err(CallFailure::new(CallFailureKind::Unavailable, message)))
+            };
+            let cap = self.capability(record);
+            self.deliver_reply(&cap, reply);
+            if self.accepts_reply(&cap) {
+                break;
+            }
+        }
+    }
+
+    fn apply_sibling_fence(&mut self) -> Option<(Vec<usize>, u64)> {
         let app = self.window.app.as_ref()?;
         if app.auth_epoch() == self.window.seen_auth_epoch {
             return None;
@@ -887,6 +917,8 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         if epoch == self.window.seen_auth_epoch {
             return None;
         }
+        // A released queue head gets a fresh ticket even when accepted before the fence.
+        let through = self.session.as_ref().map_or(0, |s| s.send_count());
         self.window.seen_auth_epoch = epoch;
         #[cfg(not(exact_core_no_std))]
         self.calls.clear_decoder();
@@ -937,7 +969,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                     issued_epoch: epoch,
                 });
         }
-        Some(remaining)
+        Some((remaining, through))
     }
 
     /// Last `ExactApp.auth_epoch` observed by this window (`0` when single-window or before any fence).

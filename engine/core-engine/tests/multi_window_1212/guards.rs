@@ -501,3 +501,101 @@ component NotFound:
     );
     assert_eq!(denied.url(), "/login");
 }
+
+#[test]
+fn sibling_login_ends_queued_calls() {
+    // Compiled sources and app.ts share Calls. Uploads and downloads inside
+    // app.ts end with their enclosing call. Kept sends have separate transport
+    // tickets that survive for the same owner (kept_mutations_tests::reset).
+    sibling_login_queue(false);
+}
+
+#[test]
+fn sibling_login_ends_queued_http() {
+    sibling_login_queue(true);
+}
+
+fn sibling_login_queue(http: bool) {
+    use exact_engine_api::Calls;
+    use exact_plan::Value;
+
+    let declaration = if http {
+        "source save() -> number:\n  method POST\n  url \"https://notes.example/save\"\n"
+    } else {
+        ""
+    };
+    let source = format!(
+        r#"{declaration}
+routes nav:
+  home "/"
+  detail "/detail":
+    when signedIn else redirect home
+component App:
+  state signedIn = true
+  state failures = 0
+  state successes = 0
+  state codes = ""
+  mutation saved as shape number queue then done
+    on failed(e):
+      failures = failures + 1
+      codes = codes + e.code
+  action done:
+    successes = successes + 1
+  action saveOne:
+    send saved = save()
+  action signOut:
+    nav = reset(nav, "/")
+  view:
+    column:
+      button "Save" press=saveOne testId="save"
+      button "Sign out" press=signOut testId="reset"
+"#
+    );
+    let app = ExactApp::new(contract::compile(&source).unwrap());
+    let start = |id| {
+        let mut engine = CoreEngine::new(app.plan(), id, host(390.)).unwrap();
+        engine.attach_app(app.clone(), id == 1, || {});
+        engine.open("/").unwrap();
+        take_and_ack(&mut engine);
+        engine
+    };
+    let press = |engine: &mut CoreEngine, name| {
+        let node = find_node(engine, name);
+        assert_eq!(engine.post(Event::Press { node }), Verdict::Queued);
+        assert_eq!(engine.run(), Verdict::Accepted);
+    };
+    let take = |engine: &mut CoreEngine| {
+        if http {
+            let [work] = engine.take_work().try_into().ok().expect("one request");
+            (
+                work.capability,
+                Reply::Response {
+                    status: 200,
+                    headers: vec![],
+                    body: b"1".to_vec(),
+                },
+            )
+        } else {
+            let [call] = engine.take_calls().try_into().ok().expect("one call");
+            (
+                call.capability,
+                Reply::Called(Ok(Value::Number(1.).to_bytes())),
+            )
+        }
+    };
+    let (mut window, mut other) = (start(1), start(2));
+    press(&mut window, "save");
+    press(&mut window, "save");
+    let (old, reply) = take(&mut window);
+    press(&mut other, "reset");
+    assert_eq!(window.deliver(&old, reply), Verdict::StaleGeneration);
+    assert_eq!(window.slot_by_name("failures"), Some(&Value::Number(2.)));
+    // Only the first HTTP write could have reached the server.
+    let codes = if http { "unknownoffline" } else { "errorerror" };
+    assert_eq!(window.slot_by_name("codes"), Some(&Value::str(codes)));
+    press(&mut window, "save");
+    let (new, reply) = take(&mut window);
+    assert_eq!(window.deliver(&new, reply), Verdict::Accepted);
+    assert_eq!(window.slot_by_name("successes"), Some(&Value::Number(1.)));
+    assert_eq!(window.slot_by_name("failures"), Some(&Value::Number(2.)));
+}

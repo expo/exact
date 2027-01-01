@@ -863,7 +863,19 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         }
         Ok(changed)
     }
-    #[cfg(any(not(exact_core_product), exact_push_wakes))]
+    #[cfg(not(exact_core_no_std))]
+    pub fn fenced_send(
+        &mut self,
+        row: &mut usize,
+        through: u64,
+    ) -> Option<(Capability, exact_plan::StrId, bool)> {
+        let data = self.data_mut()?;
+        let (cap, source) = data.old_send(row, through, None)?;
+        let unsent_http = data.withdraw_unissued(cap);
+        Some((cap, source, unsent_http))
+    }
+
+    #[cfg(any(not(exact_core_no_std), not(exact_core_product), exact_push_wakes))]
     pub fn send_count(&self) -> u64 {
         self.data().map_or(0, |book| book.send_count())
     }

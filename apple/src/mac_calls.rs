@@ -885,21 +885,16 @@ impl Worker {
                 settle(loaded);
             }
             #[cfg(not(feature = "data-actor"))]
-            #[cfg_attr(not(exact_live_queries), allow(unused_mut))]
             let mut calls = session.ordinary_calls()?;
             #[cfg(feature = "data-actor")]
-            #[cfg_attr(not(exact_live_queries), allow(unused_mut))]
             let mut calls = _worker.actor_calls(
                 session,
                 |s| &mut s.engine.as_mut().unwrap().engine,
                 |s, _| turns.settle(s.engine.as_mut().unwrap(), hook),
                 actor::session_calls,
             )?;
-            #[cfg(exact_live_queries)]
-            {
-                let engine = &session.engine()?.engine;
-                calls.retain(|call| engine.accepts_reply(&call.capability));
-            }
+            let engine = &session.engine()?.engine;
+            calls.retain(|call| engine.accepts_reply(&call.capability));
             Ok(calls)
         })
     }
@@ -1132,12 +1127,16 @@ pub unsafe fn exchange_origin_calls<T>(
     worker.exchange(|worker, answers| {
         worker.answers(state, &engine, &settle, answers)?;
         #[cfg(feature = "data-actor")]
-        return worker.actor_calls(state, engine, settle, next);
+        let mut calls = worker.actor_calls(state, &engine, settle, next)?;
         #[cfg(not(feature = "data-actor"))]
-        {
+        let mut calls = {
             let mut next = next;
-            next(state)
-        }
+            next(state)?
+        };
+        // The collector can hold a batch across a login change.
+        let core = engine(state);
+        calls.retain(|call| core.accepts_reply(&call.capability));
+        Ok(calls)
     })
 }
 

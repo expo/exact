@@ -602,7 +602,7 @@ book! {
         }
     }
 
-    #[cfg(any(not(exact_core_product), exact_push_wakes, exact_data_actor))]
+    #[cfg(any(not(exact_core_no_std), not(exact_core_product), exact_push_wakes, exact_data_actor))]
     fn send_count(&self) -> u64 {
         self.sent
     }
@@ -625,12 +625,12 @@ book! {
         self.update_wakes(Some((root, before)));
     }
 
-    #[cfg(any(exact_data_actor, not(exact_core_product)))]
-    fn old_actor_send(
+    #[cfg(any(not(exact_core_no_std), exact_data_actor, not(exact_core_product)))]
+    fn old_send(
         &self,
         index: &mut usize,
         through: u64,
-        actor: &dyn Fn(exact_plan::StrId) -> bool,
+        actor: Option<&dyn Fn(exact_plan::StrId) -> bool>,
     ) -> Option<(Capability, exact_plan::StrId)> {
         // A failure can release the next send in this same queue. Leave the
         // cursor here until every earlier send in the row has ended.
@@ -639,8 +639,8 @@ book! {
                 if id.accepted > through {
                     continue;
                 }
-                if let Some(Target::Mutation { source, fetch: None, .. }) = self.target(cap) {
-                    if actor(source) {
+                if let Some(Target::Mutation { source, fetch, .. }) = self.target(cap) {
+                    if actor.is_none_or(|matches| fetch.is_none() && matches(source)) {
                         return Some((cap, source));
                     }
                 }
@@ -648,6 +648,15 @@ book! {
             *index += 1;
         }
         None
+    }
+
+    // Failing a queue head can issue its successor before the host drains work.
+    #[cfg(not(exact_core_no_std))]
+    fn withdraw_unissued(&mut self, cap: Capability) -> bool {
+        let before = self.http.len();
+        self.http.retain(|work| work.capability != cap);
+        self.issued.retain(|call| call.capability != cap);
+        self.http.len() != before
     }
 
     #[cfg(any(exact_data_actor, not(exact_core_product)))]
