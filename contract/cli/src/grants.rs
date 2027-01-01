@@ -229,7 +229,7 @@ pub fn data_grants(root: &Path) -> Result<String, String> {
 }
 
 /// The data module's grants, if they are one string literal.
-fn literal_grants(root: &Path) -> Option<String> {
+pub(crate) fn literal_grants(root: &Path) -> Option<String> {
     let entry = root.join("app.ts");
     if entry.is_file() {
         // Only app.ts takes these two lines; the data-module grammar would refuse the whole set.

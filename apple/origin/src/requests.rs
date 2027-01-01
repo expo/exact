@@ -64,6 +64,13 @@ impl Presentation {
 type Start = extern "C" fn(*mut c_void, *mut c_void, u32);
 type Abort = extern "C" fn(*mut c_void, u64);
 
+// Borrowed only on the owner turn, before polling starts.
+entry!(exact_origin_header_seal(s, len: *mut usize) -> *const u8 {
+    let seal = s.started.engine.0.account_seal().unwrap_or_default();
+    *len = seal.len();
+    seal.as_ptr()
+});
+
 // `start` takes ownership of each request; `abort` borrows a ticket.
 entry!(exact_carrier_poll(s, context: *mut c_void, start: Start, abort: Abort) -> () {
     s.requested(|requests, engine| requests.pump(engine));
@@ -87,7 +94,15 @@ entry!(exact_carrier_poll(s, context: *mut c_void, start: Start, abort: Abort) -
 // `request` is live and `reply` transfers ownership.
 entry!(exact_carrier_deliver(s, request: *const c_void, reply: *mut c_void, len: *mut usize) -> *const u8 {
     let request = &*request.cast::<CarrierRequest<Work<Exchange>>>();
-    let reply = *Box::from_raw(reply.cast::<Reply>());
+    let mut reply = *Box::from_raw(reply.cast::<Reply>());
+    if let Reply::Failed { kind, .. } = &mut reply {
+        if *kind == exact_engine_api::FailureKind::Unsent
+            && request.1.headers.iter().any(|(_, value)| value.contains('\u{1}'))
+            && matches!(s.requests.loader.asker(&request.1.capability), Some(Capability::Engine(asker)) if !asker.is_kept_mutation())
+        {
+            *kind = exact_engine_api::FailureKind::Refused;
+        }
+    }
     let verdict = s.requested(|requests, engine| requests.deliver(engine, &request.1.capability, reply));
     s.output = format!("{verdict:?}").into_bytes();
     *len = s.output.len();
@@ -112,3 +127,59 @@ entry!(exact_carrier_take_kept(s, len: *mut usize) -> *const u8 {
     *len = bytes.len();
     Box::into_raw(bytes.into_boxed_slice()).cast()
 });
+
+#[cfg(target_os = "macos")]
+mod headers {
+    use exact_apple_keychain::{HeaderReader, KeptStore, Security};
+    use std::ffi::{c_char, CStr};
+    use std::ptr;
+
+    struct SendHeaders {
+        reader: HeaderReader<Security>,
+        value: String,
+    }
+
+    // Swift lends the bundle identifier and owns the result until close.
+    #[no_mangle]
+    unsafe extern "C" fn exact_header_open(app: *const c_char) -> *mut SendHeaders {
+        let Ok(app) = CStr::from_ptr(app).to_str() else {
+            return ptr::null_mut();
+        };
+        let Ok(reader) = KeptStore::for_app(Security, app).and_then(KeptStore::headers) else {
+            return ptr::null_mut();
+        };
+        Box::into_raw(Box::new(SendHeaders {
+            reader,
+            value: String::new(),
+        }))
+    }
+
+    // A live send lends its value until the next read or close. A null result
+    // with length zero means absent, with length one means unavailable.
+    #[no_mangle]
+    unsafe extern "C" fn exact_header_read(
+        send: &mut SendHeaders,
+        name: *const c_char,
+        len: &mut usize,
+    ) -> *const u8 {
+        *len = 1;
+        let Ok(name) = CStr::from_ptr(name).to_str() else {
+            return ptr::null();
+        };
+        let Ok(value) = send.reader.read(name) else {
+            return ptr::null();
+        };
+        *len = 0;
+        let Some(value) = value else {
+            return ptr::null();
+        };
+        send.value = value;
+        *len = send.value.len();
+        send.value.as_ptr()
+    }
+
+    #[no_mangle]
+    unsafe extern "C" fn exact_header_close(send: *mut SendHeaders) {
+        drop(Box::from_raw(send));
+    }
+}

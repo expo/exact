@@ -140,3 +140,46 @@ fn a_link_only_a_write_argument_needs_refuses_the_styled_selected_origin_engine(
         .require_supported()
         .is_ok());
 }
+
+#[test]
+fn a_mutation_without_resources_still_seals_its_header() {
+    let source = NOTES
+        .replace(
+            "component Notes:",
+            r#"source submit() -> string:
+  url "https://chat.example.com/rooms"
+  method "POST"
+  header "Authorization" "Bearer {secret:chat.session}"
+component Notes:
+  mutation sent as shape string"#,
+        )
+        .replace(
+            "    write notes.add(Note(title=draft))",
+            "    send sent = submit()",
+        )
+        .replace(
+            "  view:",
+            "  action save:\n    write notes.add(Note(title=draft))\n  view:",
+        );
+    let (_dir, app) = compiled_from(&source);
+    assert!(app.plan.plan().resources.is_empty());
+    let mut engine = Collecting::new(
+        &app.envelope,
+        7,
+        Box::new(Plain),
+        DEFAULT_VIEWPORT,
+        origin(),
+    )
+    .unwrap();
+    engine.open("/").unwrap();
+    present(&mut engine);
+    serve(&mut engine, &mut port(&app));
+    typed(&mut engine, "room");
+    let handle = engine.sealed_handle("chat.session").unwrap();
+    let work = engine.take_work();
+    assert_eq!(work.len(), 1);
+    assert!(work[0]
+        .headers
+        .iter()
+        .any(|(_, value)| value == &format!("Bearer {handle}")));
+}

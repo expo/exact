@@ -73,6 +73,7 @@ macro_rules! selection_flags {
             pub archive_plan: CoreArchivePlan,
             release_links: Option<Result<String, crate::MacosAdmissionRefusal>>,
             pub(crate) account: Option<exact_apple_tool::build::account_origin::Account>,
+            pub(crate) header_origins: Vec<(String, String)>,
             pub(crate) picture_cache: Option<exact_apple_tool::build::images::PictureCache>,
             pub(crate) workspace_columns: Vec<String>,
             pub(crate) workspace_save: Option<String>,
@@ -174,6 +175,7 @@ macro_rules! selection_flags {
                     reader_scrolls: crate::reader::listeners($plan, Scroll),
                     sound_files: exact_apple_tool::build::sounds::files($plan),
                     worker_font_weights: worker_font_weights($plan),
+                    header_origins: header_origins($plan),
                     picture_cache: $config.picture_cache.clone(),
                     launch: $config.launch.clone(),
                     tooltip_delays: $config.tooltip_delays,
@@ -1018,6 +1020,24 @@ pub fn macos_target_triple() -> &'static str {
         .unwrap_or("aarch64-apple-darwin")
 }
 
+fn header_origins(plan: &Plan) -> Vec<(String, String)> {
+    let mut pairs = Vec::new();
+    for row in &plan.fetches {
+        for (_, value) in plan.fetch_parts(row.headers) {
+            for rest in value.split("{secret:").skip(1) {
+                if let Some((name, _)) = rest.split_once('}') {
+                    let url = plan.str(row.url);
+                    let authority = url.split_once("://").map_or("", |(_, rest)| {
+                        rest.split(['/', '?', '#']).next().unwrap_or("")
+                    });
+                    pairs.push((name.into(), format!("https://{authority}")));
+                }
+            }
+        }
+    }
+    pairs
+}
+
 /// The conditions of the shared Swift sources that hold for a selection.
 pub fn swift_defines(selected: &SelectedPlan) -> Vec<String> {
     swift_conditions(selected)
@@ -1028,6 +1048,10 @@ pub fn swift_defines(selected: &SelectedPlan) -> Vec<String> {
 pub(crate) fn swift_conditions(selected: &SelectedPlan) -> impl Iterator<Item = &'static str> {
     let shown = selected.captured.is_some_and(|c| c.shown);
     [
+        (
+            selected.archive_plan.origin_requests && !selected.header_origins.is_empty(),
+            "MAC_HEADER_SECRETS",
+        ),
         (shown, "CAPTURED_SHOWN"),
         (selected.picture_cache.is_some(), "KEPT_PICTURES"),
         (selected.exits, "MAC_EXITS"),

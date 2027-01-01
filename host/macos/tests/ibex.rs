@@ -704,3 +704,52 @@ mod forms;
 #[cfg(target_os = "macos")]
 #[path = "ibex/crop.rs"]
 mod crop;
+
+#[test]
+fn local_headers_need_a_grant_and_a_fixed_https_origin() {
+    let app = tempfile::tempdir().unwrap();
+    let dir = app.path();
+    let notes = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../apps/notes/fixtures/local");
+    fs::copy(notes.join("app.json"), dir.join("app.json")).unwrap();
+    let source = fs::read_to_string(notes.join("app.contract"))
+        .unwrap()
+        .replace(
+            "component Notebook:",
+            r#"source profile() -> string:
+  url "https://chat.example.com/me"
+  header "Authorization" "Bearer {secret:chat.session}"
+
+component Notebook:
+  resource profileName = profile() as shape string else empty()"#,
+        );
+    let entry = dir.join("app.contract");
+    fs::write(&entry, &source).unwrap();
+    let check = || compile_app_plan(dir);
+    assert!(check().unwrap_err().contains("chat.session"));
+    fs::write(
+        dir.join("app.ts"),
+        r#"export const grants = "secret.keep chat.session""#,
+    )
+    .unwrap();
+    let (plan, _) = check().unwrap();
+    assert!(plan.needs_account_classification());
+    let config = exact_macos::MacosAppConfig::defaults_for("Rooms");
+    let mut selected = exact_macos::select::select_for_plan(&plan, &config, true);
+    selected.origin = true;
+    selected.archive_plan.origin_requests = selected.transport;
+    assert!(exact_macos::select::swift_defines(&selected)
+        .iter()
+        .any(|flag| flag == "MAC_HEADER_SECRETS"));
+    let (header, swift) = exact_macos::links::emit_links(&selected);
+    assert!(header.contains("exact_origin_header_seal"));
+    assert!(swift.contains(r#"("chat.session", "https://chat.example.com")"#));
+    fs::write(&entry, source.replace("https:", "http:")).unwrap();
+    assert!(check().unwrap_err().contains("chat.session"));
+    fs::write(&entry, source).unwrap();
+    fs::write(
+        dir.join("app.ts"),
+        r#"export const grants = "secret.keep chat.session user-presence""#,
+    )
+    .unwrap();
+    assert!(check().unwrap_err().contains("chat.session"));
+}

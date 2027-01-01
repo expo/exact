@@ -61,7 +61,12 @@ impl Collecting {
                 platform,
                 column: StyleColumn::Web,
             };
-            CoreEngine::new_origin(plan, session, host, opened.needs_account_classification())
+            // A write can be the only HTTP call in a local collection. It still needs
+            // a session seal before the first send and again on replay.
+            let sealed = opened.needs_account_classification()
+                || (plan.resources.is_empty()
+                    && !exact_core_plan::secret_header_names(&plan).is_empty());
+            CoreEngine::new_origin(plan, session, host, sealed)
         };
         #[allow(unused_mut)]
         let mut collection = Self::opened_selected(selection, session, viewport, origin, inner)?;

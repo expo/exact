@@ -713,7 +713,7 @@ fn check_headers(
 
 // java.net.URI reads the written host. Require the spelling the grant parser
 // compares, including compressed IPv6 and ASCII labels for international names.
-fn android_https_origin(url: &str) -> Option<String> {
+fn fixed_https_origin(url: &str) -> Option<String> {
     let origin = exact_grants::origin_of(url).ok()?;
     let (scheme, rest) = url.split_once("://")?;
     if !scheme.eq_ignore_ascii_case("https") || origin.port == 0 {
@@ -743,18 +743,27 @@ impl Manifest {
     pub fn android_bearer_origin(&self) -> Result<String, String> {
         self.json.pointer("/auth/resource")
             .and_then(|v| v.as_str())
-            .and_then(android_https_origin)
+            .and_then(fixed_https_origin)
             .ok_or_else(|| "Set auth.resource to an HTTPS URL with an ASCII DNS name or canonical IP address for Android bearer headers".into())
     }
 }
 
 pub(crate) fn check_unsealed_headers(
     host: &str,
+    root: &Path,
     file: &File,
     sources: &crate::sources::Sources,
     manifest: &Manifest,
     plan: &exact_plan::Plan,
 ) -> Result<(), Vec<CompileError>> {
+    let local = host == "macos"
+        && file
+            .collections()
+            .iter()
+            .any(|c| c.served.is_none() && c.partition.is_none());
+    let declarations =
+        std::cell::LazyCell::new(|| crate::grants::literal_grants(root).unwrap_or_default());
+    let kept = std::cell::LazyCell::new(|| grants::parse(&declarations).ok());
     let android = std::cell::LazyCell::new(|| {
         if host != "android" || plan.account_call().is_none() {
             return None;
@@ -766,15 +775,9 @@ pub(crate) fn check_unsealed_headers(
     check_headers(
         file,
         |source, name| {
-            let Some((secret, origin)) = android.as_ref() else {
-                return false;
-            };
             let Some(fetch) = plan.fetch_named(&source.name) else {
                 return false;
             };
-            let mut headers = plan.fetch_parts(fetch.headers).filter(|(key, value)| {
-                key.eq_ignore_ascii_case("Authorization") || value.contains("{secret:")
-            });
             // A source shared with a regular resource has `streamed` set to false.
             let streamed = plan.resources.iter().any(|r| {
                 plan.str(r.source) == source.name
@@ -782,9 +785,30 @@ pub(crate) fn check_unsealed_headers(
                         .get(plan.str(r.name))
                         .is_some()
             });
+            if local {
+                return !streamed
+                    && valid_secret(name)
+                    && manifest.json["auth"]["secret"].as_str() != Some(name)
+                    && manifest
+                        .json
+                        .pointer("/app/id")
+                        .and_then(|id| id.as_str())
+                        .is_some_and(|id| !id.is_empty())
+                    && kept.as_ref().is_some_and(|g| {
+                        g.secrets().any(|grant| grant == name)
+                            && !g.presence().any(|(protected, _)| protected == name)
+                    })
+                    && fixed_https_origin(plan.str(fetch.url)).is_some();
+            }
+            let Some((secret, origin)) = android.as_ref() else {
+                return false;
+            };
+            let mut headers = plan.fetch_parts(fetch.headers).filter(|(key, value)| {
+                key.eq_ignore_ascii_case("Authorization") || value.contains("{secret:")
+            });
             !streamed
                 && name == secret
-                && android_https_origin(plan.str(fetch.url)).as_ref() == Some(origin)
+                && fixed_https_origin(plan.str(fetch.url)).as_ref() == Some(origin)
                 && headers.next().is_some_and(|(key, value)| {
                     key.eq_ignore_ascii_case("Authorization")
                         && value == format!("Bearer {{secret:{secret}}}")
@@ -792,7 +816,9 @@ pub(crate) fn check_unsealed_headers(
                 && headers.next().is_none()
         },
         |name, span| {
-            let message = if host == "android" {
+            let message = if local {
+                format!("To send `{name}` from a local Mac collection, set app.id, declare `secret.keep {name}` without user presence in app.ts, choose a name other than auth.secret and use a non-streaming HTTPS source with a fixed origin.")
+            } else if host == "android" {
                 format!("Android cannot fill `{name}` here. Remove the header or use exactAccount() and one Authorization header with `Bearer {{secret:{name}}}` on an HTTP source without streaming. Set auth.secret to that name and auth.resource to an HTTPS URL on the source's origin. Use an ASCII DNS name (Punycode for international names) or a canonical IP address on both.")
             } else if host == "web" {
                 format!("The web host cannot fill this app's source secret header with the kept secret `{name}`. Remove the header and use an `auth.web` cookie session with a same-origin backend that adds it.")
@@ -898,7 +924,7 @@ component Reader:
 "#;
     let (file, sources) = crate::sources::load(&root.join("app.contract"), source, &root).unwrap();
     let plan = crate::compile(source).unwrap();
-    check_unsealed_headers("android", &file, &sources, &manifest, &plan).unwrap();
+    check_unsealed_headers("android", Path::new("."), &file, &sources, &manifest, &plan).unwrap();
     // The manifest separately requires a root stream. Exercise header admission
     // directly on the child resource that the plan actually contains.
     let event = plan
@@ -908,6 +934,8 @@ component Reader:
         .unwrap();
     manifest.json["event_streams"] =
         serde_json::json!({(plan.str(event.name)):{"on_event":"record"}});
-    let errors = check_unsealed_headers("android", &file, &sources, &manifest, &plan).unwrap_err();
+    let errors =
+        check_unsealed_headers("android", Path::new("."), &file, &sources, &manifest, &plan)
+            .unwrap_err();
     assert_eq!(errors[0].id, "target-secret-header");
 }
