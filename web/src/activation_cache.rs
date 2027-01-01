@@ -72,6 +72,7 @@ struct ActivationOutput {
     flags: ScriptFlags<bool>,
     materials: BTreeSet<String>,
     part_rules: BTreeSet<String>,
+    row_command_ids: BTreeSet<String>,
     local_insets_fact: u32,
 }
 
@@ -319,6 +320,7 @@ impl ActivationCache {
         // What the document's own markup selected is not the script's.
         let materials = plan.facts.materials.take();
         let part_rules = plan.facts.part_rules.take();
+        let row_command_ids = plan.facts.row_command_ids.take();
         let layout_defaults = std::mem::take(&mut census.layout_defaults);
         // The entry holds what this script adds, not what earlier documents emitted.
         let emitted = std::mem::take(&mut census.emitted);
@@ -368,12 +370,17 @@ impl ActivationCache {
                 selections: selections(page, census).map(|flag| *flag),
                 materials: plan.facts.materials.borrow().clone(),
                 part_rules: plan.facts.part_rules.borrow().clone(),
+                row_command_ids: plan.facts.row_command_ids.borrow().clone(),
                 local_insets_fact: plan.facts.local_insets.get(),
             });
         }
         drop(claim);
         plan.facts.materials.borrow_mut().extend(materials);
         plan.facts.part_rules.borrow_mut().extend(part_rules);
+        plan.facts
+            .row_command_ids
+            .borrow_mut()
+            .extend(row_command_ids);
         census.layout_defaults.include(&layout_defaults);
         Ok(())
     }
@@ -432,6 +439,10 @@ fn apply_output(plan: &Plan, page: &mut Page, census: &mut Census, out: &Activat
     facts.materials.borrow_mut().extend(materials);
     let part_rules = out.part_rules.clone();
     facts.part_rules.borrow_mut().extend(part_rules);
+    facts
+        .row_command_ids
+        .borrow_mut()
+        .extend(out.row_command_ids.iter().cloned());
     facts.expr_helpers.set(out.expr_helpers);
     facts
         .local_insets

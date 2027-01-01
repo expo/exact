@@ -57,7 +57,16 @@ pub(crate) fn lower(
         return Ok(format!("browserCommands.push([{run},[{call}]]);"));
     }
     let key = row_key(handler.is_some());
+    // The browser resolves these names against the invoking row, including a popover's source.
+    let row_target = |arg: &str| {
+        if !plan.facts.mounted_refs && handler.is_some_and(|h| idref::repeated_site(plan, h.node)) {
+            if let Ok(id) = serde_json::from_str::<String>(arg) {
+                plan.facts.row_command_ids.borrow_mut().insert(id);
+            }
+        }
+    };
     let target_command = |apply: &str| {
+        row_target(&args[0]);
         format!(
             "browserCommands.push([{apply},['{name}',{}],{key}]);",
             args.join(",")
@@ -153,6 +162,9 @@ pub(crate) fn lower(
             return Err(format!("The web does not support sourceRect on {name}. Use source= alone or open the popover with popovertarget."));
         }
         ("showPopover" | "togglePopover", [_, _]) | ("hidePopover", [_]) => {
+            if let Some(source) = args.get(1) {
+                row_target(source);
+            }
             return Ok(target_command("popoverCommand"));
         }
         ("showModal" | "close", [_]) if plan.facts.mounted_refs => {
@@ -174,6 +186,7 @@ pub(crate) fn lower(
                     ));
                 }
                 selected(plan).block_moves.set(true);
+                row_target(id);
                 let down = direction == exact_markdown::BlockMove::Down;
                 return Ok(format!("queueBlockMove({id},{key},{down});"));
             }

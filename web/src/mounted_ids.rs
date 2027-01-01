@@ -43,10 +43,16 @@ impl Declaration {
         let places = |view| {
             let site = runner.view_site(view)?.0 as usize;
             let mut calls = Vec::new();
-            for step in runner.view_occurrences(view) {
-                if let SsrOccurrence::Component(id) = step {
-                    let (file, (start, _)) = map.component_use(id)?;
-                    calls.push((file, start));
+            let mut row = None;
+            let mut steps: Vec<_> = runner.view_occurrences(view).rev().collect();
+            while let Some(step) = steps.pop() {
+                match step {
+                    SsrOccurrence::Component(id) => {
+                        let (file, (start, _)) = map.component_use(id)?;
+                        calls.push((file, start));
+                    }
+                    SsrOccurrence::Row(_, value, _) => row = Some(value),
+                    SsrOccurrence::Fill(_, shown) => steps.extend(shown.into_iter().rev()),
                 }
             }
             if map.node_component(site).is_none() {
@@ -59,9 +65,11 @@ impl Declaration {
                 .filter_map(|call| crate::provenance::span(map, call, app).ok())
                 .collect();
             ranges.extend(crate::provenance::range(map, site, app).ok());
-            Some(ranges)
+            Some((ranges, row))
         };
-        let (Some(first), Some(last)) = (places(self.first), places(self.last)) else {
+        let (Some((first, first_row)), Some((last, last_row))) =
+            (places(self.first), places(self.last))
+        else {
             return diagnostic;
         };
         if let Some((a, b)) = first.iter().zip(&last).find(|(a, b)| a != b) {
@@ -70,16 +78,10 @@ impl Declaration {
         }
         if let Some(at) = first.last() {
             diagnostic.range = Some(at.clone());
-            let key = |view| {
-                runner
-                    .view_occurrences(view)
-                    .rev()
-                    .find_map(|step| match step {
-                        SsrOccurrence::Row(_, value, _) => Some(crate::resource::row_key(value)),
-                        _ => None,
-                    })
-            };
-            let note = match (key(self.first), key(self.last)) {
+            let note = match (
+                first_row.map(crate::resource::row_key),
+                last_row.map(crate::resource::row_key),
+            ) {
                 (Some(a), Some(b)) if a != b => {
                     format!("Rows {a} and {b} mount this id. Include the row key in the id.")
                 }
