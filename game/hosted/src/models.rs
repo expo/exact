@@ -297,8 +297,8 @@ impl ModelFrames for Driver {
         }
         if self.uploads.loading() {
             match session.step_model(&mut self.uploads) {
-                Ok(false) => (),
-                Ok(true) => self.loaded = self.loads.pop_front(),
+                Ok(None) => (),
+                Ok(Some(_)) => self.loaded = self.loads.pop_front(),
                 Err(why) => {
                     let answer = self.loads.pop_front().expect("one answer per load");
                     let _ = answer.reply.send(Err(why.into()));
