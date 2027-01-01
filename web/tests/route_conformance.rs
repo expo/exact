@@ -639,6 +639,7 @@ component NotFound
         .replace("  tab home ", "  home ")
         .replace("  tab browse ", "  browse ")
         .replace("  tab saved ", "  saved ")
+        .replace(" peer Recent", " Recent")
         .replace(
             r#"      row role="tablist"
         button role="tab" aria-controls="panel-home" aria-selected=(nav.tab == "home") press=selectBrowse
