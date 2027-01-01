@@ -522,6 +522,45 @@ export function ordinary(step) { return step * 10 + (++count); }
             "detail \"/detail\":\n    when signedIn else redirect home",
         )
         .replace("state step", "state signedIn = true\n  state step");
+    // Hold a send in the Swift module pump across a sibling or local reset.
+    let collect = |s: &mut Session| {
+        let pending = s.modules.get_or_insert_default();
+        assert!(pending
+            .collect(&mut s.engine.as_mut().unwrap().engine, false)
+            .is_empty());
+    };
+    for turn in [&pump as &dyn Fn(&mut Session, &mut Worker), &exchange] {
+        for sibling in [true, false] {
+            let (mut primary, (mut s, mut w, rx), _) = windows(&guarded);
+            pump(&mut primary.0, &mut primary.1);
+            pump(&mut s, &mut w);
+            press(&mut s, "open");
+            press(&mut s, "save");
+            collect(&mut s);
+            assert_eq!(s.modules.as_ref().unwrap().ordinary.len(), 2);
+            press(if sibling { &mut primary.0 } else { &mut s }, "reset");
+            turn(&mut s, &mut w);
+            // Only the ordinary send reaches the worker. No actor code runs
+            // with the next login's credentials.
+            assert_eq!(w.waiting, 1);
+            assert_eq!(
+                read(&mut s, "actor"),
+                if sibling { "idle 0" } else { "failed 0" }
+            );
+            while w.waiting != 0 {
+                rx.recv_timeout(std::time::Duration::from_secs(10)).unwrap();
+                turn(&mut s, &mut w);
+            }
+            let with_modules = |s: &mut Session, w: &mut Worker| {
+                collect(s);
+                turn(s, w);
+            };
+            assert_eq!(
+                save_with(&mut s, &mut w, &rx, false, &with_modules).0,
+                "idle 1"
+            );
+        }
+    }
     let (mut primary, mut other, app) = windows(&guarded);
     for (s, w, rx) in [&mut primary, &mut other] {
         pump(s, w);

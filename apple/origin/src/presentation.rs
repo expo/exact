@@ -524,6 +524,8 @@ pub unsafe extern "C" fn exact_origin_app_calls_pump(
     });
     let plan = s.started.engine.0.engine().shared_plan();
     let before = s.started.engine.0.next_turn_index();
+    #[cfg(feature = "data-actor")]
+    let mut after_replies = before;
     let result = exact_apple_session::mac_calls::exchange_origin_calls(
         worker,
         &plan,
@@ -533,6 +535,10 @@ pub unsafe extern "C" fn exact_origin_app_calls_pump(
             s.started.engine.0.settle(before);
             s.post_released();
             s.prune();
+            #[cfg(feature = "data-actor")]
+            {
+                after_replies = s.started.engine.0.next_turn_index();
+            }
             #[cfg(feature = "app-modules")]
             {
                 if s.started.engine.0.collection_opening() {
@@ -548,6 +554,13 @@ pub unsafe extern "C" fn exact_origin_app_calls_pump(
             }
         },
     );
+    // Retiring a queued actor call can run its failure handler.
+    #[cfg(feature = "data-actor")]
+    if after_replies != s.started.engine.0.next_turn_index() {
+        s.started.engine.0.settle(after_replies);
+        s.post_released();
+        s.prune();
+    }
     result.is_ok()
 }
 

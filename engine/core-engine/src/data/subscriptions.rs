@@ -466,6 +466,31 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             .then(|| self.navigation_epoch())
     }
 
+    /// A sibling reset revokes reply authority while an unsent mutation can
+    /// still be pending. Only the engine can retire it without a reply.
+    #[cfg(any(exact_data_actor, not(exact_core_product)))]
+    pub fn retire_queued_actor_mutation(&mut self, cap: &Capability) -> Verdict {
+        if cap.info.session != self.view.scene.session() {
+            return Verdict::WrongSession;
+        }
+        let Some(session) = self.session.as_ref() else {
+            return Verdict::StaleGeneration;
+        };
+        if cap.is_kept_mutation()
+            || session.follows_reset(cap.record)
+            || !reads(session, cap)
+            || session.is_http(cap.record)
+            || !matches!(
+                session.work_target(cap.record),
+                Some(WorkTarget::Mutation { .. })
+            )
+        {
+            return Verdict::UnknownCapability;
+        }
+        let retirement = self.capability(cap.record);
+        self.retire_module_call(&retirement)
+    }
+
     /// A reset can overtake the first call, before the host knows it opens a stream.
     /// Only retry an outstanding resource. A send may already have reached the server.
     pub fn retry_actor_read(&mut self, cap: &Capability) -> bool {

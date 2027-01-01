@@ -1,7 +1,8 @@
 //! Retain the original caller for each ticket. A provider operation belongs
 //! to the instance even when navigation revokes the first caller.
 use super::{
-    modules::Dispatch, Answers, Batch, Call, CallFailure, CallFailureKind, Reply, Runtime, Ticket,
+    modules::Dispatch, Answers, Batch, Call, CallFailure, CallFailureKind, Interim, Reply, Request,
+    Runtime, Ticket,
 };
 use crate::app_modules::ModuleResult;
 use exact_js_api::{ActorIdentity, EngineConfig, ExecutionMode};
@@ -40,7 +41,46 @@ impl Sources {
     }
 }
 
+impl super::Worker {
+    pub(super) fn sync_actor(
+        &mut self,
+        engine: &mut Interim,
+        calls: &mut Batch,
+    ) -> Result<(), String> {
+        self.issued.retire_stale(engine, calls);
+        self.issued.cancel_left(engine, &self.requests)?;
+        let epoch = engine.navigation_epoch();
+        if epoch != self.scope.epoch {
+            self.scope.advance(epoch);
+            self.requests
+                .send(Request::Reset(self.scope.clone()))
+                .map_err(|_| "actor worker closed")?;
+        }
+        Ok(())
+    }
+}
+
 impl Issued {
+    // The module pump can hold a batch across a reset in this or another window.
+    fn retire_stale(&self, engine: &mut Interim, calls: &mut Batch) {
+        use exact_engine_api::Engine;
+        calls.retain(|call| {
+            let cap = &call.capability;
+            if self.sources.find(&call.source).is_none() || engine.actor_epoch(cap).is_some() {
+                return true;
+            }
+            if !engine.accepts_reply(cap) {
+                engine.retire_queued_actor_mutation(cap);
+            } else if !engine.retry_actor_read(cap) {
+                engine.deliver(
+                    cap,
+                    Runtime::unavailable(&format!("{}: [js:retired]", call.source)),
+                );
+            }
+            false
+        });
+    }
+
     pub fn new(sources: Sources, reads: Receiver<Update>) -> Self {
         Self {
             sources,

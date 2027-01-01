@@ -685,19 +685,6 @@ impl Worker {
         }
     }
 
-    #[cfg(feature = "data-actor")]
-    fn sync_actor(&mut self, engine: &Interim) -> Result<(), String> {
-        self.issued.cancel_left(engine, &self.requests)?;
-        let epoch = engine.navigation_epoch();
-        if epoch != self.scope.epoch {
-            self.scope.advance(epoch);
-            self.requests
-                .send(Request::Reset(self.scope.clone()))
-                .map_err(|_| "actor worker closed")?;
-        }
-        Ok(())
-    }
-
     fn pump(&mut self, session: &mut Session, flush_latest: bool) -> Result<(), String> {
         #[cfg(exact_app_library)]
         {
@@ -861,7 +848,6 @@ impl Worker {
                 // A reply handler can itself reset navigation before issuing the next call.
                 let engine = &mut session.engine()?.engine;
                 engine.sync_auth_fence();
-                _worker.sync_actor(engine)?;
             }
             // With no query out, a source that wakes faster than it answers still gets its answers
             // shown.
@@ -896,8 +882,21 @@ impl Worker {
             if loaded.engine.take_adopted_settings() {
                 settle(loaded);
             }
-            #[cfg_attr(not(exact_live_queries), allow(unused_mut))]
+            #[cfg_attr(
+                not(any(exact_live_queries, feature = "data-actor")),
+                allow(unused_mut)
+            )]
             let mut calls = session.ordinary_calls()?;
+            #[cfg(feature = "data-actor")]
+            {
+                let settle = session.settler();
+                let loaded = session.engine()?;
+                let before = loaded.engine.next_turn_index();
+                _worker.sync_actor(&mut loaded.engine, &mut calls)?;
+                if before != loaded.engine.next_turn_index() {
+                    settle(loaded);
+                }
+            }
             #[cfg(exact_live_queries)]
             {
                 let engine = &session.engine()?.engine;
@@ -1131,9 +1130,10 @@ pub unsafe fn exchange_origin_calls<T>(
         for (ticket, reply) in answers {
             worker.deliver(engine(state), ticket, reply);
         }
-        let calls = next(state)?;
+        #[cfg_attr(not(feature = "data-actor"), allow(unused_mut))]
+        let mut calls = next(state)?;
         #[cfg(feature = "data-actor")]
-        worker.sync_actor(engine(state))?;
+        worker.sync_actor(engine(state), &mut calls)?;
         Ok(calls)
     })
 }
