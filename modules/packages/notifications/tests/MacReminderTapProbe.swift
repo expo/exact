@@ -44,8 +44,7 @@ let macosHasMultiWindow = false
     precondition(app.opened.isEmpty, "a dismissal opened a page")
     app.started = false
     await deliver("/timers/1", action: UNNotificationDefaultActionIdentifier, to: center)
-    precondition(app.started, "the tap did not launch the app")
-    precondition(app.opened == ["/timers/1"], "the tap opened no page")
+    precondition(app.started && app.opened == ["/timers/1"], "the tap opened no page")
 
     // The test starts this program with `--exact-background`.
     let call = CallContext(
