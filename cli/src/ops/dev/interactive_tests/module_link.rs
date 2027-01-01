@@ -1,7 +1,6 @@
 use super::*;
 
-pub(super) fn check_module_link(runner: &mut IosRunner, module: &Path, source: &str) {
-    let app = runner.app.clone();
+pub(super) fn with_countdown(app: &Path, module: &Path) -> impl Fn(u32) {
     for (path, contents) in exact_module_schema::local::install::files("alarms").unwrap() {
         let path = app.join("modules/alarms").join(path);
         fs::create_dir_all(path.parent().unwrap()).unwrap();
@@ -25,15 +24,17 @@ pub(super) fn check_module_link(runner: &mut IosRunner, module: &Path, source: &
     let framework = module.join("ios/Frameworks/iphonesimulator/MeterKit.framework");
     fs::create_dir_all(&framework).unwrap();
     fs::write(framework.join("Info.plist"), r#"<plist version="1.0"><dict><key>CFBundleExecutable</key><string>MeterKit</string><key>CFBundleIdentifier</key><string>org.example.meterkit</string><key>CFBundlePackageType</key><string>FMWK</string><key>CFBundleVersion</key><string>1</string></dict></plist>"#).unwrap();
-    let compile = |value| {
+    // A C source beside app.contract would select the standalone host.
+    let sources = tempfile::tempdir().unwrap();
+    move |value| {
         fs::write(
-            app.join("meter.c"),
+            sources.path().join("meter.c"),
             format!("int meter(void) {{ return {value}; }}"),
         )
         .unwrap();
         let path = framework.join("MeterKit");
         exact_apple_tool::run_in(
-            &app,
+            sources.path(),
             "xcrun",
             &[
                 "--sdk",
@@ -51,18 +52,5 @@ pub(super) fn check_module_link(runner: &mut IosRunner, module: &Path, source: &
             .map(String::from),
         )
         .unwrap();
-    };
-    compile(1);
-    let old = runner.launched_pid;
-    runner.reload(None).unwrap();
-    let linked = runner.launched_pid.unwrap();
-    assert_ne!(old, Some(linked));
-    assert!(runner.edit_key.is_some());
-    fs::write(app.join("app.contract"), source).unwrap();
-    runner.reload(None).unwrap();
-    assert_eq!(runner.launched_pid, Some(linked));
-    assert!(pid_alive(linked));
-    compile(2);
-    runner.reload(None).unwrap();
-    assert_ne!(runner.launched_pid, Some(linked));
+    }
 }

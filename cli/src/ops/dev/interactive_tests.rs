@@ -1330,6 +1330,7 @@ component Display(value: string):
         let pid = runner.launched_pid.unwrap();
         let mut inputs = InputWatch::new(dir);
         let mut save = |runner: &mut IosRunner, expected: &str, refused: Option<&str>| {
+            let pid = runner.launched_pid.unwrap();
             let build = server.rebuild();
             assert!(build.passed, "{}", build.summary);
             runner.reload(None).unwrap();
@@ -1421,7 +1422,22 @@ component Display(value: string):
             .trim()
             .ends_with(&runner.launched_pid.unwrap().to_string()));
         if !standalone {
-            module_link::check_module_link(&mut runner, &module, source);
+            let compile_framework = module_link::with_countdown(dir, &module);
+            compile_framework(1);
+            assert!(matches!(
+                runner.preflight(io::sink()).unwrap(),
+                InteractiveHost::Modules
+            ));
+            let old = runner.launched_pid;
+            runner.reload(None).unwrap();
+            let linked = runner.launched_pid;
+            assert_ne!(linked, old);
+            assert!(runner.edit_key.is_some());
+            fs::write(&entry, source).unwrap();
+            save(&mut runner, "2: LABEL", None);
+            compile_framework(2);
+            runner.reload(None).unwrap();
+            assert_ne!(runner.launched_pid, linked);
         }
         exact_apple_tool::simulator::simctl(&["uninstall", &sim, &id]).unwrap();
     }
