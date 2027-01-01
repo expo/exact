@@ -33,8 +33,13 @@ pub(super) struct Cache {
 }
 
 pub struct Calls {
-    pub entries: BTreeMap<String, String>,
+    pub entries: BTreeMap<String, Entry>,
     pub modules: Vec<Module>,
+}
+
+pub struct Entry {
+    pub file: String,
+    pub uses_package: bool,
 }
 
 /// Bundle the linked app once per source, leaving imports external. Only bindings still used in
@@ -52,10 +57,11 @@ pub fn bundle(
     let mut temporary = AppBundleCache::default();
     let cache = cache.unwrap_or(&mut temporary);
     let mut probes = BTreeSet::new();
+    let mut roots = snapshot::PackageRoots::default();
     let staged = snapshot::stage_cached(
         req.app_dir,
         req.entry_file,
-        None,
+        Some(&mut roots),
         Some(&mut probes),
         Some(&mut cache.stage),
     );
@@ -76,7 +82,20 @@ pub fn bundle(
             bytes.as_slice()
         };
         let hash: [u8; 32] = Sha256::digest(bytes).into();
-        if snapshot.digests.get(Path::new(name)) != Some(&hash) {
+        // The linker names an app file by its target. The checker stages the import spelling.
+        let matches = match snapshot.digests.get(Path::new(name)) {
+            Some(digest) => digest == &hash,
+            None => snapshot.digests.iter().any(|(path, digest)| {
+                digest == &hash
+                    && !path.starts_with("node_modules")
+                    && req
+                        .app_dir
+                        .join(path)
+                        .canonicalize()
+                        .is_ok_and(|target| target == req.app_dir.join(name))
+            }),
+        };
+        if !matches {
             return Err(bundle_error(format!(
                 "{name} changed during the build. Save the file and try again"
             )));
@@ -160,10 +179,18 @@ pub fn bundle(
         }
         let package = packages.get(&entry);
         let module = imports.link(js, map.as_ref(), package)?;
-        entries.insert(name.clone(), module.name.clone());
+        entries.insert(
+            name.clone(),
+            Entry {
+                file: module.name.clone(),
+                uses_package: package.is_some(),
+            },
+        );
         modules.push(module);
     }
-    web::check_snapshot(tools, req, &snapshot, None, None, &|cmd| cmd.output())?;
+    web::check_snapshot(tools, req, &snapshot, Some(&roots), None, &|cmd| {
+        cmd.output()
+    })?;
     if retain {
         modules.extend(packages.values().cloned());
         cache.packages = Some(Box::new(Cache {

@@ -458,6 +458,7 @@ impl DevServer {
             let shown = active.retained.last();
             !force
                 && active.error_html.is_none()
+                && active.policies == next.policies
                 && shown.is_some_and(|shown| same_tree(shown, &out).unwrap_or(false))
         } else {
             let _ = fs::remove_dir_all(&out);

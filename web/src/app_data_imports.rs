@@ -90,20 +90,29 @@ pub(super) fn publish(
         }
         assets.insert(path, module.js.into_bytes());
     }
-    let mut entry = include_str!("app-stateless.js").to_owned();
+    let mut entry = String::new();
     let mut exports = vec![];
-    for (i, (name, file)) in calls.entries.iter().enumerate() {
-        entry += &format!(
-            "const f{i}=(...args)=>call('./{file}',{},args,{},{});\n",
-            quote(name),
-            grants.clock,
-            grants.crypto_random
-        );
+    for (i, (name, source)) in calls.entries.iter().enumerate() {
+        let file = &source.file;
+        let key = quote(name);
+        // A page import would share module state across logins.
+        if source.uses_package || account {
+            entry += &format!(
+                "const f{i}=(...args)=>call('./{file}',{key},args,{},{});\n",
+                grants.clock, grants.crypto_random
+            );
+        } else {
+            entry +=
+                &format!("const f{i}=(...args)=>import('./{file}').then(m=>m[{key}](...args));\n");
+        }
         exports.push(if account {
             format!("{}:f{i}", quote(name))
         } else {
             format!("f{i} as {}", quote(name))
         });
+    }
+    if account || calls.entries.values().any(|source| source.uses_package) {
+        entry += include_str!("app-stateless.js");
     }
     let exports = exports.join(",");
     if account {

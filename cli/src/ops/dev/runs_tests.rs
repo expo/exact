@@ -260,4 +260,19 @@ fn package_workers_inherit_the_page_policy_even_before_the_restart_build() {
     check(&server);
     end(app.path(), server);
     check(&start(app.path(), false));
+
+    // A release preview can change just the HTTP header, leaving all files identical.
+    let mut server = start(app.path(), true);
+    let first = server.refresh();
+    assert!(first.passed, "{}", first.summary);
+    write(
+        "app.json",
+        r#"{"app":{"id":"com.example.warm","name":"Warm"},"host":{"web":{"csp":{"connect-src":["https://tools.example"]}}}}"#,
+    );
+    let changed = server.refresh();
+    assert!(changed.passed, "{}", changed.summary);
+    let stream = TcpStream::connect(("127.0.0.1", server.port())).unwrap();
+    let (_, headers, _) = http_request(stream, "GET", "/", "");
+    assert!(headers.contains("https://tools.example"), "{headers}");
+    assert_ne!(changed.revision, first.revision);
 }

@@ -28,9 +28,24 @@ function start() {
         }
       }
       if (random) root.crypto = entropy;
+      // Freezing an inherited data property also blocks assignment on the instance.
+      // Let an error set its own name and an object supply its own conversions.
+      const define = Object.defineProperty;
+      function allowOverrides(proto) {
+        for (const key of Object.getOwnPropertyNames(proto)) {
+          const descriptor = Object.getOwnPropertyDescriptor(proto, key);
+          if (!descriptor.writable || key === 'constructor') continue;
+          define(proto, key, {
+            get() { return descriptor.value; },
+            set(value) { define(this, key, {value, writable: true, configurable: true, enumerable: true}); }
+          });
+        }
+      }
       for (const value of [...constructors, ...Array.from(keep, key => root[key])]) {
         if (value && value !== root) {
-          if (value.prototype) Object.freeze(value.prototype);
+          const proto = value.prototype;
+          if (value === Object || value === Error || proto instanceof Error) allowOverrides(proto);
+          if (proto) Object.freeze(proto);
           Object.freeze(value);
         }
       }
@@ -53,7 +68,8 @@ function call(file, name, args, clock, random) {
       if (ok) resolve(result);
       else reject(Error(result));
     }
-    const deadline = setTimeout(() => finish(false, 'Source timed out'), 2000);
+    // The first call also downloads and initializes both modules.
+    const deadline = setTimeout(() => finish(false, 'Source timed out'), 30000);
     try {
       worker = new Worker(url, {type: 'module'});
       worker.onmessage = event => finish(...event.data);

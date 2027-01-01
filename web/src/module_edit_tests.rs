@@ -318,6 +318,26 @@ impl Simple {
     app.built(None);
     app.write("app.ts", &greet("Welcome"));
     assert!(!app.build().1);
+
+    fs::create_dir_all(app.temp.path().join("app/node_modules/words")).unwrap();
+    app.write("node_modules/words/index.ts", "export const word = 'hi'");
+    app.write(
+        "app.ts",
+        "import {word} from 'words'\nexport function greet(name: string) { return word + name }",
+    );
+    let out = app.temp.path().join("release");
+    let result = crate::build(&Build {
+        app: app.temp.path().join("app"),
+        out: out.clone(),
+        development: false,
+        fragment: None,
+    });
+    assert_eq!(result.exit_code, 0, "{:?}", result.findings);
+    let page = fs::read_to_string(out.join("index.html")).unwrap();
+    assert!(page.contains("modulepreload") && page.contains(".wasm"));
+    for prefix in ["assets/call.", "assets/npm."] {
+        assert!(!page.contains(prefix), "preloaded {prefix}");
+    }
 }
 
 #[test]
@@ -392,6 +412,49 @@ fn stateless_packages_follow_their_inputs_across_saves() {
             assert!(error.contains(part), "{error}");
         }
     }
+}
+
+#[test]
+fn stateless_sources_find_the_nearest_installation_after_a_save() {
+    let mut app = App::new(
+        MANIFEST,
+        PAGE,
+        "import {word} from 'words'\nexport function greet(name: string) { return word + name }",
+    );
+    for (folder, word) in [("node_modules", "hoisted"), ("app/node_modules", "local")] {
+        let package = app.temp.path().join(folder).join("words");
+        fs::create_dir_all(&package).unwrap();
+        fs::write(
+            package.join("index.ts"),
+            format!("export const word = '{word}'"),
+        )
+        .unwrap();
+        let (files, _) = app.built(None);
+        assert!(files
+            .iter()
+            .any(|(path, bytes)| path.starts_with("assets/npm.")
+                && String::from_utf8_lossy(bytes).contains(word)));
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn a_link_to_an_app_helper_keeps_its_package_import() {
+    let mut app = App::new(
+        MANIFEST,
+        PAGE,
+        "import {get} from './helper'\nexport function greet(name: string) { return get() + name }",
+    );
+    let root = app.temp.path().join("app");
+    fs::create_dir_all(root.join("node_modules/words")).unwrap();
+    app.write("node_modules/words/index.ts", "export const word = 'hello'");
+    app.write(
+        "actual.ts",
+        "import {word} from 'words'\nexport function get() { return word }",
+    );
+    std::os::unix::fs::symlink("actual.ts", root.join("helper.ts")).unwrap();
+    let (files, _) = app.built(None);
+    assert!(files.keys().any(|path| path.starts_with("assets/npm.")));
 }
 
 #[test]

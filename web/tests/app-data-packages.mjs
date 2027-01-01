@@ -29,12 +29,17 @@ export function plain() { return "first" }
 export function lookup(key: string) { return read(key) }`);
     mkdirSync(join(app, 'node_modules/words'), {recursive: true});
     write('node_modules/words/index.ts', `let calls = 0
+class Details extends Error {
+  constructor(name: string) { super(); this.name = name }
+}
 export function read(key: string) {
   if (typeof fetch !== "undefined" || typeof WebSocket !== "undefined"
     || typeof indexedDB !== "undefined") return "ambient"
-  if (!Object.isFrozen(Object.prototype)) return "mutable"
+  if (!Object.isFrozen(Object.prototype) || !Object.isFrozen(Error.prototype)) return "mutable"
   const words: Record<string, string> = {second: "Two", third: "Three"}
-  return words[key] + ++calls
+  const label = {}
+  label.toString = () => new Details(words[key]).name
+  return String(label) + ++calls
 }`);
     for (const mode of ['release', 'dev']) {
       const out = join(app, mode);
@@ -53,9 +58,12 @@ export function read(key: string) {
       write(mode + '.json', build.stdout);
       const site = await staticPublication(out);
       const requests = [];
+      let delayPackage;
       const server = Bun.serve({hostname: '127.0.0.1', port: 0, async fetch(request) {
-        requests.push(new URL(request.url).pathname);
-        const {found, status} = await site(new URL(request.url).pathname);
+        const path = new URL(request.url).pathname;
+        requests.push(path);
+        if (path.startsWith('/assets/npm.')) await delayPackage?.();
+        const {found, status} = await site(path);
         if (!found) return new Response(null, {status});
         const headers = {'Content-Type': webContentType(found.route)};
         if (found.policy) headers['Content-Security-Policy'] = found.policy;
@@ -66,6 +74,13 @@ export function read(key: string) {
         const page = await browser.newPage();
         page.setDefaultTimeout(5000);
         try {
+          await page.clock.install();
+          await page.addInitScript(() => {
+            window.starts = 0;
+            window.Worker = class extends Worker {
+              constructor(...args) { super(...args); window.starts++; }
+            };
+          });
           const response = await page.goto(server.url.href);
           const policy = await response.headerValue('Content-Security-Policy');
           expect(policy).toContain("worker-src 'self' blob:");
@@ -73,11 +88,15 @@ export function read(key: string) {
           await page.getByText('first').waitFor();
           const fetched = () => requests.some(path => path.startsWith('/assets/npm.'));
           expect(fetched()).toBe(false);
+          expect(await page.evaluate(() => window.starts)).toBe(0);
+          delayPackage = () => page.clock.fastForward(3000);
           await page.getByRole('button', {name: 'Next'}).click();
           await page.getByText('Two1').waitFor();
+          delayPackage = undefined;
           expect(fetched()).toBe(true);
           await page.getByRole('button', {name: 'Next'}).click();
           await page.getByText('Three1').waitFor();
+          expect(await page.evaluate(() => window.starts)).toBe(2);
         } finally {
           await page.context().close();
         }
