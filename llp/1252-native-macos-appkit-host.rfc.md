@@ -1088,9 +1088,11 @@ Keep the text hidden while the image loads. Keep the same toolbar and content
 inset. Check a push, a title change, a sheet and Back with a second window
 open in `clear_toolbar_shows_the_detail_title`.
 
-When a sheet covers a clear bar, the parent window takes the presenting
-page’s document title, then the app’s title from `head`, then the heading.
-Only a Mac app with `head`, clear bars and route sheets needs this lookup.
+When a sheet opens, the parent window keeps the presenting page’s document
+title or the app’s title from `head`. A clear bar falls back to its heading.
+Link the presenter lookup for Mac apps with native toolbars, `head` and
+route sheets. Check both titles under a standard toolbar in
+`automatic_toolbar_keeps_the_presenting_title`.
 Check the archive and both host bindings in
 `only_a_possible_clear_bar_links_the_window_appearance`. Check the page and
 app titles, a loaded and a broken wordmark, tabs and a header without a
@@ -2995,7 +2997,9 @@ by HTTP, Ibex3 or a native store in the same window. Set `host.macos.workerEngin
 in `app.json` to keep Core on main. Setting it to `true` preserves the
 capability checks in `host/macos/src/select.rs`. Development builds,
 prebuilt hosts, signed update plans and plans requiring direct session
-access keep Core on main.
+access keep Core on main. Compiled streams and source refreshes need that
+access. The display callback publishes samples into a window session,
+and the refresh handler asks its engine to reread a source.
 
 For `exact:http`, the window uses the same optional URLSession sender as
 iOS (LLP 1266.000 D1). When Core runs off main, the engine worker passes

@@ -5,20 +5,56 @@ use super::*;
 /// Which arms of a constant condition to expand.
 #[derive(Clone, Copy)]
 pub(super) enum Expansion {
-    Full,
-    /// [`Self::Full`] with one body of each component it retains ([`Expanded::unexpanded`]).
-    Checked,
+    Full(Places),
+    /// What the checks read: [`Self::Full`] with one body of each component it retains
+    /// ([`Expanded::unexpanded`]).
+    Checked {
+        bodies: bool,
+        places: Places,
+    },
     Typed,
     /// Without an arm that a call's argument excludes. Unless `owning`, a taken arm can also
     /// replace its condition ([`Ctx::folds`]).
     Pruned {
         owning: bool,
+        places: Places,
     },
+}
+
+/// What an expansion holds for the places that draw one fill.
+#[derive(Clone, Copy, PartialEq)]
+pub(super) enum Places {
+    /// Nodes of their own, as lowering needs them.
+    Own,
+    /// The nodes of the first ([`Expanded::repeats`]).
+    Shared,
+    /// Those too, in an expansion for the checks ([`Expanded::thunks_left_out`]).
+    Checked,
+}
+
+impl Places {
+    /// For an expansion that the checks read.
+    pub(super) fn checked(repeats: bool) -> Self {
+        if repeats {
+            Self::Checked
+        } else {
+            Self::Own
+        }
+    }
 }
 
 impl Expansion {
     pub(super) fn owning(self) -> bool {
-        !matches!(self, Self::Pruned { owning: false })
+        !matches!(self, Self::Pruned { owning: false, .. })
+    }
+
+    pub(super) fn places(self) -> Places {
+        match self {
+            Self::Full(places) | Self::Checked { places, .. } | Self::Pruned { places, .. } => {
+                places
+            }
+            Self::Typed => Places::Own,
+        }
     }
 
     pub(super) fn prunes(self) -> bool {
@@ -261,8 +297,8 @@ fn push_when(
     out.push(Node::When {
         tag,
         cond,
-        then,
-        otherwise,
+        then: then.into(),
+        otherwise: otherwise.into(),
         span,
     });
 }

@@ -231,6 +231,8 @@ pub(super) const COMMANDS: &[(&str, u64)] = &[
     ("close", 1),
     ("showPopover", 2),
     ("togglePopover", 2),
+    ("showPopover", 3),
+    ("togglePopover", 3),
     ("hidePopover", 1),
     ("hideWindow", 0),
     ("requestFullscreen", 0),
@@ -264,6 +266,7 @@ pub(super) const GRANTS: &[(&str, &str)] = &[
 /// Each rule that no list above holds. A program built before the rule then has
 /// another digest.
 pub(super) const STANDARD: &[&str] = &[
+    "kept mutations in local data",
     "translated",
     "menu bar",
     "shortcuts",
@@ -309,4 +312,7 @@ pub(super) const STANDARD: &[&str] = &[
     "toggle on a popover",
     "web pages that ask the app before each step",
     "web pages whose step waits for the app",
+    "the size of a hint",
+    "toggle on a dialog with popover",
+    "a rectangle in the source of a popover",
 ];
