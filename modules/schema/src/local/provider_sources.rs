@@ -100,10 +100,6 @@ fn source_files(
             paths.push(rust::ENTRY.into());
         }
     }
-    if target == Target::Web && rust::web::imported(root)? {
-        let library = rust::inputs(root)?;
-        consulted.extend(library.into_iter().filter(|path| path.is_file()));
-    }
     paths.sort();
     Ok(paths)
 }
@@ -363,11 +359,6 @@ pub(super) fn add_sources(
                         return "The installed windowResize stream works in standalone apps on macOS and iOS 26 or later. For the size alone, read exactViewport().".into();
                     }
                     let file = match target {
-                        Target::Web if root.join(rust::ENTRY).is_file() => format!(
-                            "index.ts. To run modules/{slug}/{} there, write `export * from \"{}\"` in it",
-                            rust::ENTRY,
-                            rust::web::IMPORT
-                        ),
                         Target::Tvos | Target::Web => String::new(),
                         Target::Linux | Target::Windows => {
                             format!("lib.rs or modules/{slug}/{}", rust::ENTRY)

@@ -1,6 +1,6 @@
 use super::*;
 use crate::local::rust::{
-    desktop, inputs, left_out, lock_folder, named, repairs, selected, staged_manifest, web,
+    desktop, inputs, left_out, lock_folder, named, repairs, selected, staged_manifest,
 };
 
 const ID: &str = "local/barcode";
@@ -127,30 +127,9 @@ fn a_host_builds_rust_when_its_own_folder_has_no_provider() {
     );
     assert!(rust(Target::Ios) && rust(Target::Android));
     assert!(rust(Target::Linux) && rust(Target::Macos) && rust(Target::Windows));
-    // The web asks for it by an import, because a page gives it no files and no clock.
-    let module = app.join("modules/barcode");
-    let error = refusal(Target::Web);
-    assert!(
-        error.contains(r#"write `export * from "exact:rust"`"#),
-        "{error}"
-    );
+    assert!(refusal(Target::Web).contains("web/"));
     repository.file("apps/shop/modules/barcode/web/index.ts", "export {}");
-    let record = || {
-        release_for(&app, Target::Web, "shop", &[ID])
-            .unwrap()
-            .implementations
-    };
-    let own = record();
-    assert!(!rust(Target::Web) && !web::imported(&module).unwrap());
-    repository.file(
-        "apps/shop/modules/barcode/web/index.ts",
-        "export * from 'exact:rust'",
-    );
-    assert!(web::imported(&module).unwrap());
-    let shared = record();
-    assert_ne!(own, shared);
-    repository.file("apps/shop/modules/barcode/rust/digits.rs", "// changed");
-    assert_ne!(shared, record());
+    assert!(!rust(Target::Web));
     repository.file("apps/shop/modules/barcode/ios/Barcode.swift", "");
     assert!(!rust(Target::Ios) && rust(Target::Android) && rust(Target::Macos));
     repository.file("apps/shop/modules/barcode/macos/Barcode.swift", "");

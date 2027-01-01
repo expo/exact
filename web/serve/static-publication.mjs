@@ -232,7 +232,8 @@ export function staticPublication(dist) {
   const holds = directory => [...files.keys()].some(file => file.startsWith(directory));
   // A world whose build is not finished has only its marker.
   const worlds = [...files.keys()].some(file => /^worlds\/([0-9a-f]{64}\/worker\.mjs|ready\/[0-9a-f]{64}\.json)$/.test(file));
-  if (localWorkers !== false && (localWorkers !== true || !worlds && (!holds('exact-pkg/local/')
+  if (localWorkers !== false && (localWorkers !== true || !worlds && !holds('assets/image-worker.') && !holds('assets/exact-turn.')
+      && (!holds('exact-pkg/local/')
       || !holds('exact-app-modules/') && !holds('exact-pkg/barcode-scanner/') && !holds('exact-pkg/image-decoder/')))) {
     throw Error('Invalid recorded local workers');
   }
@@ -243,8 +244,8 @@ export function staticPublication(dist) {
   const wasm = [...files.keys()].some(file => /^(?:motion\.[0-9a-f]{12}|assets\/app\.[0-9a-f]{12}|worlds\/[0-9a-f]{64}\/mixer)\.wasm$/.test(file));
   // The marker of a game whose build is not finished holds null. Its mixer can still be missing here.
   const unfinished = [...files.keys()].some(file => /^worlds\/ready\/[0-9a-f]{64}\.json$/.test(file) && JSON.parse(checked(file)) === null);
-  // A worker runs the module of a provider or of the app's sources, written in Rust.
-  const rust = [...files.keys()].some(file => /^(?:exact-pkg\/local\/[a-z0-9-]+\/[0-9a-f]{64}|exact-app-modules\/[0-9a-f]{12}\/exact-rust)\.wasm$/.test(file));
+  // The verified worker of the app’s Rust sources starts from a blob.
+  const rust = [...files.keys()].some(file => /^exact-app-modules\/[0-9a-f]{12}\/exact-rust\.wasm$/.test(file));
   const shape = policyShape(!!result.head_policies, !!views);
   const plain = new Map(Object.entries(result.head_policies ?? {}));
   for (const [file, policy] of plain) {

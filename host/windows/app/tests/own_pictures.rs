@@ -583,7 +583,7 @@ component App:
     let open = |file: &[u8], codec: Decode| {
         write(root, "modules/photo/a", file);
         let code = open(&lib, None).unwrap();
-        let mut page = Standard::default();
+        let mut page = exact_windows_app::Standard::default();
         page.app_code = Some(code);
         let art = Arc::make_mut(page.artwork.get_or_insert_with(Default::default));
         art.folder = Some(root.into());

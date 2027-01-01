@@ -208,7 +208,6 @@ impl Modules {
         )))?;
         if !decoders.is_empty() {
             modules.workers.own = true;
-            modules.workers.verified = true;
             modules.image_decoders.extend(decoders);
         }
         modules.copies = copy_text;
@@ -636,13 +635,6 @@ impl Modules {
             if let Some(path) = local::image_decoder(plan, app, pkg, assets)? {
                 modules.workers.own = true;
                 modules.image_decoders.push(path);
-            }
-            if bundle.runs_wasm {
-                modules.workers.verified = true;
-                in_rust.push(format!(
-                    "exact-pkg/local/{}/",
-                    exact_module_schema::local::slug(pkg)?
-                ));
             }
             if !bundle.split.is_empty() {
                 modules.split.insert(ext.to_owned(), bundle.split);
