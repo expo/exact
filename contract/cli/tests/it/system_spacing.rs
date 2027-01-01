@@ -83,6 +83,14 @@ fn system_gaps_allow_wrapping_rows_and_single_line_columns() {
 #[test]
 fn target_builds_keep_pairwise_gaps_on_apple_and_use_box_spacing_elsewhere() {
     let files = crate::diagnostics::App::new();
+    let padding = files.write("padding.contract", &app("column class=Card"));
+    let errors = compile_path_ported_for_target(&padding, "tvos")
+        .err()
+        .unwrap();
+    assert!(
+        errors.iter().any(|e| e.message.contains("space.md")),
+        "{errors:?}"
+    );
     for (boxes, fixed) in [
         (r#"column gap="-exact-system""#, "column gap=8"),
         (
@@ -94,6 +102,11 @@ fn target_builds_keep_pairwise_gaps_on_apple_and_use_box_spacing_elsewhere() {
             "column row-gap=(wide ? 8 : 4)",
         ),
         ("column class=Apart", "column gap=8"),
+        (r#"column gap=some("-exact-system")"#, "column gap=some(8)"),
+        (
+            r#"column padding=some("-exact-system")"#,
+            "column padding=some(16)",
+        ),
         ("column class=Card", "column padding=16"),
     ] {
         let path = files.write("system.contract", &app(boxes));
@@ -114,7 +127,8 @@ fn target_builds_keep_pairwise_gaps_on_apple_and_use_box_spacing_elsewhere() {
                 assert!(admission.missing.is_empty(), "{:?}", admission.missing);
                 assert_eq!(
                     exact_core_plan::needs_system_spacing(&plan),
-                    boxes != "column class=Card"
+                    !boxes.contains("padding") && boxes != "column class=Card",
+                    "{boxes} for {target}"
                 );
             } else {
                 assert!(
@@ -142,9 +156,15 @@ fn saved_pairwise_plans_still_need_apple_layout() {
         );
         let saved = compile(&source).unwrap_or_else(|e| panic!("{e}"));
         assert!(exact_core_plan::needs_system_spacing(&saved), "{gap}");
-        for (target, fits) in [("ios", true), ("web", false), ("android", false)] {
-            let checked = contract::check_plan_target(&saved, target, None, path);
-            assert_eq!(checked.is_ok(), fits, "{gap} {target}: {checked:?}");
+        contract::check_plan_target(&saved, "ios", None, path).unwrap();
+        for target in ["web", "android", "linux", "windows"] {
+            let errors = contract::check_plan_target(&saved, target, None, path).unwrap_err();
+            assert!(
+                errors.iter().any(|e| e
+                    .message
+                    .contains(&format!("Rebuild from source for `{target}`"))),
+                "{gap} {target}: {errors:?}"
+            );
         }
     }
     // The word somewhere else in the plan refuses no gap that is computed.
@@ -195,4 +215,46 @@ fn system_gap_refusals_name_the_property_to_change() {
             "{boxes}: {refused}"
         );
     }
+}
+
+#[test]
+fn shared_system_gaps_require_flex_and_reject_wrapping_columns_on_every_target() {
+    let files = crate::diagnostics::App::new();
+    for (boxes, remedy) in [
+        (r#"view display="grid" class=Apart"#, r#"display="flex""#),
+        (
+            r#"column flex-wrap="wrap" class=Apart"#,
+            r#"flex-wrap="nowrap""#,
+        ),
+    ] {
+        let path = files.write("system.contract", &app(boxes));
+        for target in ["ios", "macos", "web", "android", "linux", "windows"] {
+            let errors = compile_path_ported_for_target(&path, target)
+                .err()
+                .unwrap_or_else(|| panic!("accepted {boxes} for {target}"));
+            assert!(
+                errors
+                    .iter()
+                    .any(|e| e.message.contains("-exact-system") && e.message.contains(remedy)),
+                "{target}: {errors:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn inline_web_resolves_shared_spacing() {
+    let files = crate::diagnostics::App::new();
+    let path = files.write(
+        "system.contract",
+        &app("column class=Apart padding=\"-exact-system\""),
+    );
+    let numeric = files.write("fixed.contract", &app("column gap=8 padding=16"));
+    let build = |p: &std::path::Path| {
+        contract::compile_path_mapped_inline(p, false)
+            .unwrap()
+            .0
+            .encode()
+    };
+    assert!(build(&path) == build(&numeric));
 }
