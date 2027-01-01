@@ -229,6 +229,22 @@ pub fn uses_images(plan: &exact_plan::Plan) -> bool {
         || exact_core_plan::native_tables::video_poster(plan)
 }
 
+pub(super) fn released_picture(path: &str) -> bool {
+    const EXTENSIONS: &[&str] = &[
+        "png", "jpg", "jpeg", "gif", "webp", "svg", "heic", "heif", "avif", "tiff", "tif", "bmp",
+        "ico", "jp2", "apng",
+    ];
+    if path.starts_with("ExactImages/") {
+        return path.ends_with(".png");
+    }
+    path.starts_with("assets/")
+        && path.rsplit_once('.').is_some_and(|(_, ext)| {
+            EXTENSIONS
+                .iter()
+                .any(|image| ext.eq_ignore_ascii_case(image))
+        })
+}
+
 pub fn emit_edges(
     boxes: bool,
     images: bool,

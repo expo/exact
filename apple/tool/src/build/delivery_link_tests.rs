@@ -330,6 +330,15 @@ fn delivery_links_only_the_lookups_the_app_uses() {
 }
 
 #[test]
+fn a_symbol_update_without_the_image_reader_names_the_missing_reader() {
+    let (plan, mut update) =
+        drawing("component App:\n  view:\n    image \"symbol:star\" alt=\"\"\n");
+    assert!(update.linked_capabilities.remove("host.ios.v1.pictures"));
+    let error = check_ios_update(None, &plan, &update).unwrap_err();
+    assert!(error.contains("image loader"), "{error}");
+}
+
+#[test]
 fn signed_pictures_need_a_reader_and_keep_their_vectors() {
     let (plan, mut update) = drawing(
         r#"component App:
@@ -344,6 +353,12 @@ fn signed_pictures_need_a_reader_and_keep_their_vectors() {
     let mut old = update.linked_capabilities.clone();
     assert!(old.remove(capability));
     assert!(stage(&old, &plan, update.linked_capabilities.clone()).contains(capability));
+    update.linked_capabilities = old;
+    update
+        .assets
+        .insert("assets/greeting.txt".into(), blob(b"Hi"));
+    check_ios_update(Some(&plan), &plan, &update).unwrap();
+    update.linked_capabilities.insert(capability.into());
     for path in ["assets/mark.png", "ExactImages/assets/icon.svg.3x.png"] {
         update.assets.insert(path.into(), blob(b"image"));
         check_ios_update(None, &plan, &update).unwrap();

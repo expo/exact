@@ -1,10 +1,15 @@
-func attachPictureLoader(_ host: DeliveryHost?, to owner: AnyObject) {
-  guard let view = owner as? SessionView else { return }
-  MainActor.assumeIsolated { DeliveryHost.attach(host, to: view.imageLoader) }
+// The view and its loader share one association, even when the plan only uses symbols.
+func deliveryOwner(_ owner: AnyObject) -> AnyObject {
+  guard let view = owner as? SessionView else { return owner }
+  return MainActor.assumeIsolated { view.imageLoader }
 }
 
-func releasePictureReader(_ loader: ImageLoader, _ name: String) -> (() throws -> (Data, CGFloat)?)?
-{
+func releasePictureReader(_ loader: ImageLoader, _ source: String) -> (
+  () throws -> (Data, CGFloat)?
+)? {
+  var path = source[...]
+  while path.hasPrefix("./") { path.removeFirst(2) }
+  let name = String(path)
   guard name.hasPrefix("assets/"), let host = DeliveryHost.attached(to: loader) else { return nil }
   return {
     if name.suffix(4).lowercased() == ".svg" {

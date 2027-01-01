@@ -671,7 +671,7 @@ pub fn check_ios_update(
         && manifest
             .assets
             .keys()
-            .any(|name| name.starts_with("assets/") || name.starts_with("ExactImages/"))
+            .any(|name| super::images::released_picture(name))
     {
         return Err(format!("The update brings pictures without listing {PICTURES}. Ship an iOS build with the release picture reader. {COPY}"));
     }
@@ -765,6 +765,9 @@ pub fn check_ios_update(
     match missing.find(|name| !kept(name)) {
         Some(name) if name.starts_with(CONTROL) => Err(format!(
             "plan.kind-unlinked: {} needs a native control absent from the recovery release. Ship a new binary. {COPY}", &name[CONTROL.len()..]
+        )),
+        Some(name) if name == PICTURES => Err(format!(
+            "The update needs the iOS image loader. Ship a binary with {name}. {COPY}"
         )),
         Some(name) if name == BUTTON_SYMBOLS => Err(format!(
             "The update puts an image or a `progress` spinner inside a button. Ship a binary with the button symbol reader. {COPY}"
