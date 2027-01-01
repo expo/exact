@@ -377,7 +377,10 @@ fn a_strip_from_the_right_mirrors_one_from_the_left() {
         }
         let place = |cards: &[(i32, i32, i32)]| cards.iter().find(|c| c.0 == 700).unwrap().1;
         assert_eq!(place(&at(&mut display, "seek", leftward)), 20 + 5);
-        assert_eq!(place(&at(&mut display, "last", leftward)), PORT - 6 - 3 - 100);
+        assert_eq!(
+            place(&at(&mut display, "last", leftward)),
+            PORT - 6 - 3 - 100
+        );
         at(&mut display, "center", leftward);
         at(&mut display, "mark", leftward);
         at(&mut display, "seek", leftward);
