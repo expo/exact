@@ -2653,8 +2653,12 @@ and grant its root in `app.json`. For iOS, include the `group.` prefix.
 
 On macOS use `host.macos.appGroups`. A `group.` identifier needs a profile
 authorizing the group for each App ID, including for Developer ID distribution.
-If `host.macos.widgetBundle` shares a `group.` identifier, build with
-`--unsigned` and sign the widget and app externally with separate profiles.
+If `host.macos.widgetBundle` shares a `group.` identifier, build a direct
+release with `--release --sign-identity <identity>` and pass
+`--provisioning-profile` twice, once for the app and once for
+`<bundle-id>.widgets`. See
+[Your own WidgetKit extension](https://exact.expo.dev/docs/reference/app-json/system-integration#your-own-widgetkit-extension)
+for the command. To sign both bundles yourself, use `--release --unsigned`.
 To share a group without a profile grant, use your Team ID in place of `group` in
 both strings, such as `ABC1234567.org.example.shared` and
 `group:ABC1234567.org.example.shared/`. Sign both apps with the same team.
@@ -3115,7 +3119,9 @@ receives the object it returned as `implementation`, beside `element`, `props`
 and `events`.
 
 On Linux, a module's operations and views share nothing. Exact creates the
-`Provider` and each view's `Implementation` separately.
+`Provider` and each view's `Implementation` separately. An app with
+[several windows](https://exact.expo.dev/docs/learn/windows#use-native-modules-in-several-windows)
+gets new ones for each window.
 
 ### Package the files that a module reads
 
@@ -3397,10 +3403,20 @@ On iOS and macOS, the same calls work for regular files that a view with
 `dropAccept="x-exact/file"` receives from another app, such as Files on iOS or
 Finder on macOS. Pass the `path` of a file in the drop action’s `e.files`.
 
-`exact check macos` refuses `requires fs.write`. On macOS, use
-`releasePickedFile` with `requires fs.read` instead. On iOS, `removeFile`
-requires both `requires fs.write` in the module and `"fs.write app:/tmp"` in
-`app.json`.
+On iOS, `removeFile` requires both `requires fs.write` in the module and
+`"fs.write app:/tmp"` in `app.json`. On macOS, use `releasePickedFile`
+for a pick. The session deletes its recordings when it closes.
+
+For a macOS provider that writes its own files with Foundation, declare
+`requires fs.write` in `module.contract` and add `"fs.write"` without a path
+to `grants` in `app.json`. Swift runs in the app’s process, so Exact cannot
+restrict its writes to a path such as `app:/tmp`. A scoped grant alone fails
+`exact check macos`. If the same module uses `removeFile` on iOS, list both
+`"fs.write"` and `"fs.write app:/tmp"`.
+
+The bare grant approves the provider at build time. It adds no entitlement
+and gives no access to `removeFile` on macOS. A [sandboxed Mac app](https://developer.apple.com/documentation/xcode/configuring-the-macos-app-sandbox)
+can write in its container. Access outside it needs separate permission.
 
 #### Hash a picked file
 
@@ -4029,6 +4045,23 @@ Select an Xcode whose `xcrun swift build --help` lists `swiftbuild` under
 you build for, and embeds it if the framework is dynamic. That slice must hold
 a `.framework`. A dynamic one must also meet the requirements above.
 
+A game with `worlds` can use a C++ framework and an Objective-C framework
+in the same package. For example, put `Books.xcframework` and
+`Pages.xcframework` beside `modules/catalog/macos/SDK/CatalogKit/Package.swift`
+and use these targets in the package above with `CatalogKit` as the product
+and target name.
+
+```swift
+.binaryTarget(name: "Books", path: "Books.xcframework"),
+.binaryTarget(name: "Pages", path: "Pages.xcframework"),
+.target(name: "CatalogKit", dependencies: ["Books", "Pages"],
+        linkerSettings: [.linkedLibrary("c++")]),
+```
+
+Import `CatalogKit` in the module and run `exact build macos --unsigned`.
+Exact shares one Rust unwinder between the app and its world, leaving
+room for both SDKs in Apple’s compact unwind table.
+
 The product that [`host.ios.widgetBundle`](https://exact.expo.dev/docs/reference/app-json/system-integration#your-own-widgetkit-extension)
 names cannot use a binary target, even through a dependency. Give the widget
 a product without one.
@@ -4206,6 +4239,107 @@ export function implementation() {
 }
 ```
 
+#### Add a stream
+
+A module with a `stream` can run in Rust on the web too. The provider has no
+threads there, so it sends only while one of its calls runs: from the function
+that opens the stream, or from a later call through a `Sender` that it kept. The
+page gets the values when that call returns. This module counts, and tells each
+reader the new total:
+
+```text
+module:
+  stream total: number latest-value
+  async add(count: number) -> number
+```
+
+```rust
+use super::api::{AddArgs, Context, Operations, Sender, TotalArgs};
+
+#[derive(Default)]
+pub struct Provider {
+    total: f64,
+    readers: Vec<Sender<f64>>,
+}
+
+impl Operations for Provider {
+    fn total(&mut self, _: &Context, _: TotalArgs, sender: Sender<f64>) -> Result<(), String> {
+        sender.send(self.total)?;
+        self.readers.push(sender);
+        Ok(())
+    }
+
+    fn add(&mut self, _: &Context, args: AddArgs) -> Result<f64, String> {
+        self.total += args.count;
+        // `send` fails once the page has closed the stream.
+        self.readers.retain(|sender| sender.send(self.total).is_ok());
+        Ok(self.total)
+    }
+}
+```
+
+`send` never waits on the web. A `lossless` stream keeps all its values in the
+module's memory until the call returns. Leave room within the 256 MiB limit
+to encode them. If the module runs out of memory or a close hook panics,
+the call fails with `provider panicked` and open streams end with `provider retired`.
+
+A Contract resource can read the stream, and so can
+[`app.ts`](#read-a-stream-in-appts), with the source that reads it on other hosts.
+With the module above as `local/counter`:
+
+```ts
+import { add, total } from "local/counter";
+
+export async function* totals() {
+  for await (const value of total()) yield value;
+}
+
+export async function addOne(): Promise<number> {
+  return add({ count: 1 });
+}
+```
+
+```contract
+component App:
+  mutation added as shape number
+  resource sum = totals() as shape number else empty()
+  action more:
+    send added = addOne()
+  view:
+    column:
+      text `Total ${sum}` testId="total"
+      button "Add" press=more
+```
+
+Leaving the loop closes the stream and runs its `on_close` hooks. If the
+function that opens the stream returns an `Err`, the loop throws an error with
+that text.
+
+If the values come from the browser, such as from a WebSocket, send them from the
+script and let Rust answer the other calls. For a module that also declares
+`read parse(text: string) -> string`:
+
+```ts
+import { implementation as rust } from "exact:rust";
+
+export function implementation() {
+  const module = rust();
+  return {
+    ...module,
+    async *lines({ room }, { signal }) {
+      const reply = await fetch("https://rooms.example/" + room, { signal });
+      const reader = reply.body.pipeThrough(new TextDecoderStream()).getReader();
+      for (let part; !(part = await reader.read()).done; ) {
+        yield await module.parse({ text: part.value }, { signal });
+      }
+    },
+  };
+}
+```
+
+The provider in Rust still needs a `lines` function, because the same source
+runs on every host. The page does not call it here.
+
 ### Decode pictures on the web
 
 A module can read a picture format that the browser cannot, such as HEIC outside
@@ -4361,8 +4495,6 @@ script without Rust.
   alone. The console gets the text of the panic.
 - A crate must not import JavaScript. The build names such an import.
 - The decoder cannot start a thread or read a clock.
-- A module with a `stream` cannot use this import. Put the decoder into a module of
-  its own.
 
 ### Answer while other calls run
 
@@ -4397,7 +4529,8 @@ cannot use `context.later`. Send values through its `Sender` instead.
 ### Send a stream from Rust
 
 On iOS, macOS, Android, Linux and Windows, a provider in `rust/` can keep one
-connection open and send what arrives to the page. Each subscription gets its
+connection open and send what arrives to the page. On the web it has no
+connection or thread, but [its calls can send](#add-a-stream). Each subscription gets its
 own sender. When a screen leaves, use that sender’s `on_close` hook to cancel
 the subscription while other screens keep using the connection.
 
@@ -4526,9 +4659,13 @@ component App:
 
 ### Read a stream in `app.ts`
 
-On Linux, Windows and the web, `app.ts` can read a stream of the app’s own module with
+On iOS, macOS, Android, Linux, Windows and the web, `app.ts` can read a stream of the app’s own module with
 `for await`. The values can be `bytes`, or records with `bytes` in them, which
-Contract cannot hold. This module sends binary messages:
+Contract cannot hold. On iOS and macOS, use a standalone app without collections
+or `dataActor`. On Android use an app without `dataActor`.
+
+Declare the packets in `modules/link/module.contract` and put the Rust provider
+in `modules/link/rust/lib.rs`. List `"local/link"` in `packages` in `app.json`.
 
 ```text
 type Packet = { room: string, body: bytes }
@@ -4575,7 +4712,8 @@ export async function* packets({room}, {signal}) {
 }
 ```
 
-Both providers work with the same `app.ts`.
+Both providers work with the same `app.ts`. A provider in Rust can serve the web
+too if it needs no thread, as in [Add a stream](#add-a-stream).
 
 ```ts
 import { packets } from "local/link";
@@ -4596,16 +4734,16 @@ The loop takes one value at a time, and the policy of the stream decides what
 happens to the others. Each loop opens the stream anew. Leaving the loop, a
 return from the function or closing the page closes it, and then `send` fails
 and the `on_close` hooks run. The loop ends with the stream, also when no value
-came. If the provider answers with an `Err`, the loop throws an error with that
-text.
+came. If the provider answers with an `Err`, the loop throws. On iOS, macOS and
+Android the provider’s private error text stays in the module. On Linux and
+Windows the error carries that text.
 
 On Linux and Windows one array can have at most 48 MiB and must fit in the
 64 MiB that `app.ts` has. A longer one makes the loop throw an error that
 names the limit and closes the stream. On the web, a `latest-value` stream
 gives the loop the latest sample for a frame, just as it does for a resource.
 
-iOS, macOS and Android refuse a stream import in `app.ts`. If each
-notification means “refresh this workspace”, subscribe in Contract and
+If each notification means “refresh this workspace”, subscribe in Contract and
 pass the revision to `app.ts`. It can ask the same provider for a binary
 snapshot. Use this when a newer snapshot can replace an older one.
 For ordered logs, keep a `lossless` stream of text or records in Contract.
@@ -4657,9 +4795,10 @@ test "Read the frame for each revision":
 
 A function that a resource calls can be an
 [async generator](https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Statements/async_function*).
-On Linux, Windows and the web, the page shows each value the function yields.
-Use the Rust provider above on Linux and Windows and the JavaScript provider
-on the web. This function counts the bytes as the packets arrive.
+On iOS, macOS, Android, Linux, Windows and the web, the page shows each value the
+function yields. Use the Rust provider above on native hosts and the JavaScript
+provider on the web. The function below counts the bytes as the packets arrive.
+After all 13 packets the page shows `1300 bytes`.
 
 ```ts
 import { packets } from "local/link";
@@ -4678,7 +4817,7 @@ component App:
   resource size = received("birds") as shape number else empty()
   view:
     column:
-      text `${size} bytes` testId="size"
+      text `${size} ${size == 1 ? "byte" : "bytes"}` testId="size"
       if failed(size):
         text "The link is down" role="status" testId="down"
 ```
@@ -4692,12 +4831,14 @@ Use `finally` for cleanup in `app.ts`. If the generator awaits something else,
 its `finally` block can wait until that promise settles. In the provider, pass
 `signal` to the operation that waits for the next packet so it can stop too.
 
-On Linux and Windows, cancellation stops the function at its `yield` or `await`
-without running `finally`. Use `sender.on_close` in the Rust provider to
-unsubscribe.
+On iOS, macOS, Android, Linux and Windows, cancellation gives the generator one turn
+to run `finally` at a `yield` or while awaiting a module reply. Keep that cleanup
+synchronous. Use `sender.on_close` in the Rust provider to unsubscribe. A
+`lossless(8)` sender can queue eight more packets while the loop holds one.
 
-Only a resource without `for` or `pages` can take the values, outside the
-screens of an `outlet`. A function that an action calls with `send` answers once.
+A resource with `pages` and a function that an action calls with `send` take one
+answer. Everywhere else, each resource has an iterator of its own. See
+[a list whose rows each follow a stream](#follow-a-stream-in-each-row).
 
 In `exact test`, give the loop its packets with
 [`answer events`](https://github.com/expo/exact/blob/main/docs/site/pages/testing.md#answer-a-stream)
@@ -4714,6 +4855,54 @@ test "Three packets":
   clock +100
   expect tree has "down"
   expect sent packets.0.room == "birds"
+```
+
+### Follow a stream in each row
+
+A resource in a row’s component, in the screen of an `outlet` or declared with
+`for` calls the function once for each row, screen or key. With `received` from
+above, this list counts the bytes of each room:
+
+```contract
+component App:
+  state rooms = ["birds", "trees"]
+  action leave(room: string):
+    rooms = rooms.filter(r => r != room)
+  view:
+    column:
+      for room in rooms key=room:
+        Room(room)
+        button `Leave ${room}` press=leave(room) testId=`leave-${room}`
+
+component Room:
+  props:
+    room: string
+  resource size = received(room) as shape number else empty()
+  view:
+    text `${room}: ${size}` testId=`size-${room}`
+```
+
+A new value changes only its own row. A row that stays in the list keeps its
+iterator, and one that leaves ends its own. To read the values in the page
+itself, declare
+`resource sizes = received(room) for room in rooms key=room as shape number`.
+`refresh sizes` then starts every iterator again.
+
+A screen keeps its iterator while another one covers it, and ends it when it
+leaves the navigation stack. A navigation reset clears the values and starts the
+iterators of the resources that stay.
+
+In a test, each row opens the stream and gets the same events:
+
+```contract-test
+test "A row that leaves ends its stream":
+  answer events "packets" with [at 0 {"room":"any","body":"AAEC"}, at 100 {"room":"any","body":"Aw=="}]
+  expect text "size-birds" == "birds: 3"
+  expect text "size-trees" == "trees: 3"
+  tap "leave-birds"
+  clock +100
+  expect text "size-trees" == "trees: 4"
+  expect sent packets times == 2
 ```
 
 ### Approve Android library declarations
@@ -4736,12 +4925,25 @@ then removes one library’s permission request.
 ```
 
 A library query can name a package, a provider or an intent with one literal action.
+Copy the whole intent, including its optional category and data. Two queries for
+`android.intent.action.VIEW` with different schemes need separate approvals.
+To omit one, copy its entire `<intent>` and add `tools:node="remove"` to
+the opening `<intent>` tag. Use `tools:selector` to pick one library when
+several declare the same intent.
+An intent can have one `<category>` and one `<data>` with literal `android:scheme`,
+`android:host`, `android:mimeType` or `android:path`. Exact matches a library’s
+path too, but [Android treats a query path as a wildcard](https://developer.android.com/training/package-visibility/declaring#intent-signature).
+
+The app controls backup. Exact ignores a library’s `android:allowBackup`,
+`android:fullBackupContent` and `android:dataExtractionRules`. To keep a device ID
+on one device, set `host.android.backupExcludes` in `app.json` (see `contract/reference/APP-JSON.md`).
+
 Inside `<application>`, copy a `<meta-data>` with a literal value or an
 [XML file](#name-an-xml-file-in-the-manifest), or a
 private `<activity>` with a fully qualified class name and no children.
 Its `android:exported` is `false` or left out. An activity can also specify
 `android:clearTaskOnLaunch`, `android:configChanges`,
-`android:excludeFromRecents`, `android:launchMode`,
+`android:enableOnBackInvokedCallback`, `android:excludeFromRecents`, `android:launchMode`,
 `android:screenOrientation`, `android:showWhenLocked`,
 `android:stateNotNeeded`, `android:taskAffinity`, `android:theme`,
 `android:turnScreenOn`, `android:visibleToInstantApps` and
@@ -4756,7 +4958,14 @@ For apps targeting API 36 or higher, Android 16 and later
 [ignore orientation restrictions by default](https://developer.android.com/about/versions/16/behavior-changes-16#adaptive-layouts)
 on displays whose smallest width is at least 600 dp.
 
-Only requested declarations enter the app. A module’s own manifest
+Only requested declarations enter the app. To supply a value that the library
+leaves to the app, such as an ad network’s app ID, set `host.android.metadata`
+in `app.json` to an object such as `{"example.sdk.APP_ID":"pub-1~2"}`.
+Use dot-separated identifiers and nonempty literal strings. Resource references
+and placeholders are refused. If a selected library declares the same key,
+the value must match its approval.
+
+A module’s own manifest
 cannot approve a library. Besides permissions it can declare
 [services of its own](#run-an-android-service-from-a-module), private
 content providers and queries for `android.intent.action.TTS_SERVICE` and

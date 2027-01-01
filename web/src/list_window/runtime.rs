@@ -183,6 +183,7 @@ pub(crate) fn runtime(
             ("row-content", selection.row_content),
             ("pages", selection.pages),
             ("discovers", !development && selection.lazy),
+            ("presented", selection.presented),
             ("covered", selection.covered),
             ("document-port", selection.document),
             ("either-port", either_port),
@@ -200,6 +201,7 @@ pub(crate) fn runtime(
                 selection.reach || selection.measured_element,
             ),
             ("fragment-children", selection.fragment_children),
+            ("landing", selection.fragments || selection.options),
             ("fragments", selection.fragments),
             ("either-images", images && selection.no_images),
             ("images", images),
@@ -247,6 +249,7 @@ pub(crate) fn runtime(
             ("scroll", selection.scroll),
             ("holds-end", selection.holds_end),
             ("measured", selection.estimated),
+            ("options", selection.options),
             // Until the reader moves or edits the list, measurements respect a pixel-only restore.
             ("recorded", record_scroll),
             ("window-kept", kept),

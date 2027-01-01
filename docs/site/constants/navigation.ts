@@ -298,6 +298,12 @@ export const sections: NavSection[] = [
         description: 'Write app logic in Kotlin on Android and the web: suspend sources, Android SDK, kotlinx.coroutines, Maven packages, zero-copy tables and direct functions.',
       },
       {
+        route: 'alien',
+        path: '/docs/learn/alien',
+        source: 'site/pages/alien.md',
+        description: 'Write app logic in Alien 0.1.1: immutable data, cooperative Task continuations, zero-copy tables, strict JSON, host services and direct functions.',
+      },
+      {
         route: 'forma',
         path: '/docs/learn/forma',
         source: 'site/pages/forma.md',
@@ -307,7 +313,7 @@ export const sections: NavSection[] = [
         route: 'styles',
         path: '/docs/learn/styles',
         source: 'site/pages/styles.md',
-        description: 'Reuse styles, bundle fonts, draw small capitals, tighten text before truncation, choose symbol variants and lay out around safe areas and folds.',
+        description: 'Reuse styles, bundle fonts, draw small capitals, tighten text before truncation, choose symbol variants, share one glass shape between buttons and lay out around safe areas and folds.',
       },
       {
         route: 'motion',
@@ -332,6 +338,12 @@ export const sections: NavSection[] = [
         path: '/docs/learn/data',
         source: 'site/pages/data.md',
         description: 'Save settings across launches, keep records in a collection and see which hosts store them.',
+      },
+      {
+        route: 'orders',
+        path: '/docs/learn/orders',
+        source: 'site/pages/orders.md',
+        description: 'Keep a purchase through a lost connection or relaunch, settle it with the server and test the interruptions.',
       },
       {
         route: 'webData',
@@ -423,7 +435,7 @@ export const sections: NavSection[] = [
         route: 'testing',
         path: '/docs/learn/testing',
         source: 'site/pages/testing.md',
-        description: 'Write Contract tests, run them without a device, and use exact verify to explore screens and requests.',
+        description: 'Test screens and requests without a device, play a Convex deployment in memory and explore the app with exact verify.',
       },
     ],
   },
@@ -720,6 +732,7 @@ export const sections: NavSection[] = [
           input: 'Fix a dialog that stays open after Save, Enter that does nothing, late field values and keys that never reach a phone.',
           'drag-handles': 'Fix a photo that does not move, springs back on release, moves with its neighbours or works on only some hosts.',
           'access-hatches': 'Change the UIKit view behind an element from Swift, and fix a hatch that does nothing or that another host refuses.',
+          'building': 'Find the phase and the components that make a build slow or use up the memory.',
           websites: 'Fix static web builds that refuse an if in an action, buttons in a loop, a disabled button or a route with no page.',
           'driving-and-testing': 'Know what a test without a host cannot see, and why a browser case is unknown or a resource stays pending.',
         },

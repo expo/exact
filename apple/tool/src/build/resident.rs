@@ -507,6 +507,11 @@ pub(super) fn check_swift(
     uses_app_code: bool,
 ) -> Result<()> {
     use exact_apple_stamp::plist::{bundle_id_override, sanitize_bundle_stem};
+    if manifest.json["renderer"] == "uniform" {
+        if let Some(message) = crate::admit::uniform_stroke_refusal(plan) {
+            return Err(Failure::check(message));
+        }
+    }
     reject_if!(exact_core_plan::host_facts::reads_frames(plan) =>
         Failure::check("`exactFrames()` needs a window counter. Build a standalone iOS app from source."));
     if uses_app_code {
@@ -658,6 +663,10 @@ fn inspect(
         }
     };
     let whole = |node| AdmissionSite::Node(exact_plan::NodesId(node as u32));
+    if plan.has_kept_mutations() {
+        let message = "The prebuilt iOS host cannot open a plan with keep. Run `exact dev ios` from a source checkout to build a host for this app, or run `exact build ios`.";
+        admission.push(message.into(), message.into());
+    }
     if let Err(error) = crate::admit::product_menus(plan) {
         let message = error.to_string();
         admission.push(error, message);
@@ -713,6 +722,7 @@ fn inspect(
         classify::unlinked_pane_choice(plan),
         classify::unlinked_inspector_width(plan),
         classify::unlinked_sidebar(plan),
+        classify::unlinked_atom_faces(plan),
         classify::unlinked_reader(plan),
         classify::unlinked_editor_find(plan).filter(|_| canvas.drawers.is_empty()),
     ];

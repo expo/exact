@@ -317,7 +317,7 @@ fn a_pan_with_a_condition_on_web_and_apple() {
         run(&format!("exact check {host}"), &files).0.findings
     };
     let choice = "(drawing ? none : drag)";
-    for host in ["web", "ios", "macos"] {
+    for host in ["web", "ios", "macos", "windows"] {
         let findings = check(host, choice);
         assert!(findings.is_empty(), "{host} {findings:?}");
     }
@@ -331,14 +331,12 @@ fn a_pan_with_a_condition_on_web_and_apple() {
         ),
         "{message}"
     );
-    for host in ["linux", "windows"] {
-        let findings = check(host, choice);
-        assert!(!findings.is_empty(), "{host}");
-        assert!(
-            findings.iter().all(|f| !f.message.contains("condition")),
-            "{host} {findings:?}"
-        );
-    }
+    let findings = check("linux", choice);
+    assert!(!findings.is_empty());
+    assert!(
+        findings.iter().all(|f| !f.message.contains("condition")),
+        "{findings:?}"
+    );
 }
 
 #[test]
@@ -473,7 +471,7 @@ fn an_element_that_stops_the_pan_around_it() {
 }
 
 #[test]
-fn keyboard_context_and_accessory_need_uikit() {
+fn web_accepts_keyboard_context_but_only_ios_provides_the_accessory() {
     for (attribute, role) in [
         ("-exact-keyboard-context", "definition"),
         ("-exact-keyboard-accessory", "done"),
@@ -496,12 +494,10 @@ fn keyboard_context_and_accessory_need_uikit() {
                     ),
                 ],
             );
-            assert_eq!(
-                report.exit_code,
-                i32::from(host != "ios"),
-                "{host} {report:?}"
-            );
-            if host != "ios" {
+            let accepted =
+                host == "ios" || (host == "web" && attribute == "-exact-keyboard-context");
+            assert_eq!(report.exit_code, i32::from(!accepted), "{host} {report:?}");
+            if !accepted {
                 assert!(
                     report
                         .findings

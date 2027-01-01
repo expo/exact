@@ -31,7 +31,7 @@ fn bound(forest: &Forest, p: &Plan, region: u32) -> Result<Option<Vec<Bound>>, T
     let (nodes, bodies) = (forest.nodes.borrow(), forest.bodies.borrow());
     let (mut at, mut last, mut fields) = (0, None, Vec::new());
     for row in nodes.fields(entry) {
-        if row.field.unsets_on_refusal() {
+        if row.field.in_row_header() {
             if row.body == LITERAL_BODY {
                 continue;
             }

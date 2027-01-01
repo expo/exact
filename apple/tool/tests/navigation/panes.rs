@@ -23,6 +23,16 @@ fn the_empty_detail_shows_its_wordmark_before_the_sidebar_moves() -> Result<()> 
     )
 }
 
+#[test]
+#[ignore = "checks sidebar selection across a sheet on an owned iPad simulator"]
+fn the_sidebar_keeps_its_selection_after_a_sheet() -> Result<()> {
+    observe_panes(
+        "selection",
+        "selection.contract",
+        include_str!("panes/Selection.swift"),
+    )
+}
+
 fn observe_panes(name: &str, file: &str, swift: &str) -> Result<()> {
     let source = root().join("apple/tool/tests/navigation/panes").join(file);
     let product = build::build_simulator_app(name, &source)?;

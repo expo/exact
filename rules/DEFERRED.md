@@ -34,11 +34,10 @@ than the beta still needs that reason answered.
 
 ## Platforms
 
-- **tvOS app host.** It follows the beta. Keep shared code compiling
-  where it compiles today. The owner waiver of 2026-12-13 permits only the
-  tvOS scorekeeper to use the shared runtime without a shipping app,
-  plus its focused checks. Other work and checks specific to this host remain deferred.
-  The macOS and Windows waivers below cover staged app-host work.
+- **tvOS app host.** The owner waiver of 2026-12-23 releases the requested
+  Apple TV game host, its Contract HUD, controller and remote input, distribution
+  and focused checks. The scorekeeper trial also uses the shared runtime.
+  Other tvOS app work remains deferred.
   - **watchOS companion app.** `exact build ios` embeds it. The owner waivers of
     2026-12-23, for this app and for requested improvements, cover the rest of
     [LLP 1126.002 §4](../llp/1126.002-the-watch-app-and-its-live-driver.rfc.md#4-stages)
@@ -172,7 +171,8 @@ than the beta still needs that reason answered.
 
 - **`@exact/age-range`** (LLP 1172.008.000 §3.7). Under the owner waiver of
   2026-12-23 for requested improvements, the owner released the two Declared
-  Age Range checks and the sharing request for standalone iOS apps.
+  Age Range checks and the sharing request for standalone iOS apps,
+  and the Play Age Signals request for Android.
 
 - **`@exact/login-item`** (LLP 1172.008.000, owner waiver of 2026-12-23 for requested improvements). On macOS 13 and later, an app can offer Open at login, open Login Items in System Settings and tell whether it launched at login. On Windows the same waiver covers per-user startup for portable executables and hidden startup for tray apps. On Linux it covers the autostart entry of an app.
 - **`local/face-tracking`** (LLP 1172.008.003, owner waiver of 2026-12-23 for requested improvements). The owner released on-device iOS face weights and head and eye rotations for a native avatar renderer. The same waiver covers macOS camera capture and Vision estimates of facial weights, head rotation and eye rotations. It also covers Android front camera capture and tracking from app-supplied frames.
@@ -264,8 +264,8 @@ than the beta still needs that reason answered.
   pending owner ratification, for the session client port. It covers one
   actor in standalone iOS development apps and standalone macOS apps. The owner
   waiver of 2026-12-23 lets 1 to 32 sources share that actor, and
-  `exact test` runs it. The owner also released the Android session worker
-  for development. APK builds still refuse `dataActor`.
+  `exact test` runs it. Under the same waiver the owner released retained
+  sources with grant-scoped HTTP in standalone Android APKs built from source.
   In macOS account apps and iOS account development builds, the owner
   released per-window actors with shared in-memory state, grant-scoped requests with `exact:http`
   and incremental reads with `exact:fetch`, timers,
@@ -293,10 +293,9 @@ than the beta still needs that reason answered.
   Linux too, in development and release builds, with secrets in the desktop
   keyring. The owner also released computed keys in app and package code
   and deferred browser reads in confined native builds under the waiver
-  of 2026-12-23 (LLP 1192 D3). This includes confined actors on iOS, macOS and Linux and in `exact test` (LLP 1192.001 D2).
-  Android actors remain closed.
+  of 2026-12-23 (LLP 1192 D3). This includes confined actors on Android, iOS, macOS and Linux and in `exact test` (LLP 1192.001 D2).
   Under that waiver the owner also released streaming source results.
-  Actor resources can return async iterators on the web, on Linux, in standalone iOS
+  Actor resources can return async iterators on the web, on Linux, in standalone Android APKs, standalone iOS
   development apps, standalone macOS apps and `exact test` (LLP 1209.001 D1).
   Other new globals, durable state and heap migration remain deferred.
 
@@ -413,7 +412,8 @@ than the beta still needs that reason answered.
   `MouseEvent`, and `MouseEvent.pointerType`, on the web, macOS, iOS, Android, Linux and Windows.
   On the web and macOS it also covers `target`, `isPrimary`, the contact size, the
   movement and the lock keys of a `PointerEvent`, and a `PointerEvent` after
-  the boolean on `hover`. The same waiver covers `PointerEvent.samples` on iOS
+  the boolean on `hover`. The same waiver covers `pointerdowncapture` on the web,
+  and it covers `PointerEvent.samples` on iOS
   and the web, and `target`, the contact size, the movement, the lock keys
   and the `PointerEvent` of `hover` on Linux. Under the same waiver the owner
   released the pointer record and its fields for `hover`, the four touch
@@ -422,7 +422,8 @@ than the beta still needs that reason answered.
   the four touch handlers and context menus, including the target, contact
   size, movement and lock keys. This includes Scroll Lock on a pointer on
   Android, Windows and the web. The owner also released `MouseEvent.isTrusted`
-  on Windows and the web under the same waiver.
+  on all six hosts, and the pointer record of `contextmenu` on Linux and
+  Windows, under the same waiver.
   On Windows the owner released `PointerEvent` and `HoverEvent` after the boolean on `hover`,
   and the target, contact size, movement and lock keys of a `PointerEvent`.
 
@@ -441,8 +442,10 @@ than the beta still needs that reason answered.
   iOS and macOS providers that borrow a read-only URL for one async
   operation and release a picked file passed to the call. This includes
   Finder drops on macOS. A macOS provider can also read a finished voice
-  note again until the session ends. General temporary writes stay
-  unavailable on macOS.
+  note again until the session ends. Under the same waiver the owner
+  released macOS providers that write their own files with the app’s
+  unscoped `fs.write` grant. Removing session files with `removeFile`
+  stays unavailable on macOS.
 
 - **Video recording on Android, iOS, macOS and the web** (LLP 1172.008.000 §3.5). The owner waiver of
   2026-12-23 covers `startVideoRecording` and `stopVideoRecording` in an
@@ -525,6 +528,9 @@ than the beta still needs that reason answered.
 
 - **Optional layout pan cancellation** (owner waiver, LLP 1215.003 D1). A sheet can restore its
   last settled position when a recognized layout drag is interrupted.
+
+- **Layout drags on Windows** (owner waiver, LLP 1271.005 D15). `pan`, `panrelease` and
+  `pancancel` follow the mouse. Gesture programs and `-exact-pan-start` stay refused there.
 
 - **Web exits and layout transitions** (LLP 1172.012 E4). The owner waiver of
   2026-12-23 releases finite web exits, including keyed rows, routed pages
@@ -715,7 +721,8 @@ than the beta still needs that reason answered.
   in hardware-measured vertical slices (`1a` -> `1b` -> `1c` -> `2` -> `3`), keeping `apple/swift/`
   ratchets and iOS `apps/hello` bytes at `+0 B` (`P9`). The owner waiver of
   2026-12-23 releases `exact push macos` for signed updates of direct Mac releases.
-  Under the same waiver the owner released an ideal content size for Window → Zoom.
+  The same waiver releases `relaunch()` for a staged update in a standalone Mac app
+  and an ideal content size for Window → Zoom.
 - **App-owned native views and modules (`LLP 1024`) and Web `<video>` / `<audio>` playback (`LLP 1042`)**
   (owner waiver 2026-12-11): enables app-owned custom hyphenated elements declared in `app.json`
   `"modules"` backed by `modules/web/index.js` on Web and `modules/apple/*.swift` on iOS/Apple
@@ -741,9 +748,9 @@ than the beta still needs that reason answered.
   The owner waiver of 2026-12-23 covers `-exact-video-start="best"` for HLS recordings in those apps, on Android, on Linux and on Windows.
   In Linux and Windows apps it also covers a start by recent throughput and the limit of the rendition to the box.
   It also covers `poster`, `playbackRate` and addresses from data for a `video` in Linux apps.
-  The owner released `-exact-video-cuts` for local video in standalone iOS and macOS apps and in Linux apps under the same waiver.
+  The owner released `-exact-video-cuts` for local video on the web, in standalone iOS and macOS apps and in Android, Linux and Windows apps under the same waiver.
   The owner released Windows video feeds with posters and MP4 and HLS addresses from data under the same waiver.
-  The owner released automatic picture in picture for inline video in standalone iOS apps and on Android under the same waiver.
+  The owner released automatic picture in picture for inline video on the web, in standalone iOS apps and on Android under the same waiver.
 - **Cross-platform background tasks (`@exact/background`, `background_tasks` manifest, and host adapters)**
   ([LLP 1266.003](../llp/1266.003-background-launch-and-ownership.rfc.md) D1–D5; owner waiver
   2026-12-18): extends `@exact/background` beyond the Notes durable outbox wake (`LLP 1209.003` D2)

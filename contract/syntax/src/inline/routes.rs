@@ -5,6 +5,7 @@ use crate::ast::{
     Attr, BinOp, Expr, File, IdCarrier, Node, Placeholder, RouteDecl, RoutesDecl, TemplatePart,
     TypeExpr, UnOp,
 };
+use crate::Nodes;
 use crate::{Span, VisitSpans};
 use std::collections::BTreeSet;
 
@@ -16,8 +17,8 @@ pub(crate) use stacks::normalize_stack_splits;
 mod visits;
 use super::{Component, Owner, SyntaxError};
 pub(super) use visits::{
-    restoration_errors, route_resource_lookup_expr, route_visits_expr, visit_inputs,
-    zero_expr_for_type,
+    optional_row_answer, restoration_errors, route_resource_lookup_expr, route_visits_expr,
+    shared_refreshes, visit_inputs, zero_expr_for_type,
 };
 
 /// Internal route entry loop variable synthesized by declarative `outlet` expansion.
@@ -37,7 +38,10 @@ pub fn declared_router(file: &File) -> Option<&RoutesDecl> {
         .any(|f| f.name == "shell" || (f.name == "back" && matches!(f.value, Expr::Str(..))))
         || routes.rows.iter().any(|row| {
             row.component.is_some()
-                || row.presentation.is_some()
+                || row
+                    .presentation
+                    .as_deref()
+                    .is_some_and(|word| word != "peer")
                 || row.fields.iter().any(|f| f.name == "scroll")
         });
     declared.then_some(routes)
@@ -276,12 +280,12 @@ pub fn expand_outlets(file: &File, view: &[Node]) -> Option<Vec<Node>> {
         }
         [root @ (Node::Element { .. } | Node::Use { .. })] => {
             let span = root.span();
-            *otherwise = vec![root.clone()];
+            *otherwise = vec![root.clone()].into();
             *root = Node::Element {
                 tag: "column".into(),
                 positional: Vec::new(),
                 attrs: Vec::new(),
-                children: vec![held],
+                children: vec![held].into(),
                 span,
                 instance: 0,
             };
@@ -423,7 +427,7 @@ fn build_outlet(file: &File, routes: &RoutesDecl, span: Span) -> Vec<Node> {
             return vec![Node::Use {
                 name: shell_name.clone(),
                 args: Vec::new(),
-                children: inner,
+                children: inner.into(),
                 span,
             }];
         }
@@ -562,17 +566,18 @@ fn build_split_empty_nodes(
             children: vec![Node::Use {
                 name: comp_name,
                 args: Vec::new(),
-                children: Vec::new(),
+                children: Nodes::new(),
                 span,
-            }],
+            }]
+            .into(),
             span,
             instance: 0,
         };
         out.push(Node::When {
             tag: 0,
             cond,
-            then: vec![placeholder],
-            otherwise: Vec::new(),
+            then: vec![placeholder].into(),
+            otherwise: Nodes::new(),
             span,
         });
     }
@@ -602,7 +607,7 @@ fn build_pending_outlet_node(routes: &RoutesDecl, span: Span) -> Node {
             Some(name) => vec![Node::Use {
                 name,
                 args: Vec::new(),
-                children: Vec::new(),
+                children: Nodes::new(),
                 span,
             }],
             None => Vec::new(),
@@ -624,7 +629,7 @@ fn build_pending_outlet_node(routes: &RoutesDecl, span: Span) -> Node {
                     written: false,
                 },
             ],
-            children,
+            children: children.into(),
             span,
             instance: 0,
         }]
@@ -637,8 +642,8 @@ fn build_pending_outlet_node(routes: &RoutesDecl, span: Span) -> Node {
             fallback = vec![Node::When {
                 tag: 0,
                 cond: top_is(routes, rname, span),
-                then: wrap(Some(comp)),
-                otherwise: fallback,
+                then: wrap(Some(comp)).into(),
+                otherwise: fallback.into(),
                 span,
             }];
         }
@@ -647,8 +652,8 @@ fn build_pending_outlet_node(routes: &RoutesDecl, span: Span) -> Node {
     Node::When {
         tag: 0,
         cond: Expr::Ident(ROUTE_HOLD_SLOT.into(), span),
-        then: then_body,
-        otherwise: Vec::new(),
+        then: then_body.into(),
+        otherwise: Nodes::new(),
         span,
     }
 }
@@ -703,7 +708,7 @@ fn build_outlet_inner(file: &File, routes: &RoutesDecl, span: Span) -> Vec<Node>
             index,
             list: stack,
             key,
-            body: arms,
+            body: arms.into(),
             span,
         };
         let mut attrs = vec![
@@ -749,7 +754,7 @@ fn build_outlet_inner(file: &File, routes: &RoutesDecl, span: Span) -> Vec<Node>
             tag: "column".into(),
             positional: Vec::new(),
             attrs,
-            children: panel_children,
+            children: panel_children.into(),
             span,
             instance: 0,
         };
@@ -767,7 +772,7 @@ fn build_outlet_inner(file: &File, routes: &RoutesDecl, span: Span) -> Vec<Node>
                 "name".into(),
                 span,
             ),
-            body: vec![panel],
+            body: vec![panel].into(),
             span,
         }]
     } else {
@@ -778,7 +783,7 @@ fn build_outlet_inner(file: &File, routes: &RoutesDecl, span: Span) -> Vec<Node>
             index,
             list: stack,
             key,
-            body: arms,
+            body: arms.into(),
             span,
         });
         nodes.extend(empty_nodes);
@@ -946,8 +951,8 @@ fn build_route_arms(
         let when = |cond, page| Node::When {
             tag: 0,
             cond,
-            then: vec![page],
-            otherwise: Vec::new(),
+            then: vec![page].into(),
+            otherwise: Nodes::new(),
             span,
         };
         let mut cond = visits_any(ROUTE_ENTRY_VAR, &rows, span);
@@ -982,13 +987,13 @@ fn build_route_arms(
                 index: None,
                 list: Expr::Call("slice".into(), vec![stack.clone(), at(0.), at(1.)], span),
                 key: stack_key_expr(file, routes, span),
-                body: entry_arms,
+                body: entry_arms.into(),
                 span,
             };
             page = Node::Use {
                 name: ROUTE_GROUP.into(),
                 args: Vec::new(),
-                children: vec![when(cond.clone(), page), next],
+                children: vec![when(cond.clone(), page), next].into(),
                 span,
             };
             cond = Expr::Binary(BinOp::Or, Box::new(cond), Box::new(detached), span);
@@ -1012,6 +1017,19 @@ fn build_route_arms(
     }
     arms.reverse();
     (arms, index)
+}
+
+/// How many arms the outlet has for the screens of `file`.
+pub fn screen_arms(file: &File) -> usize {
+    let Some(routes) = &file.routes else {
+        return 0;
+    };
+    let rows = routes.rows.iter();
+    let parents: Vec<_> = rows
+        .map(|row| providing_parent(file, routes, row))
+        .collect();
+    let drawn = drawn_rows(file, routes, &parents);
+    drawn.iter().filter(|rows| !rows.is_empty()).count()
 }
 
 /// The routes that the arm of each row draws, in table order. Rows that open the same screen in the
@@ -1065,15 +1083,15 @@ fn route_page(file: &File, routes: &RoutesDecl, row: &RouteDecl, children: &[&Ro
     let page = Node::Use {
         args: route_component_args(file, row, &name, children),
         name,
-        children: Vec::new(),
+        children: Nodes::new(),
         span,
     };
     match not_refused(file, routes, row, ROUTE_ENTRY_VAR) {
         Some(cond) => Node::When {
             tag: 0,
             cond,
-            then: vec![page],
-            otherwise: Vec::new(),
+            then: vec![page].into(),
+            otherwise: Nodes::new(),
             span,
         },
         None => page,
@@ -1307,17 +1325,7 @@ fn route_component_args(
 /// The routes and the entry variable of an arm that an expanded `outlet` draws, with or without
 /// `and not @route_hold`.
 pub(super) fn route_arm_match(cond: &Expr) -> Option<(Vec<String>, String)> {
-    let inner = match cond {
-        Expr::Binary(BinOp::And, l, r, _)
-            if matches!(
-                r.as_ref(),
-                Expr::Unary(UnOp::Not, id, _) if matches!(id.as_ref(), Expr::Ident(n, _) if n == ROUTE_HOLD_SLOT)
-            ) =>
-        {
-            l.as_ref()
-        }
-        other => other,
-    };
+    let inner = without_route_hold(cond);
     // A group starts with the provider's route and also owns detached children.
     let routes = named_routes(inner).or_else(|| match inner {
         Expr::Binary(BinOp::Or, parent, ..) => named_routes(parent),
@@ -1326,11 +1334,26 @@ pub(super) fn route_arm_match(cond: &Expr) -> Option<(Vec<String>, String)> {
     routes.filter(|(_, var)| is_outlet_entry(var))
 }
 
+/// `cond` without the `and not @route_hold` that an `outlet` adds. No source can spell that name.
+fn without_route_hold(cond: &Expr) -> &Expr {
+    match cond {
+        Expr::Binary(BinOp::And, routes, held, _)
+            if matches!(
+                held.as_ref(),
+                Expr::Unary(UnOp::Not, id, _) if matches!(id.as_ref(), Expr::Ident(n, _) if n == ROUTE_HOLD_SLOT)
+            ) =>
+        {
+            routes
+        }
+        cond => cond,
+    }
+}
+
 /// The route of an arm that asks for the visits of `entry` on one route. Routes that share an arm of
 /// an `outlet` open its screen alike, so the first stands for all of them. An author's arm for
 /// several routes promises nothing.
 pub fn arm_route(cond: &Expr, entry: &str) -> Option<String> {
-    let (names, var) = named_routes(cond)?;
+    let (names, var) = named_routes(without_route_hold(cond))?;
     let alike = names.len() == 1 || is_outlet_entry(&var);
     names.into_iter().next().filter(|_| var == entry && alike)
 }

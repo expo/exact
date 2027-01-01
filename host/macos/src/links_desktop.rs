@@ -21,8 +21,8 @@ pub(crate) fn emit_selection(selected: &SelectedPlan, swift: &mut String) {
     swift_sources!(swift; selected.archive_plan.confirm_leave => ["  var departure: MacDeparture?\n"]);
     swift_sources!(swift; selected.archive_plan.mac_show_file => ["  let filePreview = MacFilePreview()\n"]);
     swift_sources!(swift; selected.tier2 => ["  weak var glyphAnchor: MacGlyphTextView?\n"]);
-    swift_sources!(swift; selected.selection_groups && selected.native_hints => [
-        "  var selectionGroup: MacSelectionGroup?\n"
+    swift_sources!(swift; selected.text_selection && selected.native_hints => [
+        "  var pageReader: MacPageReader?\n"
     ]);
     swift_sources!(swift; selected.held_keys => ["  weak var delivered: NSEvent?\n"]
         else "  var delivered: NSEvent? { get { nil } set {} }\n");
@@ -45,7 +45,8 @@ pub(crate) fn emit_selection(selected: &SelectedPlan, swift: &mut String) {
         else "struct MacDocumentSelection {\n  @inline(__always) func bind(_ host: SessionView, _ id: UInt32, _ view: NSView, _ editor: NSTextView) {}\n}\n");
     swift_sources!(swift; selected.document_selection || selected.label_selection => [r#"@MainActor func clearMacDocumentSelection(_ host: SessionView) {
   guard let owner = macInputWindow(host) else { return }
-"#, optional(selected.label_selection, "  if let label = host.editorData.glyphAnchor, label.window === owner { label.clearSelection() }\n"),
+"#, optional(selected.text_selection && selected.native_hints, "  host.editorData.pageReader?.clear()\n"),
+        optional(selected.label_selection, "  if let label = host.editorData.glyphAnchor, label.window === owner { label.clearSelection() }\n"),
         optional(selected.document_selection, r#"  for case let view as SceneTextView in host.views.values {
     guard let reader = MacParagraph.reader(view), reader.selectedRange().length > 0,
       reader.window === owner else { continue }
@@ -63,7 +64,7 @@ pub(crate) fn emit_live_regions(selected: &SelectedPlan, swift: &mut String) {
         writeln!(swift, "let macLiveAssertiveMask: UInt32 = {LIVEASSERTIVE}").unwrap();
         writeln!(swift, "let macLiveOffMask: UInt32 = {LIVEOFF}").unwrap();
     }
-    swift_sources!(swift; selected.live_regions || selected.access_actions || selected.list_menus || selected.archive_plan.accessibility_actions || selected.archive_plan.list_rotors => [include_str!("../swift/ShownNodes.swift")]);
+    swift_sources!(swift; selected.live_regions || selected.archive_plan.mac_combobox || selected.access_actions || selected.list_menus || selected.archive_plan.accessibility_actions || selected.archive_plan.list_rotors => [include_str!("../swift/ShownNodes.swift")]);
     swift_sources!(swift; selected.live_regions => [include_str!("../swift/LiveRegions.swift")]
         else "struct MacLiveRegions { @inline(__always) func applied(_: SessionView, _: Revision? = nil) {} }\n");
 }
@@ -230,6 +231,10 @@ pub(crate) fn emit_access_actions(selected: &SelectedPlan, swift: &mut String) {
 
 /// VoiceOver's details of an element, and how it reads a text.
 pub(crate) fn emit_spoken_details(selected: &SelectedPlan, swift: &mut String) {
+    swift_sources!(swift; selected.archive_plan.mac_combobox => [
+        &format!("private let macComboExpanded: UInt32 = {}\n", exact_scene::state::EXPANDED),
+        include_str!("../swift/Combobox.swift")
+    ] else "struct MacComboboxes { @inline(__always) func applied(_: SessionView, _: Revision? = nil) {} }\n");
     swift_sources!(swift; selected.access_details => [
         include_str!("../../../apple/scene/SceneDetails.swift"),
         include_str!("../swift/AccessDetails.swift")
@@ -523,17 +528,23 @@ struct TextLanguage: Hashable {}
         ),
     ));
     let reader = selected.text_selection && selected.native_hints;
-    swift_sources!(swift; selected.custom_fonts && (selected.growing_textarea || reader) => [
+    let reader_lines = selected.custom_fonts && reader;
+    swift_sources!(swift; selected.growing_textarea || reader_lines => [
+        optional(!selected.custom_fonts, include_str!("../../../apple/fonts/NormalBox.swift")),
         include_str!("../../../apple/fonts/LayoutLines.swift"),
         optional(selected.growing_textarea, include_str!("../../../apple/fonts/EditorLines.swift")),
-        optional(reader, concat!(
+        optional(reader_lines, concat!(
             include_str!("../../../apple/fonts/ReaderLayout.swift"),
             include_str!("../swift/ReaderMetrics.swift")
         ))
     ]);
     swift_sources!(swift; selected.archive_plan.inline_atoms || selected.run_room => [
         include_str!("../../../apple/fonts/ShownWords.swift"),
-        optional(reader, include_str!("../swift/AtomReader.swift"))
+        optional(reader, include_str!("../swift/AtomReader.swift")),
+        optional(
+            reader && selected.selection_groups && selected.archive_plan.inline_atoms,
+            include_str!("../swift/PagePills.swift")
+        )
     ]);
     swift_sources!(swift; selected.inline_paragraphs || selected.origin => [
         include_str!("../swift/InlineRuns.swift"),
@@ -570,7 +581,7 @@ struct MacInlineRuns: Hashable {
 }
 "#);
     swift_sources!(swift; selected.inline_pills => [include_str!("../../../apple/fonts/PillShape.swift"), include_str!("../swift/InlinePills.swift")] else r#"struct MacRunPill: Hashable { static var none: Self { Self() } }
-@inline(__always) func macRunPill(_: Snapshot, _: UInt32, in outer: MacRunPill) -> MacRunPill { outer }
+@inline(__always) func macRunPill(_: SessionView, _: Snapshot, _: UInt32, in outer: MacRunPill) -> MacRunPill { outer }
 @inline(__always) func macPillRun(_: MacRunPill, _: NSFont) -> Any? { nil }
 enum MacPillRun { static let key = NSAttributedString.Key("") }
 extension SceneTextView {
@@ -586,6 +597,9 @@ extension SceneLinkTextView {
   var inlineBox: (NSView, NSRect)? { nil }
 }
 "#);
+    swift_sources!(swift; selected.tier2 && selected.inline_pills && selected.archive_plan.platform_paint && !selected.uniform => [
+        include_str!("../swift/GlyphBackgrounds.swift")
+    ]);
     swift_sources!(swift; selected.links && selected.inline_paragraphs && selected.tier2 => [
         include_str!("../swift/GlyphLinks.swift")
     ]);
@@ -628,17 +642,13 @@ extension SceneLinkTextView {
         },
         optional(selected.selection_groups, include_str!("../swift/SelectionGroup.swift")),
         &format!("let macosHasTextHighlights = {}\n", selected.text_decorations),
+        include_str!("../swift/PaintedText.swift"),
+        include_str!("../swift/PageSelection.swift"),
         include_str!("../swift/SelectableParagraph.swift")
-    ] else r#"
-@MainActor enum MacParagraph {
-  @inline(__always) static func display(_ reader:NSTextView, _ text:NSAttributedString) {}
-  @inline(__always) static func reader(_ view: SceneTextView) -> NSTextView? { nil }
-  @inline(__always) static func isReader(_ view: NSView) -> Bool { false }
-  @inline(__always) static func configure(_ host: SessionView, _ view: SceneTextView, _ snapshot: Snapshot, _ id: UInt32, _ enabled: Bool, _ pointerNone: Bool) {}
-}
-"#);
+    ] else include_str!("../swift/NoSelection.swift"));
     swift_sources!(swift; selected.gradient && selected.native_hints => [
         include_str!("../../../apple/gradient/NativeGradient.swift"),
+        optional(selected.platform_gradient, include_str!("../../../apple/colours/GradientPaint.swift")),
         optional(selected.archive_plan.background_layers, include_str!("../../../apple/gradient/BackgroundLayers.swift"))
     ]
         else r#"
@@ -1358,7 +1368,10 @@ fn emit_shortcut_and_context_menu_links(selected: &SelectedPlan, swift: &mut Str
     let rows = selected.collects_menu_rows();
     let images = selected.archive_plan.images;
     swift_sources! { swift;
-        images && (rows || selected.status_items) => [include_str!("../swift/MenuSymbol.swift")];
+        images && (rows || selected.status_items) => [
+            include_str!("../swift/MenuSymbol.swift"),
+            exact_apple_tool::build::images::menu_picture_swift(rows && selected.menu_pictures)
+        ];
         rows && images => [include_str!("../../../apple/scene/MenuImage.swift")];
         rows && !images => ["func macRowSymbol(_ snapshot: Snapshot, _ id: UInt32) -> (NSImage?, String) { (nil, \"\") }\n\
              @inline(__always) func preferMenuImage(_ item: NSMenuItem, informative: Bool) {}\n"];

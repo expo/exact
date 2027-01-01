@@ -517,7 +517,64 @@ fn emit_swift_types(out: &mut String, types: &ReachableTypes, records: &BTreeMap
         )
         .unwrap();
         emit_swift_fields(out, &s.fields, records.get(&s.name).map(String::as_str));
+        emit_swift_content(out, &s.fields, types);
         writeln!(out, "}}\n").unwrap();
+    }
+}
+
+fn emit_swift_content(out: &mut String, fields: &[FieldDecl], types: &ReachableTypes) {
+    out.push_str(
+        "    /// Compares strings by UTF-8 spelling, including in nested records.
+    @_alwaysEmitIntoClient
+    public func hasSameContent(as other: Self) -> Swift.Bool {
+",
+    );
+    if fields
+        .iter()
+        .any(|f| f.optional || nested(&f.ty).any(|ty| matches!(ty, TypeRef::Option { .. })))
+    {
+        out.push_str(
+            "        func same<T>(_ a: T?, _ b: T?, by equal: (T, T) -> Swift.Bool) -> Swift.Bool {
+            switch (a, b) {
+            case (nil, nil): true
+            case let (.some(x), .some(y)): equal(x, y)
+            default: false
+            }
+        }
+",
+        );
+    }
+    for field in fields {
+        let member = swift_member(&field.name);
+        let left = format!("self.{member}");
+        let right = format!("other.{member}");
+        let comparison = swift_comparison(&field.ty, field.optional, &left, &right, types);
+        writeln!(out, "        guard {comparison} else {{ return false }}").unwrap();
+    }
+    out.push_str("        return true\n    }\n");
+}
+
+fn swift_comparison(
+    ty: &TypeRef,
+    optional: bool,
+    left: &str,
+    right: &str,
+    types: &ReachableTypes,
+) -> String {
+    let compare = |inner| swift_comparison(inner, false, "$0", "$1", types);
+    let option = |inner| format!("same({left}, {right}, by: {{ {} }})", compare(inner));
+    match ty {
+        TypeRef::Option { inner } => option(inner),
+        _ if optional => option(ty),
+        TypeRef::String { .. } => format!("{left}.utf8.elementsEqual({right}.utf8)"),
+        TypeRef::Id { .. } => format!("{left}.rawValue.utf8.elementsEqual({right}.rawValue.utf8)"),
+        TypeRef::List { item, .. } => {
+            format!("{left}.elementsEqual({right}, by: {{ {} }})", compare(item))
+        }
+        TypeRef::Named { name } if types.shapes.iter().any(|s| s.name == *name) => {
+            format!("{left}.hasSameContent(as: {right})")
+        }
+        _ => format!("{left} == {right}"),
     }
 }
 
@@ -1025,10 +1082,7 @@ pub fn generate_rust_provider_with_programs(
         &[]
     };
     let (id, system) = (&schema.package_id, target.as_str());
-    let sends = matches!(
-        target,
-        Target::Ios | Target::Macos | Target::Android | Target::Linux | Target::Windows
-    );
+    let sends = target != Target::Tvos;
     if let Some(value) = schema.published_values.first() {
         let remedy = match sends {
             true => ". Declare it as a `latest-value` stream",
@@ -1042,7 +1096,7 @@ pub fn generate_rust_provider_with_programs(
     let (schema, streams) = &split_streams(schema);
     if let Some(stream) = streams.first().filter(|_| !sends) {
         return Err(format!(
-            "A provider in Rust sends streams on iOS, macOS, Android, Linux and Windows alone, so {system} refuses `stream {}` of {id}",
+            "A provider in Rust sends streams on iOS, macOS, Android, Linux, Windows and the web alone, so {system} refuses `stream {}` of {id}",
             stream.name
         ));
     }

@@ -20,6 +20,8 @@ mod catalog;
 pub mod clipboard_identity;
 pub mod native_tables;
 #[cfg(not(exact_core_no_std))]
+pub mod picture_cache;
+#[cfg(not(exact_core_no_std))]
 pub mod presentation;
 pub mod remote;
 #[cfg(not(exact_core_no_std))]
@@ -61,6 +63,7 @@ pub use computed::{
     parse_scalar_open_with_numbers, solvers, themed_line_height, BoundStyle, Declaration, GridLink,
     LineHeights, Mounted, StyleLink, StyleUnit, StyleWrite, SCALAR_STYLES,
 };
+pub use exact_core::scene_delta::has_role_token;
 pub use exact_core::style_ir::{Direction, StyleValue};
 pub use exact_core_data::{
     Capability as WorkCapability, Due, Events as WorkEvents, Failure as WorkFailure,
@@ -108,10 +111,13 @@ pub const MAC_WINDOW_CONTROLS: [&str; 3] = [
     "setWindowIgnoreMouseEvents",
 ];
 
+pub const MAC_RELAUNCH: &str = "relaunch";
+
 /// Commands whose host is an AppKit window. Bare focus is shared with other hosts.
 pub fn appkit_command(name: &str) -> bool {
     MAC_WINDOW_CONTROLS.contains(&name)
         || (MAC_BEFORE_UNLOAD && name == "cancelClose")
+        || (cfg!(any(not(exact_core_product), exact_mac_relaunch)) && name == MAC_RELAUNCH)
         || matches!(
             name,
             "hideWindow" | "exitFullscreen" | "requestFullscreen.window" | PAGE_ZOOM_COMMAND
@@ -211,7 +217,7 @@ pub use exact_core::style_ir::named::NAMED_STYLES;
 pub use exact_core_regions::mounted::EventError;
 pub use kinds::{kinds, native_controls, plan_uses_inline_controls, plan_uses_text_control};
 pub use mounts::{ancestor_nodes, leaf_test, ComponentCache, Mounts};
-pub use runs::{any_run, inline_pills, pads_runs, run_binds, run_images, symbol_runs};
+pub use runs::{any_run, inline_pills, pads_runs, pill, run_binds, run_images, symbol_runs};
 pub use sites::{
     alert_checkboxes, alert_icon, bound_overflow, bound_overflows, button_box, canvas_keyboard,
     clock_minutes, cuts_middle, disclosures, display_corner_test, enclosing_row, file_drop_filter,
@@ -270,6 +276,8 @@ pub use state::{
 pub use state::{with_facts, CAPS_LOCK, NUM_LOCK, PLACEMENT_PIXEL, PLACES, POINTER_SCROLL_LOCK};
 #[cfg(not(exact_core_product))]
 pub use state::{DevelopmentLaunch, OwnedState, RowKeys};
+#[cfg(exact_list_text)]
+pub use state::{HeldRows, RowText};
 
 /// Internal command carrying the dialog that follows a committed blur.
 #[cfg(any(exact_modal_blur, not(exact_core_product)))]
@@ -372,9 +380,11 @@ pub use theme::{
     fixed_literal as theme_fixed_literal, fixed_number as theme_fixed_number,
     fixed_scalar as theme_fixed_scalar, fixed_value as theme_fixed_value, generic_font_stack,
     linked_colour as theme_linked_colour, paint_value as theme_paint_value, platform_fallback,
-    platform_name, scheme_colour, surface_colour, surface_colour_value, surface_colours,
-    surface_role, takes_number as theme_takes_number, SurfaceColour, FULL_THEME,
+    platform_name, platform_paints, scheme_colour, surface_colour, surface_colour_value,
+    surface_colours, surface_role, takes_number as theme_takes_number, SurfaceColour, FULL_THEME,
 };
+#[cfg(not(exact_core_no_std))]
+pub use theme::{uses_platform_gradient, uses_platform_paint};
 mod theme;
 use columns::rule_of;
 
@@ -956,7 +966,7 @@ impl Links {
                 return Some(Lower::Metadata);
             }
             #[cfg(any(not(exact_core_product), exact_delivery_check))]
-            if host == AdmissionHost::UIKit && key == DELIVERY_CHECK_KEY {
+            if (appkit || host == AdmissionHost::UIKit) && key == DELIVERY_CHECK_KEY {
                 return Some(Lower::Metadata);
             }
             #[cfg(feature = "gtk-live")]
@@ -1057,8 +1067,16 @@ impl Links {
             if key == "table.send_keys" {
                 return Some(Lower::Metadata);
             }
+            #[cfg(exact_skipped_lists)]
+            if key == "table.skipped_lists" {
+                return Some(Lower::Metadata);
+            }
             #[cfg(exact_time_zones)]
             if key == "table.time_zones" {
+                return Some(Lower::Metadata);
+            }
+            #[cfg(exact_kept_mutations)]
+            if key == "table.kept_mutations" {
                 return Some(Lower::Metadata);
             }
             #[cfg(exact_restoration_state)]
@@ -1095,6 +1113,7 @@ impl Links {
                         && (!matches!(rule, Lower::Style(exact_core::style_ir::StylePropId::WRITING_MODE)) || self.native.is_some_and(|n| n.vertical_text))
                         // A terminal cell has one size.
                         && (!cfg!(exact_text_fit) || !terminal || key != "style.fit")
+                        && (apple && !uniform || !matches!(key, "style.text_stroke_width" | "style.text_stroke_color"))
                         && (uniform || matches!(host, AdmissionHost::UIKit | AdmissionHost::AndroidCanvas) || !matches!(rule, Lower::Paint(id) if *id == crate::vocab::StyleId::Filter as u16 || !appkit && *id == crate::vocab::StyleId::TextShadow as u16))
                         && (host != AdmissionHost::Portable || uikit || spacing || !matches!(rule, Lower::Style(p) if p.scroll_spacing()))
                         && (apple || matches!(host, AdmissionHost::Gtk | AdmissionHost::AndroidCanvas) || !matches!(rule, Lower::Paint(id) if *id == crate::vocab::StyleId::CaretColor as u16))
@@ -1346,9 +1365,9 @@ pub use style_selection::{
     paragraph_context_menu, paragraph_menu_veto, paragraph_readers, position_choices, reads_runs,
     selectable_group, selectable_text, selection_binding, style_operand, suppress_focus_ring,
     text_context_menu, typography_style, unread_rows, unread_style, unsupported_blocks,
-    uses_appkit_selection_group, uses_focus_ring_override, uses_selectable_paragraph,
-    uses_selection_group, uses_text_selection, OffsetLink, StyleOptOuts, OFFSET_BASES,
-    PARAGRAPH_MENUS, POSITIONED_VIEWPORT_GEOMETRY,
+    uses_appkit_selection_group, uses_focus_ring_override, uses_row_text,
+    uses_selectable_paragraph, uses_selection_group, uses_text_selection, OffsetLink, StyleOptOuts,
+    OFFSET_BASES, PARAGRAPH_MENUS, POSITIONED_VIEWPORT_GEOMETRY,
 };
 pub use translate::{
     linked_declaration, linked_literal, marks_search_tab, names_text_style, opens_browser,
@@ -1392,3 +1411,6 @@ pub use tabs::{
 };
 #[cfg(test)]
 use tests::{admit, boot, DYNAMIC};
+
+#[cfg(all(exact_kept_mutations, not(exact_core_no_std)))]
+pub use state::kept_mutations;

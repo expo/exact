@@ -47,6 +47,8 @@ mod offsets;
 mod opacity;
 #[path = "pointers.rs"]
 mod pointers;
+#[path = "pressed_boxes.rs"]
+mod pressed_boxes;
 #[path = "row_program.rs"]
 mod row_program;
 #[path = "schemes.rs"]
@@ -58,6 +60,8 @@ mod sets;
 #[path = "text_selection.rs"]
 mod text_selection;
 
+#[path = "active.rs"]
+mod active;
 #[path = "sizes.rs"]
 mod sizes;
 #[path = "spin.rs"]
@@ -851,6 +855,8 @@ pub(in crate::desktop) fn worker_frames(
         input.send(action).unwrap();
     }
     run(Channels {
+        #[cfg(feature = "sounds")]
+        speaker: Default::default(),
         whole: false,
         opening: None,
         open_web: Box::new(|_| panic!("unexpected web link")),
@@ -866,6 +872,8 @@ pub(in crate::desktop) fn worker_frames(
         commands: options.commands.is_some(),
         #[cfg(feature = "commands")]
         port: None,
+        #[cfg(feature = "app-code")]
+        platform_main: None,
         input,
         events,
         frames,

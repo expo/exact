@@ -7,12 +7,14 @@ mod bun;
 pub mod calls;
 pub mod check;
 mod collected;
+mod common;
 mod define;
 pub mod direct;
 mod local;
 mod maps;
 pub use maps::{MapWriter, SourceMap};
 mod native;
+mod preload;
 pub use native::{
     actor_product, native_product, native_product_with_map, stateless_product_with_direct,
 };
@@ -21,6 +23,7 @@ mod snapshot;
 mod web;
 pub use admit::{admit_bundle_with_origins, BundleSource, ExportClause};
 pub use collected::check_collected_with_direct;
+pub use common::refuse_mixed;
 pub use define::{define_args, PublicEnv};
 use exact_js_admit::secrets;
 /// The names the account door keeps, which `exact:secrets` cannot take, and the refusal of a
@@ -377,9 +380,12 @@ impl From<BuildError> for String {
     }
 }
 
+/// The code of a refusal by the file system.
+const IO_ERROR: &str = "contract-ts-io";
+
 impl From<std::io::Error> for BuildError {
     fn from(e: std::io::Error) -> Self {
-        Self::new("contract-ts-io", e.to_string())
+        Self::new(IO_ERROR, e.to_string())
     }
 }
 
@@ -911,7 +917,12 @@ struct Input {
 #[derive(Deserialize)]
 struct InputImport {
     path: String,
+    #[serde(default)]
+    kind: String,
     original: Option<String>,
+    /// The source of a lazy import. Bun gives its output file as `path`.
+    #[serde(rename = "entryPoint")]
+    entry_point: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -987,7 +998,10 @@ fn checked_metafile(stage: &Path, bun: bool) -> Result<Metafile, BuildError> {
                 import.original.as_ref().unwrap_or(&import.path)
             )));
         }
-        snapshot::input(stage, path)?;
+        // esbuild lists a file that the `browser` field of a package turns off.
+        if !path.starts_with("(disabled):") {
+            common::refuse_mixed(path, &snapshot::input(stage, path)?)?;
+        }
     }
     Ok(meta)
 }
@@ -1303,6 +1317,7 @@ fn bundle(
         grants,
         &snapshot.work.mounts,
         publication,
+        public_env.system_locale,
     );
     let (bundle_mjs, uses_intl, counts) = match admitted {
         Ok(admitted) if reasons.is_empty() => admitted,

@@ -76,7 +76,44 @@ pub(crate) fn external_test(paths: &contract_syntax::ExternalPaths) -> Option<St
 
 pub(crate) use exact_plan_analysis::arguments::forward;
 
-/// The attributes of a link with a computed address, and whether the browser can have to open it.
+pub(crate) fn may_refuse_href(plan: &Plan, code: exact_plan::Code, value: &str) -> bool {
+    crate::active::walk(plan, vec![code])
+        .iter()
+        .any(|op| match op.op {
+            // Only the checked lowering throws. Other bindings can import the same helper.
+            Opcode::Concat => value.contains("$concat("),
+            _ => crate::expr::can_refuse(plan, op),
+        })
+}
+
+pub(crate) fn guard_href(
+    plan: &Plan,
+    site: usize,
+    code: exact_plan::Code,
+    routed: bool,
+    attrs: String,
+) -> String {
+    let report = if plan.facts.development {
+        format!("console.warn('Unset href on node {site}',String(e));")
+    } else {
+        String::new()
+    };
+    let mut clear = String::from("href:null");
+    if routed {
+        if opens_unmatched(plan) && unmatched_link(plan, code) {
+            clear.push_str(",'data-exact-away':null");
+        }
+        if !plan.facts.route_options.external_paths.is_empty() {
+            clear.push_str(",'data-exact-local':null");
+        }
+    }
+    // Mirror Trap::refused. URL validation and other traps still cancel the turn.
+    let refusal =
+        "/^(PathParameter:|StringTooLong$|ValueToo(Large|Deep)$|RangeCount$|IterationLimit$)/";
+    format!("...(()=>{{try{{return {{{attrs}}}}}catch(e){{if(!{refusal}.test(e.message))throw e;{report}return {{{clear}}}}}}})()")
+}
+
+/// The attributes of a link with a computed address, and whether the browser may have to open it.
 pub(crate) fn link(plan: &Plan, code: exact_plan::Code, value: &str) -> (String, bool) {
     let away = opens_unmatched(plan) && unmatched_link(plan, code);
     let (helper, marks, href) = if away {
@@ -741,8 +778,9 @@ pub(crate) fn script(plan: &Plan, page: &mut Page, census: &mut Census) -> Resul
     let hash =
         "addEventListener('hashchange',()=>{nav[5]=location.hash.slice(1);patch(r,view());});";
     let own_location = || ["", "", "", hash].map(String::from);
-    let [open, fragment, stamp, follow] =
-        own.map_or_else(own_location, crate::route_embed::own_address);
+    let [open, fragment, stamp, follow] = own.map_or_else(own_location, |mode| {
+        crate::route_embed::own_address(mode, has_peers(plan))
+    });
     let reads_depth = reached(plan).depth;
     let choices = [
         ("own", own.is_none()),
@@ -750,6 +788,7 @@ pub(crate) fn script(plan: &Plan, page: &mut Page, census: &mut Census) -> Resul
             "reserved",
             reads_depth && plan.facts.route_options.reserve_literals,
         ),
+        ("peers", has_peers(plan)),
         ("depth", reads_depth),
         ("tabs", expanded(plan)),
     ];
@@ -885,7 +924,9 @@ fn joined_unkeyed(plan: &Plan) -> bool {
 // Indexed Router fields also work on a single stack. Reading them alone
 // does not change which pages keep history or require a session.
 pub(crate) fn expanded(plan: &Plan) -> bool {
-    retained(plan) || plan.router.is_some() && (reached(plan).tab || reached(plan).record)
+    has_peers(plan)
+        || retained(plan)
+        || plan.router.is_some() && (reached(plan).tab || reached(plan).record)
 }
 
 pub(crate) fn retained(plan: &Plan) -> bool {
@@ -934,12 +975,22 @@ pub(crate) fn stacks<'p>(
     (plan.routes.iter().enumerate()).filter(move |(_, r)| !r.notfound && parent(r).is_none())
 }
 
+pub(crate) fn tab_entries(plan: &Plan) -> String {
+    crate::resource::comma(
+        stacks(plan)
+            .enumerate()
+            .map(|(i, (_, r))| format!("{}:{i}", crate::resource::quote(plan.str(r.name)))),
+    )
+}
+
 /// Whether a guard can refuse the first page of a tab beside other tabs, which resets the router.
 pub(crate) fn refusable_tabs(plan: &Plan) -> bool {
     let parent = stack_parent(plan);
-    let guarded =
-        |g: &exact_plan::RouteGuardsRow| parent(&plan.routes[g.route.0 as usize]).is_none();
-    stacks(plan).nth(1).is_some() && plan.route_guards.iter().any(|g| guarded(&g))
+    stacks(plan).nth(1).is_some()
+        && plan.route_guards.iter().any(|g| {
+            let row = &plan.routes[g.route.0 as usize];
+            parent(row).is_none() || peer_tab(row).is_some()
+        })
 }
 
 /// Whether a request that runs at a sign-out can change what a guard's source answers.
@@ -961,7 +1012,17 @@ fn record_key(plan: &Plan) -> serde_json::Value {
     // sensitive publication become foreign.
     const SAVED_PATH_RULE_VERSION: u32 = 1;
     let version = private_paths(plan).then_some(SAVED_PATH_RULE_VERSION);
-    json!([routes, query, expanded(plan), version])
+    let peers: Vec<_> = plan
+        .routes
+        .iter()
+        .filter(|r| peer_tab(r).is_some())
+        .map(|r| text(r.name))
+        .collect();
+    if peers.is_empty() {
+        json!([routes, query, expanded(plan), version])
+    } else {
+        json!([routes, query, expanded(plan), version, {"peers": peers}])
+    }
 }
 
 pub(crate) use kept::scope_key;
@@ -1015,6 +1076,14 @@ pub(crate) fn defers_until_stamp(plan: &Plan, data_module: bool) -> bool {
 /// Whether the router keeps more than one stack, so that one can be left.
 pub(crate) fn tab_contexts(plan: &Plan) -> bool {
     plan.routes.iter().filter(|r| !r.notfound && r.tab).count() >= 2
+}
+
+pub(crate) fn peer_tab(row: &RoutesRow) -> Option<usize> {
+    (row.presentation == exact_plan::RoutePresentation::Peer).then_some(row.parent?.0 as usize)
+}
+
+pub(crate) fn has_peers(plan: &Plan) -> bool {
+    plan.routes.iter().any(|r| peer_tab(r).is_some())
 }
 
 pub(crate) fn session(plan: &Plan, options: Session) -> Result<String, String> {
@@ -1154,6 +1223,7 @@ pub(crate) fn session(plan: &Plan, options: Session) -> Result<String, String> {
     let source = select_template(&source, "reset", crate::app_data::client::resets(plan));
     let source = select_template(&source, "select", ops.select);
     let expanded = expanded(plan);
+    let source = select_template(&source, "peers", has_peers(plan));
     let source = select_template(&source, "tabs", expanded);
     let source = select_template(&source, "replace", ops.replace);
     let other_tabs = multiple_roots(plan);

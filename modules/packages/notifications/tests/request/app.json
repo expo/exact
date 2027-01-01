@@ -1,0 +1,1 @@
+{"name":"Package","app":{"id":"dev.exact.web.package","name":"Package"},"packages":["@exact/notifications"],"grants":["notifications.deliver"]}

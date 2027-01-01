@@ -59,6 +59,8 @@ mod groups;
 #[cfg(feature = "headless")]
 pub mod headless;
 pub mod height;
+mod http;
+pub use http::Http;
 #[cfg(all(target_os = "linux", feature = "desktop"))]
 mod media;
 pub mod menus;
@@ -72,9 +74,13 @@ mod mount;
 mod mouse;
 #[cfg(feature = "pages")]
 pub mod pages;
+#[cfg(feature = "pointer-events")]
+mod pan;
 mod pictures;
 #[cfg(feature = "pointing")]
 pub mod pointing;
+#[cfg(feature = "pull-refresh")]
+pub mod pull;
 #[cfg(feature = "scroll-rests")]
 mod rests;
 pub mod reveal;
@@ -118,6 +124,8 @@ pub(crate) use window::WindowFacts;
 
 #[cfg(feature = "pointer-events")]
 pub use mouse::{Button, DRAG};
+#[cfg(feature = "pointer-events")]
+pub use pan::{Pace, Place};
 #[cfg(feature = "slider")]
 pub use pointer::SliderValue;
 pub use pointer::TOUCH_SLOP;
@@ -133,56 +141,6 @@ pub enum Launch<'a> {
     #[cfg(feature = "share")]
     Share(Box<Share>),
 }
-
-/// What carries the plan's HTTP work.
-pub trait Http {
-    #[cfg(all(target_os = "linux", feature = "reader"))]
-    fn documents(&self) -> Option<&crate::desktop::reader::Documents> {
-        None
-    }
-
-    #[cfg(all(target_os = "linux", feature = "showcase"))]
-    fn regions(&self) -> Option<&dyn crate::desktop::regions::Registry> {
-        None
-    }
-
-    #[cfg(all(target_os = "linux", feature = "desktop"))]
-    fn image(&self, _url: String, _answer: Box<dyn FnOnce(Option<Vec<u8>>) + Send>) -> bool {
-        false
-    }
-
-    /// The pictures that this carrier fetched for resources, which `image` shows.
-    #[cfg(any(feature = "web-reads", all(target_os = "linux", feature = "reads")))]
-    fn pictures(&self) -> Option<&Arc<crate::reads::SourcePictures>> {
-        None
-    }
-
-    /// A queued provider can check the live owner at dispatch without retaining the engine.
-    fn dispatch<'a>(
-        &mut self,
-        _owner: &dyn Fn(&Capability) -> Option<exact_core_engine::HttpOwner<'a>>,
-    ) {
-    }
-
-    fn finished(&mut self, _capability: &Capability) {}
-
-    #[cfg(all(target_os = "linux", feature = "commands", feature = "sends"))]
-    fn window_epoch(&mut self, _epoch: u64) {}
-
-    /// A device or network request can return its answer from another thread.
-    fn submit(&mut self, work: &exact_engine_api::Work<Capability>, answer: HttpAnswer) {
-        answer.give(self.fetch(&work.method, &work.url, &work.body));
-    }
-
-    fn fetch(&mut self, _: &str, url: &str, _: &[u8]) -> Reply {
-        Reply::Failed {
-            kind: FailureKind::Refused,
-            message: format!("no HTTP carrier is configured for {url}; give the host one"),
-        }
-    }
-}
-
-impl Http for () {}
 
 /// What the app does after a key.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -333,6 +291,9 @@ pub struct Host<
     companion: TerminalCompanion,
     sheet: Option<Box<height::Sheet>>,
     pub(crate) menus: exact_core_engine::terminal_menus::Menus,
+    /// The popovers that were last told that they are open, by node and generation.
+    #[cfg(feature = "popover-actions")]
+    popovers: Vec<focus::Mount>,
     #[cfg(feature = "shortcut-menu")]
     shortcut: Option<Arc<shortcut::Shortcut>>,
     /// The buttons placed outside the page, in a plan that has one.
@@ -348,6 +309,9 @@ pub struct Host<
     /// The movement of the scrollers, in an app that hears it.
     #[cfg(feature = "scroll-rests")]
     rests: Option<Box<rests::Rests>>,
+    /// The pulls and signs of an app with `refresh` or `refreshing`.
+    #[cfg(feature = "pull-refresh")]
+    pulls: Option<Box<pull::Pulls>>,
     /// The revision applied and not yet presented.
     unshown: Option<std::num::NonZeroU64>,
     awaiting_display: bool,
@@ -389,6 +353,8 @@ pub struct Host<
     /// Where actions moved a video with `fastSeek`, with its `id`.
     #[cfg(feature = "videos")]
     seeks: Vec<(String, f64)>,
+    #[cfg(feature = "sound-turns")]
+    pub(crate) sounds: Box<crate::sounds::Sounds>,
     /// The web addresses that presses asked the GTK window to open.
     #[cfg(all(feature = "desktop", feature = "web-links"))]
     pub(crate) links: Vec<String>,
@@ -649,6 +615,34 @@ impl<
         exact_core_plan::access_actions(self.engine.plan())
     }
 
+    /// Those of `nodes` that keep the focus while they name an active element.
+    #[cfg(feature = "places")]
+    pub fn active_descendants(
+        &self,
+        nodes: impl Iterator<Item = u32>,
+    ) -> Vec<exact_core_engine::ActiveDescendant> {
+        (self.companion).active_descendants(&self.snapshot, nodes)
+    }
+
+    /// Whether an element of the app has `aria-activedescendant`.
+    #[cfg(feature = "places")]
+    pub fn has_active_descendants(&self) -> bool {
+        exact_core_plan::active_descendants(self.engine.plan())
+    }
+
+    /// Open or close the list of a field with `role="combobox"`, by the keys that such a field takes
+    /// (https://www.w3.org/WAI/ARIA/apg/patterns/combobox/). The focus alone can open it.
+    #[cfg(feature = "places")]
+    pub fn unfold(&mut self, node: u32, open: bool) -> Result<(), String> {
+        if open && self.focus() != Some(node) {
+            self.set_focus(Some(node));
+            return Ok(());
+        }
+        let key = if open { "ArrowDown" } else { "Escape" };
+        self.dispatch_key(Some(node), key, Held::NONE, false, 0)?;
+        Ok(())
+    }
+
     /// Bring an app's own spinbutton to `to`, or as near as its arrow keys do.
     #[cfg(feature = "places")]
     pub fn spin(&mut self, node: u32, to: f64) -> Result<(), String> {
@@ -781,7 +775,7 @@ impl<
             }
             let called = !calls.is_empty();
             #[cfg(feature = "data-actor")]
-            let called = self.run_actor(&mut calls, streams && turn == 0) || called;
+            let called = self.run_actor(&mut calls, press, streams && turn == 0) || called;
             // No display of this host has a motion sensor.
             #[cfg(feature = "motion-answer")]
             let called = {
@@ -816,6 +810,8 @@ impl<
                     self.calls.write_text(text);
                 });
             }
+            #[cfg(feature = "sound-turns")]
+            self.take_sounds();
             let commands = self.engine.drain_terminal_commands();
             for call in &calls {
                 // A completion in the next turn cannot reuse the initiating press.
@@ -910,11 +906,16 @@ impl<
                     item.headers.truncate(item.headers.len() - 2);
                 }
                 let limit = self.engine.request_limit(&item.capability);
+                let answer = HttpAnswer::to(item.capability.clone(), limit, &self.mailbox);
                 #[cfg(feature = "picture-cache")]
-                if self.submit_cached_picture(&item, limit) {
+                if item.capability.picture.is_some() {
+                    if let Some(exact_core_engine::HttpOwner::Resource(source)) =
+                        self.engine.http_owner(&item.capability)
+                    {
+                        self.http.submit_picture(&item, answer, source);
+                    }
                     continue;
                 }
-                let answer = HttpAnswer::to(item.capability.clone(), limit, &self.mailbox);
                 #[cfg(feature = "loopback")]
                 if let Some(local) = &mut self.loopback {
                     let owner = single
@@ -972,11 +973,17 @@ impl<
                         dialogs.closed.clear();
                     }
                 }
+                #[cfg(feature = "popover-actions")]
+                if self.tell_popovers()? {
+                    continue;
+                }
                 let gone = |focus: u32| self.snapshot.item(focus).is_none();
                 if self.focus.is_some_and(gone) {
                     self.focus = None;
                 }
                 self.refresh();
+                #[cfg(feature = "pull-refresh")]
+                self.follow_refreshing();
                 #[cfg(feature = "artwork")]
                 if self.report_artwork()? {
                     continue;
@@ -1212,6 +1219,8 @@ impl<
 
     fn strike(&mut self, key: Key, repeat: bool) -> Result<After, String> {
         if matches!(key, Key::Back | Key::Named("Escape")) && self.menu_back(repeat) {
+            #[cfg(feature = "popover-commands")]
+            self.settle_popovers()?;
             return Ok(self.after());
         }
         if let Some(name) = key.name() {

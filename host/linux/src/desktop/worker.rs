@@ -17,8 +17,9 @@ pub(super) use crate::host::motion_ends::Ended;
 #[cfg(feature = "app-code")]
 pub(super) use frame::schedule_stream_frame;
 pub(super) use frame::Frame;
-pub(super) use input::{watch_parent, Action, Interactions, Jump, Port, Receipt, Target};
-use input::{End, Visits};
+pub(super) use input::End;
+use input::Visits;
+pub(super) use input::{watch_parent, Action, Around, Interactions, Jump, Port, Receipt, Target};
 #[cfg(test)]
 use project::reserve_list;
 use project::{project, stops, Pictures};
@@ -30,41 +31,6 @@ impl Control {
             .as_deref()
             .and_then(|data| data.split_once('\0'))
             .ok_or_else(|| "invalid Linux view payload".into())
-    }
-}
-
-impl Control {
-    /// Where the content of a box at `left` starts. Leftward content starts at its right end.
-    pub fn content_left(&self, left: i32) -> i32 {
-        match &self.port {
-            Some(port) if port.leftward => left - (port.extent.0 - self.rect.w).max(0),
-            _ => left,
-        }
-    }
-}
-
-/// The elements that a fixed box is written in and that hear of the pointer over it. GTK tells only
-/// those whose widgets hold the box.
-pub(super) struct Around {
-    #[cfg(feature = "commands")]
-    pub pointer: Option<(Target, exact_core_engine::PointerHandlers)>,
-    #[cfg(feature = "context-menus")]
-    pub context: Option<Target>,
-    /// From the innermost outward, each with whether its `hover` action takes a `PointerEvent`.
-    pub hovers: Vec<(Target, bool)>,
-}
-
-impl Around {
-    fn hears(&self) -> bool {
-        #[cfg(feature = "commands")]
-        if self.pointer.is_some() {
-            return true;
-        }
-        #[cfg(feature = "context-menus")]
-        if self.context.is_some() {
-            return true;
-        }
-        !self.hovers.is_empty()
     }
 }
 
@@ -140,6 +106,8 @@ pub(super) struct Control {
     pub photo: Option<raster::Photo>,
     pub multiline: bool,
     pub hidden: bool,
+    /// A button with `aria-actions`.
+    pub acts: bool,
     pub parent: Option<Target>,
     pub group: bool,
     pub passive: bool,
@@ -157,7 +125,7 @@ pub(super) struct Control {
 #[derive(Clone, PartialEq, Default)]
 pub(super) struct Inner {
     pub parts: inline::Parts,
-    /// Set when the box clips what it contains.
+    /// The border of a box that clips what it contains, or of a field that clips its hint.
     pub clip: Option<[i32; 4]>,
     /// The padding and border around the box's own text.
     pub text: [f32; 4],
@@ -236,12 +204,14 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
         mut port,
         #[cfg(feature = "app-code")]
             platform_main: _,
+        #[cfg(feature = "sounds")]
+        speaker,
     }: Channels,
     #[cfg(feature = "signed-live")] mut update: Option<&mut DeliveryControl<'_, B>>,
 ) -> Result<(), String> {
     #[cfg(feature = "commands")]
     let ticket = windows::Ticket::for_port(port.as_ref());
-    let drain_on_close = drain_on_close || settings.is_some();
+    let drain_on_close = drain_on_close || settings.as_ref().is_some_and(|s| s.has_settings());
     let read_only = settings.is_some_and(|s| !s.writable());
     let mut live = LiveRegions::default();
     #[cfg_attr(not(feature = "reader"), allow(unused_mut))]
@@ -298,11 +268,15 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
         let mut sizes = sizes::Sizes::default();
         let mut around_exits = std::collections::HashSet::new();
         let mut drawn_lines = None;
+        #[cfg(feature = "gtk-refresh")]
+        let mut pulls = refresh::Pulls::default();
         let mut resume_input = false;
         let mut queued = std::collections::VecDeque::new();
         let mut downs = keydown::Downs::default();
         #[cfg(feature = "reader")]
         let mut asks = Vec::new();
+        #[cfg(feature = "sounds")]
+        let mut player = sound::player(speaker.clone(), origin);
         #[cfg(feature = "videos")]
         let mut seeks = Vec::new();
         #[cfg(feature = "videos")]
@@ -420,6 +394,11 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
                 if screen.expired() {
                     #[cfg(feature = "tray")]
                     icons.retire();
+                    // Ends what plays. The next screen numbers its voices from one again.
+                    #[cfg(feature = "sounds")]
+                    {
+                        player = sound::player(speaker.clone(), origin);
+                    }
                     // A retired screen may never paint. Its receipts and input cannot
                     // advance another engine, even if the scene starts at the same ids.
                     pending = None;
@@ -428,9 +407,9 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
                     sizes = Default::default();
                     displayed = paint::Palette::default();
                     design = None;
+                    cache.revoke(host);
                     #[cfg(feature = "commands")]
                     {
-                        cache.revoke(host);
                         pickers = input::Pickers::default();
                     }
                     // The window keeps its size, so the next screen needs the last one.
@@ -532,6 +511,10 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
                     shown = None;
                     watch = Default::default();
                     sizes = Default::default();
+                    #[cfg(feature = "gtk-refresh")]
+                    {
+                        pulls = Default::default();
+                    }
                     previous = None;
                     live = LiveRegions::default();
                     hold = None;
@@ -574,6 +557,11 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
                 asks.extend(host.take_asks());
                 changed |= !asks.is_empty();
             }
+            #[cfg(feature = "sounds")]
+            if let Some(turn) = host.sounds().take() {
+                let (known, lost) = (host.sounds().known, host.sounds().lost.clone());
+                player.play(turn, known, host.surface().engine.plan(), &lost);
+            }
             #[cfg(feature = "videos")]
             {
                 seeks.extend(host.take_seeks());
@@ -613,6 +601,8 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
                 hold = None;
                 receipt.hold = None;
             }
+            #[cfg(feature = "gtk-refresh")]
+            pulls.look(&surface, &mut changed);
             #[cfg(feature = "transfers")]
             if can_stage && !changed && ground.is_none() && !host.stale() {
                 changed = transfers.lifts_changed(surface.engine);
@@ -719,10 +709,11 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
                     _ => Some(checked.unwrap_or_else(read_lines)),
                 };
                 let observed = watch.hears(surface.engine);
-                let (has_details, has_actions) = *detailed.get_or_insert_with(|| {
+                let (has_details, has_actions, has_active) = *detailed.get_or_insert_with(|| {
                     let plan = surface.engine.plan();
-                    use exact_core_plan::{access_actions, access_details};
-                    (access_details(plan), access_actions(plan))
+                    use exact_core_plan::{access_actions, access_details, active_descendants};
+                    let active = active_descendants(plan);
+                    (access_details(plan), access_actions(plan), active)
                 });
                 let mut fills = Vec::new();
                 let (staged, controls, mut dialog) = project::<MOTION>(
@@ -795,6 +786,10 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
                     true => actions::read(&surface, &controls, dialog.is_some()),
                     false => Default::default(),
                 };
+                let deferred = match has_active {
+                    true => active::read(&surface, &controls, dialog.is_some()),
+                    false => Default::default(),
+                };
                 #[cfg(feature = "transfers")]
                 transfers.remember_lifts(&controls);
                 let mut lost = Vec::new();
@@ -864,12 +859,13 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
                     seeks: std::mem::take(&mut seeks),
                     #[cfg(feature = "surfaces")]
                     drawn: Vec::new(),
-                    order: places::reading(scene),
+                    order: places::reading(scene, &layers::panels(&surface)),
                     parts,
                     folded: disclosure::folded(scene),
                     lost,
                     details,
                     actions,
+                    active: deferred,
                     url: surface.engine.url(),
                     visits: [visits.page, active],
                     title: if read_only {
@@ -1051,8 +1047,13 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
                 }
                 #[cfg(feature = "commands")]
                 Action::Open(issuing, _) if issuing != epoch => continue,
+                #[cfg(any(feature = "commands", feature = "app-code-life"))]
+                Action::Active(_) => {
+                    host.input(action)?;
+                    continue;
+                }
                 #[cfg(feature = "commands")]
-                Action::Active(_) | Action::Open(..) => {
+                Action::Open(..) => {
                     host.input(action)?;
                     continue;
                 }
@@ -1231,15 +1232,16 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
                 }
                 continue;
             }
+            let enabled = |t: Target| {
+                let node = surface.view.snapshot.item(t.node)?.node;
+                (live(t) && node.flags & flag::DISABLED == 0).then_some(node)
+            };
             let shown = |t: Target| {
-                let n = surface.view.snapshot.item(t.node)?.node;
-                if !live(t)
-                    || n.flags & flag::DISABLED != 0
-                    || !surface.presented?.controls.iter().any(|c| c.node == t.node)
-                {
+                let node = enabled(t)?;
+                if !surface.presented?.controls.iter().any(|c| c.node == t.node) {
                     return None;
                 }
-                Kind::of(n.kind)
+                Kind::of(node.kind)
             };
             #[cfg(feature = "commands")]
             if let Action::Files(job) = action {
@@ -1371,7 +1373,7 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
                     continue;
                 }
                 Action::Press(t) | Action::Click(t, ..)
-                    if matches!(shown(*t), Some(Kind::Button | Kind::Pressable)) =>
+                    if input::takes_press(&surface, *t, shown(*t)) =>
                 {
                     if input::intercept_press(&surface, *t, host, &open_web) {
                         continue;
@@ -1430,6 +1432,8 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
                 }
                 #[cfg(all(feature = "canvas-trial", exact_canvas_draw))]
                 Action::FieldKey(t, ..) if shown(*t) == Some(Kind::Field) => {}
+                #[cfg(feature = "gtk-refresh")]
+                Action::Refresh(t) if enabled(*t).is_some() => {}
                 Action::RefreshField(t) if live(*t) => {
                     changed = true;
                     continue;

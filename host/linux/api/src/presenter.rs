@@ -26,7 +26,7 @@ pub(super) const TURN_REFUSAL: &str = "A Linux app with `host.linux.drawing` doe
 
 pub(super) const BEFORE_UNLOAD_REFUSAL: &str = "This Linux window does not send `beforeunload`. An app has none with a collection, an account, reminders, live activities, live updates, server regions or a game. Remove the handler from its Linux entry.";
 
-pub(super) const POINTER_REFUSAL: &str = "This Linux window sends no pointer events. An app has none with a Rust drawing, live activities, signed updates, server regions or a game, or with `openWindow` beside native modules or the clipboard. Remove `pointerdown`, `pointermove`, `pointerup` and `pointercancel` from its Linux entry, and `e: PointerEvent` from an action of `hover`. Use `press` for a tap.";
+pub(super) const POINTER_REFUSAL: &str = "This Linux window sends no pointer events. An app has none with a Rust drawing, live activities, signed updates, server regions or a game. Remove `pointerdown`, `pointermove`, `pointerup` and `pointercancel` from its Linux entry, and `e: PointerEvent` from an action of `hover`. Use `press` for a tap.";
 
 /// Whether an app hears a pointer event, or takes its record on `hover`.
 pub(super) fn takes_pointers(plan: &Plan) -> bool {
@@ -40,7 +40,7 @@ pub(super) fn hears_pointer(plan: &Plan, node: &exact_plan::NodesRow) -> bool {
     events.any(|e| matches!(e, Pointerdown | Pointermove | Pointerup | Pointercancel))
 }
 
-pub(super) const SELECTION_REFUSAL: &str = "This Linux window reports no selection and cannot clear one. An app cannot do either with a Rust drawing, live activities, signed updates, server regions or a game, or with `openWindow` beside native modules or the clipboard. Remove `selectionchange` and `removeAllRanges` from its Linux entry. The person can still select and copy the text.";
+pub(super) const SELECTION_REFUSAL: &str = "This Linux window reports no selection and cannot clear one. An app cannot do either with a Rust drawing, live activities, signed updates, server regions or a game. Remove `selectionchange` and `removeAllRanges` from its Linux entry. The person can still select and copy the text.";
 
 /// Whether an action hears what is selected in a paragraph, or clears it.
 pub(super) fn text_selection(plan: &Plan) -> bool {
@@ -49,7 +49,7 @@ pub(super) fn text_selection(plan: &Plan) -> bool {
         || exact_core_plan::any_command(plan, |name, _| name == "removeAllRanges")
 }
 
-pub(super) const DECORATIONS_REFUSAL: &str = "This Linux window does not draw `decorations`. An app has none with server regions or a game, or with `openWindow` beside native modules or the clipboard. Remove `decorations` from its Linux entry.";
+pub(super) const DECORATIONS_REFUSAL: &str = "This Linux window does not draw `decorations`. An app has none with server regions or a game. Remove `decorations` from its Linux entry.";
 
 /// Ends the protocol of a presenter that draws `decorations`.
 pub const DECORATIONS: &str = "+decorations";
@@ -89,15 +89,44 @@ pub const ORIENTATION: &str = "+orientation";
 
 pub const ORIENTATION_REPAIR: &str = "This presenter was built without `orientationType` and `orientationAngle`. Install it again with the `orientation` Cargo feature.";
 
+/// Ends the protocol of a presenter that links pull to refresh.
+pub const REFRESH: &str = "+refresh";
+
+pub const REFRESH_REPAIR: &str = "This presenter was built without `refresh` and `refreshing`. Install it again with the `gtk-refresh` Cargo feature.";
+
 /// Ends the protocol of a presenter that links context menus.
 pub const CONTEXT: &str = "+context";
 
-pub const CONTEXT_REPAIR: &str = "This presenter was built without context menus. Install it again with the `context-menus` Cargo feature.";
+pub const CONTEXT_REPAIR: &str = "This presenter was built without context menus and popover panels. Install it again with the `context-menus` Cargo feature.";
+
+/// Ends the protocol of a presenter that opens and closes popovers from actions.
+pub const POPOVERS: &str = "+popovers";
+
+pub const POPOVERS_REPAIR: &str = "This presenter was built without `showPopover`, `hidePopover`, `togglePopover`, `toggle` and a `popovertargetaction` other than `\"hide\"`. Install it again with the `popover-commands` Cargo feature.";
 
 /// Ends the protocol of a presenter that links the pane of an `aside`.
 pub const SIDEBAR: &str = "+sidebar";
 
 pub const SIDEBAR_REPAIR: &str = "This presenter was built without the sidebar of `aside toolbarPlacement=\"sidebar\"`. Install it again with the `custom-sidebar` Cargo feature.";
+
+/// Ends the protocol of a presenter that links the store of `pictureCache` (LLP 1162.003 D3).
+pub const PICTURES: &str = "+pictures";
+
+pub const PICTURES_REPAIR: &str = "This presenter was built without `pictureCache`. Install it again with the `picture-cache` Cargo feature.";
+
+#[cfg(feature = "picture-cache")]
+pub(super) const PICTURES_REFUSAL: &str = "This Linux window keeps no pictures. An app keeps none with sample rows, a collection or app.ts without `auth`, compiled app code, native modules, the clipboard, live activities, build facts, signed updates, server regions or a game. Leave one of them out on Linux, or remove host.linux.pictureCache.";
+
+/// Whether the app keeps pictures of its sources between launches.
+pub fn keeps_pictures(app: &App) -> bool {
+    #[cfg(feature = "picture-cache")]
+    return app.images.cache.is_some();
+    #[cfg(not(feature = "picture-cache"))]
+    {
+        let _ = app;
+        false
+    }
+}
 
 /// Whether the app's window gives an `aside` a pane of its own. The window of a collection, an
 /// account, a drawing, a game or signed updates draws the `aside` in the page.
@@ -119,9 +148,9 @@ pub fn sidebar(app: &App, plan: &Plan) -> bool {
     paned && exact_core_link::plan_uses_custom_sidebar(plan)
 }
 
-/// Whether context menus are an optional part of the app's presenter.
+/// Whether context menus and panels are an optional part of the app's presenter.
 pub fn context_part(app: &App, plan: &Plan) -> bool {
-    app.provider(plan).queries() && context_menus(plan)
+    app.provider(plan).queries() && context_presenter(plan)
 }
 
 /// A window that draws no `decorations` has already refused an app with them.
@@ -287,6 +316,16 @@ pub(super) fn package_protocol(app: &App, plan: &Plan) -> String {
     }
     if context_menus(plan) {
         protocol.push_str("-context");
+        // An older presenter would run the action without its `PointerEvent`.
+        if plan.takes_event_record(exact_plan::EventKind::Contextmenu, 0) {
+            protocol.push_str("-record");
+        }
+    }
+    if super::panels(plan) {
+        protocol.push_str("-panels");
+    }
+    if popover_actions(plan) {
+        protocol.push_str("-popovers");
     }
     if super::motion::used(plan) {
         protocol.push_str("-moves");
@@ -306,8 +345,18 @@ pub(super) fn package_protocol(app: &App, plan: &Plan) -> String {
     if clock(app, plan) {
         protocol.push_str("-clock");
     }
-    if super::frames::decides(plan) {
-        protocol.push_str("-decides");
+    // A presenter can predate either, and its page would then go anywhere at its site.
+    for (mark, veto) in [("-decides", Some(true)), ("-waits", None)] {
+        if super::frames::answers(plan, veto) {
+            protocol.push_str(mark);
+        }
+    }
+    if plan
+        .nodes
+        .iter()
+        .any(|node| exact_core_link::reader::reports_all(plan, &node))
+    {
+        protocol.push_str("-automatic");
     }
     protocol
 }
@@ -332,11 +381,16 @@ pub fn module_commands(app: &App, plan: &Plan) -> bool {
 #[cfg(feature = "providers")]
 pub(super) fn window_commands(plan: &Plan) -> bool {
     let mut sources = plan.sources.iter().map(|s| plan.str(s.name));
-    !commands(plan).open_window
-        && (interactions(plan, false).collection_commands
-            || exact_core_plan::native_tables::plan_uses_transfers(plan)
-            || opens_browser(plan)
-            || sources.any(|name| matches!(name, "exactPage" | "exactViewport" | "exactGeometry")))
+    opens_windows(plan)
+        || interactions(plan, false).collection_commands
+        || exact_core_plan::native_tables::plan_uses_transfers(plan)
+        || opens_browser(plan)
+        || sources.any(|name| matches!(name, "exactPage" | "exactViewport" | "exactGeometry"))
+}
+
+/// Whether an action opens another window.
+pub fn opens_windows(plan: &Plan) -> bool {
+    commands(plan).open_window
 }
 
 /// Whether an element answers a secondary click. Only some presenters link the code for it.
@@ -348,6 +402,23 @@ pub fn context_menus(plan: &Plan) -> bool {
             b.kind == exact_plan::BindingKind::Prop
                 && b.id == exact_schema::PropId::ContextPopover as u16
         })
+}
+
+/// Whether an app needs a presenter with the `context-menus` feature, which also shows panels.
+pub fn context_presenter(plan: &Plan) -> bool {
+    context_menus(plan) || super::panels(plan) || popover_actions(plan)
+}
+
+/// Whether an app needs a presenter with the `popover-commands` feature. A build without it
+/// refuses the commands and `toggle` by its links.
+pub fn popover_actions(plan: &Plan) -> bool {
+    #[cfg(feature = "popover-commands")]
+    return super::popovers::used(plan);
+    #[cfg(not(feature = "popover-commands"))]
+    {
+        let _ = plan;
+        false
+    }
 }
 
 /// Whether this build admits menus in a window that shows a collection.
@@ -362,9 +433,9 @@ pub(super) fn needs_commands(plan: &Plan, needs: &Interactions) -> bool {
     needs.collection_commands || needs.other_commands || opens_browser(plan)
 }
 
-/// Whether an app has a menu that no button of the page opens.
+/// Whether an app has a panel, or a menu that no button of the page opens.
 pub(super) fn pointed_menus(plan: &Plan) -> bool {
-    context_menus(plan) || (cfg!(feature = "tray") && super::status_item(plan))
+    context_presenter(plan) || (cfg!(feature = "tray") && super::status_item(plan))
 }
 
 /// Whether a button opens or closes a menu.
@@ -538,6 +609,16 @@ impl Provider {
         }
     }
 
+    /// Whether the presenter keeps the client of `dataActor` for its window.
+    #[cfg(feature = "data-actor")]
+    pub fn keeps_client(self) -> bool {
+        #[cfg(feature = "providers")]
+        if self == Self::Providers {
+            return true;
+        }
+        matches!(self, Self::ScriptActor | Self::OriginScriptActor)
+    }
+
     /// Whether the presenter links an outbound HTTP client for app code or `app.ts`.
     #[cfg(any(feature = "script", feature = "app-code"))]
     pub fn app_http(self) -> bool {
@@ -548,7 +629,7 @@ impl Provider {
             | Self::MotionWindow(MotionWindow::ScriptHttp)
             | Self::DataTransfer(DataWindow::ScriptHttp) => true,
             #[cfg(feature = "data-actor")]
-            Self::ScriptActor => true,
+            Self::ScriptActor | Self::OriginScriptActor => true,
             #[cfg(feature = "app-code")]
             Self::AppCodeHttp => true,
             #[cfg(all(feature = "script", feature = "app-code"))]
@@ -608,12 +689,12 @@ impl Provider {
             Self::ScriptHttp => Self::Script,
             #[cfg(feature = "data-actor")]
             Self::ScriptActor => Self::Script,
+            #[cfg(feature = "data-actor")]
+            Self::OriginScriptActor => Self::Origin,
             #[cfg(feature = "app-code")]
             Self::AppCodeHttp => Self::AppCode,
             #[cfg(all(feature = "script", feature = "app-code"))]
             Self::ScriptAppCodeHttp => Self::ScriptAppCode,
-            #[cfg(feature = "picture-cache")]
-            Self::CachedReads => Self::Reads,
             Self::Transfer => Self::Commands,
             Self::DataTransfer(window) => window.identity().0.presenter(false).base(),
             Self::MotionWindow(window) => window.identity().0.base(),
@@ -638,6 +719,14 @@ impl Provider {
         }
     }
 
+    /// Whether the window signs its person in.
+    pub(super) fn signs_in(self) -> bool {
+        #[cfg(feature = "account")]
+        return self.base() == Self::Account;
+        #[cfg(not(feature = "account"))]
+        false
+    }
+
     pub fn collection(self) -> bool {
         match self.base() {
             Self::Origin => true,
@@ -645,6 +734,13 @@ impl Provider {
             Self::Account => true,
             _ => false,
         }
+    }
+
+    /// Whether the window makes the app's declared requests itself, and so can keep their pictures.
+    #[cfg(feature = "picture-cache")]
+    pub(super) fn requests(self) -> bool {
+        use Provider::*;
+        self.query_window() || matches!(self.base(), Reads | Sends | ReadsCommands | SendsCommands)
     }
 
     pub fn data_commands(self) -> bool {
@@ -785,17 +881,19 @@ impl Provider {
             Self::OriginScriptHttp => "origin-script-http-v1",
             Self::OriginCommands => "origin-commands-v8",
             #[cfg(feature = "account")]
-            Self::Account => "account-v2",
+            Self::Account => "account-v3",
             #[cfg(all(feature = "account", feature = "script"))]
-            Self::AccountScript => "account-script-v3",
+            Self::AccountScript => "account-script-v4",
             #[cfg(feature = "account")]
-            Self::AccountCommands => "account-commands-v8",
+            Self::AccountCommands => "account-commands-v9",
             #[cfg(feature = "script")]
             Self::Script => "script-v7",
             #[cfg(feature = "script")]
             Self::ScriptHttp => "script-http-v1",
             #[cfg(feature = "data-actor")]
             Self::ScriptActor => "script-actor-v1",
+            #[cfg(feature = "data-actor")]
+            Self::OriginScriptActor => "origin-script-actor-v1",
             #[cfg(feature = "app-code")]
             Self::AppCode => "app-code-v1",
             #[cfg(feature = "app-code")]
@@ -813,8 +911,6 @@ impl Provider {
             Self::Plain => "plain-v2",
             Self::Commands => "commands-v8",
             Self::Local => "local-v1",
-            #[cfg(feature = "picture-cache")]
-            Self::CachedReads => "picture-cache-v1",
             Self::Reads => "reads-v1",
             Self::Sends => "sends-v1",
             Self::LocalCommands => "local-commands-v5",
@@ -873,6 +969,8 @@ impl Provider {
             Self::ScriptHttp => "exact-linux-script-http",
             #[cfg(feature = "data-actor")]
             Self::ScriptActor => "exact-linux-script-actor",
+            #[cfg(feature = "data-actor")]
+            Self::OriginScriptActor => "exact-linux-origin-script-actor",
             #[cfg(feature = "app-code")]
             Self::AppCode => "exact-linux-app-code",
             #[cfg(feature = "app-code")]
@@ -890,8 +988,6 @@ impl Provider {
             Self::Plain => "exact-linux-desktop",
             Self::Commands => "exact-linux-commands",
             Self::Local => "exact-linux-local",
-            #[cfg(feature = "picture-cache")]
-            Self::CachedReads => "exact-linux-picture-cache",
             Self::Reads => "exact-linux-reads",
             Self::Sends => "exact-linux-sends",
             Self::LocalCommands => "exact-linux-local-commands",
@@ -943,16 +1039,16 @@ impl App {
             Some(Payload::Queries(_)) => return live::provider(self, plan),
             #[cfg(feature = "script")]
             Some(Payload::Script(module)) => {
+                #[cfg(feature = "data-actor")]
+                if !self.data_actor.is_empty() {
+                    return Provider::ScriptActor;
+                }
                 #[cfg(feature = "app-code")]
                 if let Some(code) = &self.app_code {
                     return match code.http || super::script::sends(module) {
                         true => Provider::ScriptAppCodeHttp,
                         false => Provider::ScriptAppCode,
                     };
-                }
-                #[cfg(feature = "data-actor")]
-                if !self.data_actor.is_empty() {
-                    return Provider::ScriptActor;
                 }
                 let motion = interactions(plan, false).motion;
                 let window = match super::script::sends(module) {
@@ -968,10 +1064,14 @@ impl App {
             }
             #[cfg(feature = "script")]
             Some(Payload::DeviceScript(_, module)) => {
+                #[cfg(feature = "data-actor")]
+                if !self.data_actor.is_empty() {
+                    return Provider::OriginScriptActor;
+                }
                 return match super::script::sends(module) {
                     true => Provider::OriginScriptHttp,
                     false => Provider::OriginScript,
-                }
+                };
             }
             Some(Payload::Device(_)) if super::motion::used(plan) => {
                 return MotionWindow::Origin.presenter(true)
@@ -1045,12 +1145,7 @@ impl App {
         {
             select(Provider::Sends, DataWindow::Sends)
         } else {
-            let reads = select(Provider::Reads, DataWindow::Reads);
-            #[cfg(feature = "picture-cache")]
-            if self.images.cache.is_some() && reads == Provider::Reads {
-                return Provider::CachedReads;
-            }
-            reads
+            select(Provider::Reads, DataWindow::Reads)
         }
     }
 }

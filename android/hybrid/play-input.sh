@@ -44,6 +44,13 @@ fi
 if [ -f "$nv_stage/src/resources.zip" ]; then
     cp "$nv_stage/src/resources.zip" "$nv_stage/src/resource-ids.txt" "$play_input/"
 fi
+if [ -f "$stage/kotlin-aars/resources.zip" ]; then
+    cp "$stage/kotlin-aars/resources.zip" "$play_input/kotlin-resources.zip"
+    # These IDs include those of the modules' resources.
+    cp "$stage/kotlin-aars/resource-ids.txt" "$play_input/"
+elif [ ! -f "$nv_stage/src/resources.zip" ] && [ -n "${EXACT_ANDROID_ICON:-}" ]; then
+    "$build_tools/aapt2" compile --dir "$icon_res" -o "$play_input/banner.zip"
+fi
 if [ -f "$nv_stage/src/sounds.zip" ]; then cp "$nv_stage/src/sounds.zip" "$play_input/"; fi
 if [ -f "$stage/widgets.zip" ]; then cp "$stage/widgets.zip" "$play_input/"; fi
 host_tool exact-android-tool check-hybrid-entries --play-input "$play_input"

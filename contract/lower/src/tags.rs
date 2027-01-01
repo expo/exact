@@ -551,6 +551,7 @@ pub fn attr(name: &str) -> Option<AttrTarget> {
         "message" => Handler("message"),
         "contextmenu" => Handler("contextmenu"),
         "dblclick" => Handler("dblclick"),
+        "pointerdowncapture" => Handler("pointerdowncapture"),
         "pointerdown" => Handler("pointerdown"), // LLP 1005 §Events, DOM's own
         "pointerup" => Handler("pointerup"),
         "pointercancel" => Handler("pointercancel"),
@@ -718,6 +719,7 @@ pub fn attr(name: &str) -> Option<AttrTarget> {
         "progressiveBlurRadius" => Prop(ProgressiveBlurRadius),
         // The order a trigger's menu shows its rows in (LLP 1115 §2).
         "menuOrder" => Prop(MenuOrder),
+        "-exact-glass-union" => Prop(GlassUnion),
         "buttonStyle" => Prop(ButtonStyle),
         "-exact-sizing-titles" => Prop(TextReservation),
         "listStyle" => Prop(ListStyle),
@@ -792,6 +794,7 @@ pub fn attr(name: &str) -> Option<AttrTarget> {
         // The status bar's text over this node's screen, from state (LLP 1105).
         "-exact-defer-system-gestures" => Prop(DeferredGestureEdges),
         "status-bar-style" => Prop(StatusBarStyle),
+        "-exact-navigation-bar-style" => Prop(NavigationBarStyle),
         "status-bar-animation" => Prop(StatusBarAnimation),
         // The status bar and the home indicator give way to this node's screen.
         "system-bars-hidden" => Prop(SystemBarsHidden),

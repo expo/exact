@@ -206,11 +206,23 @@ pub(super) fn check(jdk: &tools::Jdk, full_classes: &Path, stub_classes: &Path) 
         assert_eq!(activity.contains("OpenUrlKt.drainActions:"), selected);
         assert!(!activity.contains("OpenUrlStubKt."));
         assert_eq!(
-            activity.contains("extends exact.android.images.SourcePictureActivity"),
+            activity.contains("extends exact.android.IconActivity"),
             selected
         );
+        if selected {
+            let icon = run_checked(
+                jdk.command("javap")
+                    .arg("-p")
+                    .arg(host.join("IconActivity.class")),
+                "javap of the launcher activity base",
+            );
+            assert!(icon.contains("extends exact.android.images.SourcePictureActivity"));
+        }
+        assert_eq!(host.join("IconActivity.class").exists(), selected);
         assert_eq!(host.join("images/SourcePictures.class").exists(), selected);
         assert_eq!(activity.contains("SourcePictures"), selected);
+        assert!(!activity.contains("IconBackStubKt."));
+        assert_eq!(activity.contains("syncIconBack"), selected);
         assert!(!activity.contains("SourcePicturesStubKt."));
         assert!(!activity.contains("VideoPictureStubKt."));
         assert_eq!(activity.contains("Method bindAudio"), selected);

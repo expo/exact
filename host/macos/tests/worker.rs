@@ -224,40 +224,6 @@ fn worker_windows_only_buffer_opening_keys_when_the_plan_can_use_them() {
 }
 
 #[test]
-fn only_possible_toolbars_and_grids_link_group_keys() {
-    let config = MacosAppConfig::defaults_for("Groups");
-    for (attr, linked) in [
-        ("", false),
-        (r#"role="group""#, false),
-        (r#"role=(first ? "group" : "list")"#, false),
-        (r#"role="toolbar""#, true),
-        (r#"role="grid""#, true),
-        (r#"role=(first ? "group" : "grid")"#, true),
-        (r#"role=(first ? "toolbar" : "group")"#, true),
-    ] {
-        let plan = contract::compile(&format!(
-            "component App:\n  state first = true\n  view:\n    column {attr}:\n      button \"Go\"\n"
-        ))
-        .unwrap();
-        let selected = select_for_plan(&plan, &config, true);
-        let (header, swift) = emit_links(&selected);
-        assert_eq!(header.contains("ExactFocusCell"), linked, "{attr}");
-        assert_eq!(
-            header.contains("exact_apple_recovery_order"),
-            linked,
-            "{attr}"
-        );
-        assert_eq!(selected.archive_plan.mac_key_groups, linked, "{attr}");
-        assert_eq!(
-            swift.contains(include_str!("../swift/GroupKeys.swift").trim()),
-            linked,
-            "{attr}"
-        );
-        assert_eq!(swift.contains("struct Held {}"), !linked, "{attr}");
-    }
-}
-
-#[test]
 fn tab_ranks_link_only_for_plans_with_a_tab_index() {
     let config = MacosAppConfig::defaults_for("Order");
     for (attr, ranked) in [
@@ -1282,12 +1248,12 @@ fn worker_opens_only_a_literal_cover_root_before_the_first_frame() {
 }
 
 #[test]
-fn only_controlled_content_and_named_font_editors_link_mac_growth() {
+fn plain_editors_and_growing_markdown_link_line_layout() {
     let config = MacosAppConfig::defaults_for("Compose");
     for (style, growing) in [
-        ("", false),
-        (r#"field-sizing="fixed""#, false),
-        (r#"resize="none""#, false),
+        ("", true),
+        (r#"field-sizing="fixed""#, true),
+        (r#"resize="none""#, true),
         (r#"markup="markdown""#, false),
         (r#"font-family="Georgia, serif""#, true),
         (r#"field-sizing="content""#, true),
@@ -1316,7 +1282,7 @@ fn only_controlled_content_and_named_font_editors_link_mac_growth() {
         .unwrap_or_else(|error| panic!("{style}: {error}"));
         assert_eq!(swift.contains("applyGrowingEditor("), growing);
         assert_eq!(swift.contains("class MacGrowingArea:"), growing);
-        // Markdown reads the editor's alignment. Only growth sets the default line metrics.
+        // Markdown reads the editor’s alignment even when its height is fixed.
         assert_eq!(
             swift.contains("defaultParagraphStyle = "),
             growing,

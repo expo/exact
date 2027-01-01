@@ -9,6 +9,7 @@ use super::{
 use crate::ast::vnext::{EnumMatchArm, MatchPattern, OutcomeSubject, ViewMatchArm};
 use crate::normalize_vnext::sizing;
 use crate::scope::local_ids;
+use crate::Nodes;
 use crate::{Attr, Expr, File, Node, Span, SyntaxError};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
@@ -36,6 +37,13 @@ pub(super) fn root_defaults(
     let replace = |e: &mut Expr| *e = super::subst_values(e, &defaults);
     for b in root.states.iter_mut().chain(&mut root.derives) {
         replace(&mut b.expr);
+    }
+    for owner in root
+        .mutations
+        .iter_mut()
+        .filter_map(|m| m.keep.as_mut()?.owner.as_mut())
+    {
+        replace(owner);
     }
     for action in &mut root.actions {
         let mut subst = Subst::values(&defaults, ctx.records).into_calls(&defaults);
@@ -325,8 +333,8 @@ fn panel_arm(tag: u32, then: Vec<Node>, span: Span) -> Vec<Node> {
     vec![Node::When {
         tag,
         cond: Expr::Bool(true, span),
-        then,
-        otherwise: Vec::new(),
+        then: then.into(),
+        otherwise: Nodes::new(),
         span,
     }]
 }
@@ -356,7 +364,8 @@ fn push_element(
                     children: std::mem::take(body),
                     span,
                     instance: ctx.instance,
-                }];
+                }]
+                .into();
             }
         }
     }
@@ -372,7 +381,7 @@ fn push_element(
         tag: tag.to_owned(),
         positional,
         attrs: made.attrs,
-        children,
+        children: children.into(),
         span,
         instance: ctx.instance,
     });
@@ -405,6 +414,13 @@ pub(super) fn inline_fill(
     if ctx.overdrawn(fill.instance, nodes) {
         return;
     }
+    if let Some(draws) = &fill.draws {
+        let drawn = draws.borrow().get(&slot_name.map(str::to_owned)).cloned();
+        if drawn.is_some_and(|drawn| ctx.repeat(&drawn, out)) {
+            return;
+        }
+        ctx.begin_draw();
+    }
     let hidden = ctx.provides.split_off(fill.provider_depth);
     if slot_name.is_none() {
         ctx.provides.extend_from_slice(&fill.exposes);
@@ -429,6 +445,13 @@ pub(super) fn inline_fill(
     ctx.fill = outer_fill;
     ctx.instance = outer_instance;
     ctx.path = outer_path;
+    if let Some(draws) = &fill.draws {
+        if let Some(drawn) = ctx.end_draw(&body) {
+            draws
+                .borrow_mut()
+                .insert(slot_name.map(str::to_owned), drawn);
+        }
+    }
     out.extend(body);
 }
 
@@ -500,7 +523,7 @@ pub(super) fn inline_compiled_use(
         let copy = Node::Use {
             name: name.to_owned(),
             args: written.to_vec(),
-            children: Vec::new(),
+            children: Nodes::new(),
             span,
         };
         ctx.copied = true;
@@ -509,7 +532,7 @@ pub(super) fn inline_compiled_use(
     out.push(Node::Use {
         name: name.to_owned(),
         args,
-        children,
+        children: children.into(),
         span,
     });
 }
@@ -534,7 +557,7 @@ pub(super) fn inline_let(
     out.push(Node::Let {
         name: name.to_owned(),
         value,
-        body,
+        body: body.into(),
         span,
     });
 }
@@ -558,7 +581,11 @@ pub(super) fn inline_with_style(
         })
         .collect();
     let body = inline_nodes(body, subst, ctx);
-    out.push(Node::WithStyle { attrs, body, span });
+    out.push(Node::WithStyle {
+        attrs,
+        body: body.into(),
+        span,
+    });
 }
 
 #[inline(never)]
@@ -591,7 +618,7 @@ pub(super) fn inline_section(
         name: name.to_owned(),
         attrs,
         when,
-        body,
+        body: body.into(),
         span,
     });
 }
@@ -638,7 +665,7 @@ pub(super) fn inline_match_arms(
             ctx.binders.truncate(depth);
             ViewMatchArm {
                 pattern: arm.pattern.clone(),
-                body,
+                body: body.into(),
                 span: arm.span,
             }
         })
@@ -764,7 +791,7 @@ pub(super) fn rename_match_arms(
                 };
                 ViewMatchArm {
                     pattern,
-                    body: rename_nodes(&arm.body, &inner, n, discarded_slots),
+                    body: rename_nodes(&arm.body, &inner, n, discarded_slots).into(),
                     span: arm.span,
                 }
             })
@@ -790,7 +817,7 @@ pub(super) fn rename_let(
     Node::Let {
         name: fresh,
         value: renamed_locals(value, map),
-        body: rename_nodes(body, &inner, n, discarded_slots),
+        body: rename_nodes(body, &inner, n, discarded_slots).into(),
         span,
     }
 }
@@ -814,7 +841,7 @@ pub(super) fn rename_with_style(
                 written: a.written,
             })
             .collect(),
-        body: rename_nodes(body, map, n, discarded_slots),
+        body: rename_nodes(body, map, n, discarded_slots).into(),
         span,
     }
 }
@@ -843,7 +870,7 @@ pub(super) fn rename_section(
             })
             .collect(),
         when: when.map(|w| renamed_locals(w, map)),
-        body: rename_nodes(body, map, n, discarded_slots),
+        body: rename_nodes(body, map, n, discarded_slots).into(),
         span,
     }
 }

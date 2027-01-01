@@ -45,8 +45,8 @@ typedef struct {
     int32_t (*turn)(void *app, const exact_batch *events, exact_batch *work);
     void (*release)(void *app);
     void (*close)(void *app);
-    /* Called once, from any thread, also after close, for each nonzero work view handle.
-     * Null when the library only gives handle 0. */
+    /* Called from any thread, also after close, once for each work view with a nonzero handle:
+     * twice for a handle that two views carry. Null when the library only gives handle 0. */
     void (*drop_view)(uint64_t handle);
 } exact_library;
 
@@ -125,7 +125,7 @@ enum {
     EXACT_CALL = 2, /* call, source, arguments, places of its views */
     EXACT_DROPPED = 3, /* call. Nobody waits for it any more */
     EXACT_REPLY = 4, /* request, status, headers (list of [name, value]), place of the body */
-    EXACT_REPLY_FAILED = 5, /* request, reason */
+    EXACT_REPLY_FAILED = 5, /* request, reason, EXACT_NET_ERR_* kind */
     EXACT_KEPT = 6, /* handle, whether Exact keeps it */
     EXACT_CLOCK = 20, /* wall_secs, wall_nanos, mono_secs, mono_nanos, list of 8 random u32 words for this turn */
     EXACT_TIMER_FIRED = 21, /* timer id whose deadline arrived */
@@ -320,7 +320,8 @@ enum {
     EXACT_NET_ERR_CANCELLED = 6, /* cancelled by the author, call drop, or library close */
     EXACT_NET_ERR_HTTP_STATUS = 7, /* HTTP status refusal (e.g. WebSocket handshake 401/503 or non-2xx background transfer) */
     EXACT_NET_ERR_INVALID_INPUT = 8, /* malformed URL, forbidden header, invalid close code/reason, or invalid file range */
-    EXACT_NET_ERR_PROTOCOL = 9 /* malformed HTTP/WebSocket framing, invalid UTF-8 from peer, or redirect/size limit */
+    EXACT_NET_ERR_PROTOCOL = 9, /* malformed HTTP/WebSocket framing, invalid UTF-8 from peer, or redirect/size limit */
+    EXACT_NET_ERR_UNSENT = 10 /* proof that no server has the request, or that the only one refused it with 401 */
 };
 
 enum {

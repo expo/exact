@@ -22,6 +22,8 @@ impl Colour {
     fn of(ink: StyleValue) -> Option<Self> {
         Some(match ink {
             StyleValue::Color(c) => Self::Pair([c; 2]),
+            #[cfg(any(not(exact_core_product), exact_platform_paint))]
+            StyleValue::PlatformColor(_, pair) => Self::Pair(pair),
             StyleValue::ColorPair(pair) => Self::Pair(pair),
             StyleValue::ColorRole(role) => Self::Role(role),
             _ => return None,
@@ -125,7 +127,8 @@ fn outline(plan: &Plan, row: &exact_plan::LooksRow) -> Option<Outline> {
                     text if text.eq_ignore_ascii_case("currentcolor") => {
                         Some(Some(Colour::Current))
                     }
-                    text => crate::backdrops::backdrop_color(plan, text)
+                    text => crate::backdrops::colour(plan, text)
+                        .and_then(crate::colour_text)
                         .map(Colour::Pair)
                         .map(Some),
                 }
@@ -387,6 +390,8 @@ impl Look {
             _ => return,
         };
         let colour = match op.value {
+            #[cfg(any(not(exact_core_product), exact_platform_paint))]
+            PaintValue::Platform(_, pair) => Some(Colour::Pair(pair)),
             PaintValue::Pair(pair) | PaintValue::Accent(pair) => Some(Colour::Pair(pair)),
             PaintValue::Role(role) => Some(Colour::Role(role)),
             PaintValue::Current => Some(Colour::Current),

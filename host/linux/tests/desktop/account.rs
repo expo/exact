@@ -315,6 +315,11 @@ fn seeded_collection_field_handlers_require_a_matching_presenter() {
         origin::decode(&encode(&app, &plan).unwrap()).unwrap();
         assert!(origin::decode(&encode(&app, &plain).unwrap()).is_err());
     }
+    // Only a presenter with `gtk-refresh` decodes it.
+    let refreshes = compile("column gap=8:", "scroll height=400 gap=8 refresh=done:");
+    assert!(origin::field_actions(
+        origin::plan(&refreshes).unwrap().plan()
+    ));
     let misplaced = compile("column gap=8:", "column gap=8 focus=done:");
     assert!(origin::describe(dir, misplaced, true).is_err());
     for menu in [
@@ -482,7 +487,7 @@ fn seeded_collection_markdown_picks_an_editor_before_the_first_visit() {
             Provider::OriginCommands,
             "/origin-commands-v8",
         ),
-        ("release", Provider::AccountCommands, "/account-commands-v8"),
+        ("release", Provider::AccountCommands, "/account-commands-v9"),
     ] {
         let root = Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../../apps/notes")

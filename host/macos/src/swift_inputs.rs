@@ -81,6 +81,7 @@ pub(super) fn host_sources(s: &SelectedPlan, work: &Path, calls: bool) -> Vec<Pa
         (s.tier2, "GlyphText"),
         (s.uniform, "Uniform"),
         (s.uniform, "DrawnTexts"),
+        (s.uniform && s.archive_plan.images, "DrawnImages"),
         (s.uniform && s.paragraph_links, "DrawnParagraph"),
         (s.character_ranges, "CharacterRange"),
         (s.definitions, "Definitions"),
@@ -175,6 +176,11 @@ pub(super) fn host_sources(s: &SelectedPlan, work: &Path, calls: bool) -> Vec<Pa
         (s.vector_dashes, "apple/vectors/swift/VectorDashes.swift"),
         (s.vector_loops, "apple/vectors/swift/VectorLoops.swift"),
         (s.transport, "apple/transport/Carrier.swift"),
+        (
+            s.transport
+                || (s.archive_plan.app_http && s.archive_plan.app_code && s.account.is_none()),
+            "apple/transport/RequestProof.swift",
+        ),
         (s.live_reads, "apple/transport/ReplyProtocol.swift"),
         (live(s.transport), "apple/transport/CarrierProtocol.swift"),
         (
@@ -198,13 +204,14 @@ pub(super) fn host_sources(s: &SelectedPlan, work: &Path, calls: bool) -> Vec<Pa
     let ibex_http =
         s.archive_plan.app_http && (s.archive_plan.ibex_carrier || !s.archive_plan.app_code);
     let library_http = s.archive_plan.app_http && s.archive_plan.app_code;
+    let library_transfers = library_http && s.archive_plan.app_services.transfers;
     let library_sockets = s.archive_plan.app_code && s.archive_plan.app_services.sockets;
     let library_services = s.archive_plan.app_code && s.archive_plan.app_services.any();
     let library_streams = s.archive_plan.app_code && s.archive_plan.app_services.streams;
     for (enabled, name) in [
         (ibex_http, "HttpSender"),
         (library_http, "LibraryHttp"),
-        (library_http, "LibraryHttpTransfers"),
+        (library_transfers, "LibraryHttpTransfers"),
         (library_sockets, "LibrarySockets"),
         (library_services, "LibraryServices"),
         (library_streams, "StreamFramePacer"),

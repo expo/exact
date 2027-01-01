@@ -1,5 +1,5 @@
 import {expect, test} from 'bun:test';
-import {mkdtempSync, readFileSync, rmSync, writeFileSync} from 'node:fs';
+import {mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {suiteBrowser} from '../../tools/browser/launch.mjs';
@@ -113,7 +113,7 @@ for(const markdown of [false,true])test('atom faces preserve the source selectio
         const copy=new ClipboardEvent('copy',{cancelable:true,clipboardData:new DataTransfer()});
         n.dispatchEvent(copy);
         return copy.clipboardData.getData('text/plain');
-      })).toBe('@ada');
+      })).toBe('Ada');
       await field.press('Backspace');
       expect(await field.evaluate(n=>n.value)).toBe(text.replace('@ada',''));
       await field.press('ControlOrMeta+z');
@@ -502,18 +502,23 @@ ${saveDraft}
   }
 },{routes}),15000);
 
-const look=(source,{label='',title='',color='',backgroundColor='',ariaLabel=''}={})=>
-  `AtomFace(source="${source}", label="${label}", icon="", title="${title}", color="${color}", backgroundColor="${backgroundColor}", direction="", ariaLabel="${ariaLabel}")`;
+const look=(source,{icon='',label='',title='',color='',backgroundColor='',ariaLabel=''}={})=>
+  `AtomFace(source="${source}", label="${label}", icon="${icon}", title="${title}", color="${color}", backgroundColor="${backgroundColor}", direction="", ariaLabel="${ariaLabel}")`;
 const ATOMS='atom person link="ref:"\natom page link="page:" role="link"\natom mention prefix="@" role="none"\n';
 const PRESSED=`  state open = ""
   action show(e: AtomEvent):
     open = [e.kind, e.source, e.href, e.start.toString(), e.end.toString(), e.shiftKey.toString()].join("|")
 `;
 
-async function textPage(source,run,{app={},dev=false,head='',path='',touch=false}={}){
+async function textPage(source,run,{app={},dev=false,head='',path='',touch=false,engine='chromium',art}={}){
   const dir=mkdtempSync(join(tmpdir(),'exact-atom-text-')),out=join(dir,'site');
   let browser,server;
   try{
+    if(art){
+      mkdirSync(join(dir,'assets'));
+      for(const name of ['face.svg','badge.svg'])
+        writeFileSync(join(dir,'assets',name),'<svg xmlns="http://www.w3.org/2000/svg" width="12" height="12"><circle cx="6" cy="6" r="5" fill="red"/></svg>');
+    }
     writeFileSync(join(dir,'app.json'),JSON.stringify({name:'Chat',app:{name:'Chat',id:'dev.exact.chat'},...app}));
     writeFileSync(join(dir,'app.contract'),`${head}${ATOMS}component Chat:\n${PRESSED}${source}`);
     const built=Bun.spawnSync([cli,'--static-web','build',dir,'--out',out,'--json',...dev?['--dev']:[]]);
@@ -521,24 +526,75 @@ async function textPage(source,run,{app={},dev=false,head='',path='',touch=false
     writeFileSync(out+'.json',built.stdout);
     const serve=staticPublication(out);
     server=Bun.serve({hostname:'127.0.0.1',port:0,fetch:async req=>{
+      if(art&&new URL(req.url).pathname.startsWith('/assets/')){
+        await art.promise;
+        return new Response(Bun.file(join(out,decodeURIComponent(new URL(req.url).pathname))));
+      }
       const {found}=await serve(new URL(req.url).pathname);
       return found?new Response(found.body,{headers:{'Content-Type':'text/html; charset=utf-8','Content-Security-Policy':found.policy}}):
         new Response(null,{status:404});
     }});
-    browser=await suiteBrowser();
+    browser=await suiteBrowser(engine);
     const page=await browser.newPage({hasTouch:touch}),errors=[];
     page.setDefaultTimeout(4000);
     page.on('pageerror',error=>errors.push(error.message));
     page.on('console',said=>{if(said.type()==='warning')errors.push(said.text())});
-    await page.goto(server.url.href+path);
+    await page.goto(server.url.href+path,{waitUntil:art?'domcontentloaded':'load'});
     await run(page,async text=>page.getByTestId('open').filter({hasText:text}).waitFor());
     expect(errors).toEqual([]);
   }finally{
+    art?.resolve();
     server?.stop(true);
     await browser?.close();
     rmSync(dir,{recursive:true,force:true});
   }
 }
+
+const prefixCases=JSON.parse(readFileSync(join(import.meta.dir,'../../engine/core-engine/tests/fixtures/prefix-atoms.json'),'utf8'));
+for(const icon of ['','symbol:person'])test('prefix atoms in published and live text, icon='+icon,()=>textPage(`
+  state loaded = false
+  action load:
+    loaded = true
+  view:
+    column:
+      button "Load" press=load
+${['fixed','live'].flatMap(mode=>prefixCases.map(([source],i)=>{
+  const literal=JSON.stringify(source);
+  const text=mode==='fixed'?literal:`(loaded ? ${literal} : "")`;
+  return `      text ${text} markup="markdown" atoms="mention" atomFaces=[${look('@ada',{label:'Ada',icon})}] testId="${mode}${i}"`;
+})).join('\n')}
+`,async page=>{
+  const html=await (await page.request.get(page.url())).text();
+  await page.getByRole('button',{name:'Load'}).click();
+  await page.getByTestId(/^live/).locator('[data-exact-atom]').first().waitFor();
+  const lines=await page.evaluate(html=>{
+    const read=(root,mode)=>Array.from(root.querySelectorAll(`[data-testid^="${mode}"]`),line=>[
+      line.textContent,Array.from(line.querySelectorAll('[data-exact-atom="mention"]'),pill=>[pill.textContent,pill.dataset.exactIcon??'']),
+    ]);
+    return [read(new DOMParser().parseFromString(html,'text/html'),'fixed'),read(document,'live')];
+  },html);
+  const expected=prefixCases.map(([,shown])=>[shown,[['Ada',icon]]]);
+  expect(lines).toEqual([expected,expected]);
+},{app:{web_live_markdown:true}}),15000);
+
+for(const markdown of [false,true])test('a full-width mark ends a token while a person types in a field, markdown='+markdown,()=>textPage(`
+  state said = "请找 @cy，谢谢"
+  view:
+    textarea bind=said${markdown?' markup="markdown"':''} atoms="mention" atomFaces=[${look('@cy',{label:'Cy'})}] aria-label="To"
+`,async page=>{
+  const field=page.getByLabel('To'),pill=field.locator('[data-exact-atom]');
+  const read=()=>field.evaluate(n=>[n.value,n.selectionStart,n.textContent]);
+  await pill.waitFor();
+  await field.focus();
+  await field.evaluate(n=>n.setSelectionRange(6,6));
+  // A letter typed after the token makes another word.
+  await page.keyboard.insertText('n');
+  await pill.waitFor({state:'detached'});
+  expect(await read()).toEqual(['请找 @cyn，谢谢',7,'请找 @cyn，谢谢']);
+  await page.keyboard.press('Backspace');
+  await pill.waitFor();
+  expect(await read()).toEqual(['请找 @cy，谢谢',6,'请找 Cy，谢谢']);
+}),15000);
 
 // Labels in text that is known at build time and in text that changes in the page. A page with an
 // editor uses another reader module.
@@ -719,7 +775,7 @@ test('a keyed transcript follows its faces and leaves out what a face cannot say
   state said = ["Hi [Ann](ref:1) and @cy now", "Nobody"]
   state faces: AtomFace[] = []
   action name:
-    faces = [${look('[Ann](ref:1)',{label:'Ann Lee',title:'Colleague',color:'red;position:fixed'})}, ${look('@cy',{label:'Cy'})}]
+    faces = [${look('[Ann](ref:1)',{label:'Ann Lee',title:'Colleague',icon:'symbol:person',color:'red;position:fixed'})}, ${look('@cy',{label:'Cy'})}]
   action clear:
     faces = []
   action more:
@@ -739,6 +795,8 @@ test('a keyed transcript follows its faces and leaves out what a face cannot say
   await page.getByText('Name').click();
   await first.getByText('Ann Lee').waitFor();
   expect(await first.textContent()).toBe('Hi Ann Lee and Cy now');
+  const named=first.getByRole('button',{name:'Ann Lee',exact:true});
+  expect(await named.evaluate(n=>getComputedStyle(n,'::before').maskImage)).toContain('svg');
   expect(await pills.first().evaluate(n=>[n.title,getComputedStyle(n).position])).toEqual(['Colleague','static']);
   await page.getByText('Clear').click();
   await first.getByText('Ann',{exact:true}).waitFor();
@@ -791,3 +849,165 @@ test('a click on a label has a place in the source only at its ends',()=>textPag
   await page.getByTestId('places').filter({hasText:'14'}).waitFor();
   expect(await page.getByTestId('places').textContent()).toBe('3 14 ');
 },{app:{web_live_markdown:true,data:['markdown-source-selection']}}),15000);
+
+for(const engine of ['chromium','firefox','webkit'])test('copy, cut and drag pills in '+engine,()=>textPage(`
+  state draft = "🐾 hi @ada and [Sam](ref:1) there"
+  state other = " now"
+  state faces = [${look('@ada',{label:'A & B',ariaLabel:'Team'})}]
+  view:
+    column:
+      textarea bind=draft markup="markdown" atoms="mention person" atomFaces=faces aria-label="Draft"
+      textarea bind=other markup="markdown" atoms="mention person" atomFaces=faces aria-label="Second"
+`,async page=>{
+  const field=page.getByLabel('Draft'),second=page.getByLabel('Second');
+  await field.locator('[data-exact-atom]').first().waitFor();
+  const original=await field.evaluate(n=>n.value),source='@ada and [Sam](ref:1)';
+  for(const type of ['copy','dragstart','cut']){
+    const result=await field.evaluate((n,[type,source])=>{
+      const start=n.value.indexOf(source);
+      n.focus();n.setSelectionRange(start,start+source.length);
+      const event=type==='dragstart'?new DragEvent(type,{dataTransfer:new DataTransfer()}):
+        new ClipboardEvent(type,{clipboardData:new DataTransfer(),cancelable:true});
+      n.dispatchEvent(event);
+      const dataTransfer=window.transfer=event.clipboardData??event.dataTransfer;
+      const html=new DOMParser().parseFromString(dataTransfer.getData('text/html'),'text/html');
+      return [dataTransfer.getData('text/plain'),html.body.textContent,n.value];
+    },[type,source]);
+    expect(result).toEqual(['A & B and Sam','A & B and Sam',type==='cut'?'🐾 hi  there':original]);
+    if(type==='cut'){
+      await field.press('ControlOrMeta+z');
+      expect(await field.evaluate(n=>n.value)).toBe(original);
+    }
+    await second.evaluate((n,drag)=>{
+      n.focus();n.setSelectionRange(0,0);
+      if(drag){
+        n.dispatchEvent(new DragEvent('drop',{dataTransfer:window.transfer}));
+        n.dispatchEvent(new InputEvent('beforeinput',{inputType:'insertFromDrop',cancelable:true,dataTransfer:window.transfer}));
+      }else{
+        const paste=new ClipboardEvent('paste',{cancelable:true});
+        Object.defineProperty(paste,'clipboardData',{value:window.transfer});
+        n.dispatchEvent(paste);
+      }
+    },type==='dragstart');
+    expect(await second.evaluate(n=>n.value)).toBe(source+' now');
+    expect(await second.locator('[data-exact-atom]').count()).toBe(2);
+    await second.press('ControlOrMeta+z');
+    expect(await second.evaluate(n=>n.value)).toBe(' now');
+  }
+  const unfocused=await field.evaluate(n=>{
+    n.focus();n.setSelectionRange(0,2);
+    const copy=new ClipboardEvent('copy',{clipboardData:new DataTransfer(),cancelable:true});
+    n.dispatchEvent(copy);
+    n.select();n.blur();getSelection().removeAllRanges();
+    const dataTransfer=new DataTransfer();
+    dataTransfer.setData('text/plain','other');
+    n.dispatchEvent(new DragEvent('dragstart',{dataTransfer}));
+    return [[...copy.clipboardData.types],dataTransfer.getData('text/plain'),[...dataTransfer.types]];
+  });
+  expect(unfocused).toEqual([['text/plain'],'other',['text/plain']]);
+  const dropped=await second.evaluate(n=>{
+    n.focus();n.setSelectionRange(0,0);
+    const dataTransfer=new DataTransfer();
+    let edited;
+    n.addEventListener('input',e=>edited=e.data,{once:true});
+    dataTransfer.setData('application/x-exact-atom-source','@ada \r\nthen\r[Sam](ref:1)');
+    n.dispatchEvent(new DragEvent('drop',{dataTransfer}));
+    n.dispatchEvent(new InputEvent('beforeinput',{inputType:'insertFromDrop',cancelable:true,dataTransfer}));
+    return [edited,n.value];
+  });
+  const normalized='@ada \nthen\n[Sam](ref:1)';
+  expect(dropped).toEqual([normalized,normalized+' now']);
+},{engine}),15000);
+
+for(const engine of ['chromium','firefox','webkit'])test('a pill icon stays with its label in '+engine,()=>textPage(`
+  state said = "hi @ada there"
+  state faces = [${look('@ada',{label:'Ada',icon:'symbol:person'})}]
+  action hide:
+    faces = [${look('@ada',{label:'Ada'})}]
+  view:
+    column:
+      text "hi @ada" markup="markdown" atoms="mention" atomFaces=[${look('@ada',{label:'Ada',icon:'symbol:person'})}] testId="fixed"
+      text said markup="markdown" atoms="mention" atomFaces=faces testId="read"
+      textarea bind=said atoms="mention" atomFaces=faces aria-label="Draft" testId="field"
+      button "Hide" press=hide
+`,async page=>{
+  const field=page.getByLabel('Draft'),pill=field.locator('[data-exact-atom]');
+  await pill.waitFor();
+  const labels=page.locator('[data-exact-atom]');
+  await labels.nth(2).waitFor();
+  expect(await page.getByTestId('read').ariaSnapshot()).toContain('hi Ada there');
+  for(const colorScheme of ['light','dark']){
+    await page.emulateMedia({colorScheme});
+    for(const size of [12,16,24])for(const dir of ['ltr','rtl']){
+      const actual=await labels.evaluateAll((nodes,[size,dir])=>nodes.map(n=>{
+        const line=n.parentElement,prior=line.style.cssText;
+        Object.assign(line.style,{display:'block',fontSize:size+'px',width:'3.5em',direction:dir});
+        const icon=getComputedStyle(n,'::before'),box=n.getBoundingClientRect();
+        const range=document.createRange();
+        range.selectNodeContents(n.firstChild);
+        const label=range.getBoundingClientRect();
+        const inset=dir==='ltr'?label.left-box.left:box.right-label.right;
+        range.selectNodeContents(n.previousSibling);
+        const result={
+          label:n.textContent, symbol:icon.maskImage.includes('svg'),
+          tinted:icon.backgroundColor===getComputedStyle(n).color,
+          leading:parseFloat(icon.width)>size*.6&&inset>size,
+          wrapped:box.top>range.getBoundingClientRect().top+size/2&&n.getClientRects().length===1,
+        };
+        line.style.cssText=prior;
+        return result;
+      }),[size,dir]);
+      expect(actual).toEqual(Array(3).fill({label:'Ada',symbol:true,tinted:true,leading:true,wrapped:true}));
+    }
+  }
+  await field.evaluate(n=>{n.focus();n.setSelectionRange(3,3)});
+  await field.press('ArrowRight');
+  expect(await field.evaluate(n=>n.selectionStart)).toBe(7);
+  await field.press('ArrowLeft');
+  expect(await field.evaluate(n=>n.selectionStart)).toBe(3);
+  await pill.click();
+  expect(await field.evaluate(n=>[n.selectionStart,n.selectionEnd])).toEqual([3,7]);
+  expect(await field.evaluate(n=>{
+    const copy=new ClipboardEvent('copy',{cancelable:true,clipboardData:new DataTransfer()});
+    n.dispatchEvent(copy);
+    return copy.clipboardData.getData('text/plain');
+  })).toBe('Ada');
+  await field.press('Backspace');
+  expect(await field.evaluate(n=>n.value)).toBe('hi  there');
+  await field.press('ControlOrMeta+z');
+  await page.getByText('Hide').click();
+  expect(await labels.evaluateAll(ns=>ns.map(n=>getComputedStyle(n,'::before').maskImage!=='none'))).toEqual([true,false,false]);
+  await field.evaluate(n=>{n.focus();n.setSelectionRange(7,n.value.length)});
+  await field.press('Backspace');
+  const value=()=>field.evaluate(n=>[n.value,n.textContent,n.selectionStart]);
+  expect(await value()).toEqual(['hi @ada','hi Ada',7]);
+  await page.keyboard.insertText('m');
+  expect(await value()).toEqual(['hi @adam','hi @adam',8]);
+},{engine,app:{web_live_markdown:true,userInterfaceStyle:'automatic'}}),30000);
+
+for(const engine of ['chromium','firefox','webkit'])test('pill pictures reserve space before loading in '+engine,async()=>{
+  const art=Promise.withResolvers();
+  await textPage(`
+  state draft = "Hi @ada there"
+  view:
+    column:
+      text "Hi @sam there" markup="markdown" atoms="mention" atomFaces=[${look('@sam',{label:'Sam',icon:'assets/badge'})}]
+      textarea bind=draft atoms="mention" atomFaces=[${look('@ada',{label:'Ada',icon:'assets/face.svg'})}] aria-label="Draft"
+`,async page=>{
+    const picture=page.getByText('Ada',{exact:true});
+    const measure=()=>picture.evaluate(n=>{
+      const icon=getComputedStyle(n,'::before');
+      return [n.getBoundingClientRect().width,parseFloat(icon.width),icon.backgroundImage,icon.maskImage];
+    });
+    const before=await measure();
+    expect(before[1]).toBeGreaterThan(0);
+    expect(before[2]).toContain('/assets/face.');
+    expect(before[3]).toBe('none');
+    expect(await page.getByText('Sam',{exact:true}).evaluate(n=>getComputedStyle(n,'::before').maskImage)).toContain('badge.');
+    const loaded=page.waitForResponse(r=>r.url().includes('/assets/face.'));
+    art.resolve();
+    expect((await loaded).status()).toBe(200);
+    await page.waitForLoadState('load');
+    expect(await measure()).toEqual(before);
+  },{engine,art,app:{web_image_templates:{'assets/badge':'assets/badge.svg'}}});
+},15000);

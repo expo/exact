@@ -128,7 +128,8 @@ pub(crate) fn parse_cpp_export_header(text: &str) -> Result<ExportDecl, String> 
         app_type,
         sources,
         direct,
-        ..Default::default()
+        // The C++ compiler reads a source's stream from its method's type (`run_source`).
+        stream_sources: Default::default(),
     })
 }
 
@@ -268,6 +269,12 @@ fn parse_cpp_return_inner(
     compact: &str,
     shapes: &ContractShapes,
 ) -> Result<DirectReturn, String> {
+    if compact == "void" || compact == "exact::Unit" || compact == "Unit" {
+        return Ok(DirectReturn::Unit);
+    }
+    if compact == "std::string" || compact == "std::string_view" {
+        return Ok(DirectReturn::String);
+    }
     if compact == "double" {
         return Ok(DirectReturn::Number);
     }
@@ -312,7 +319,7 @@ fn parse_cpp_return_inner(
     Err(sig_err(
         fn_name,
         &format!(
-            "unsupported C++ direct return type `{compact}`; use `double`, `bool`, a flat Contract record, `exact::Table<Record>`, or `exact::Result<T>`"
+            "unsupported C++ direct return type `{compact}`; use `void`, `double`, `bool`, `std::string`, `std::string_view`, a flat Contract record, `exact::Table<Record>`, or `exact::Result<T>`"
         ),
     ))
 }
@@ -413,7 +420,7 @@ fn find_cpp_fn_signature(clean: &str, fn_name: &str) -> Option<(String, String)>
                 brace_depth = brace_depth.saturating_sub(1);
                 i += 1;
             }
-            _ if brace_depth == 0 && clean[i..].starts_with(fn_name) => {
+            _ if brace_depth == 0 && bytes[i..].starts_with(fn_name.as_bytes()) => {
                 let before_ok = i == 0
                     || !(bytes[i - 1].is_ascii_alphanumeric()
                         || bytes[i - 1] == b'_'
@@ -445,7 +452,7 @@ fn find_cpp_fn_signature(clean: &str, fn_name: &str) -> Option<(String, String)>
                                 k += 1;
                             }
                             // Allow `noexcept` before `{`.
-                            if clean[k..].starts_with("noexcept") {
+                            if bytes[k..].starts_with(b"noexcept") {
                                 k += "noexcept".len();
                                 while k < bytes.len() && bytes[k].is_ascii_whitespace() {
                                     k += 1;

@@ -1,6 +1,12 @@
 import CoreText
 import UIKit
 
+@inline(__always) private func editorMetrics<T>(
+  _: T, _: @autoclosure () -> CTFont, _: Float, _: CGFloat
+)
+  -> ExactSceneMetrics?
+{ nil }
+
 @inline(__always) private func usesColumns<T>(_: T) -> Bool { false }
 @inline(__always) private func measureColumns<T>(
   _: T, _: NSAttributedString, _: CTFont, _: CGFloat?, _: Float
@@ -61,6 +67,7 @@ final class TextMeasurementResources {
     let vertical = usesColumns(p)
     let textOnly =
       !vertical && runs.count == 1 && !holdsAtom(runs, bytes) && !holdsRoom(runs, bytes)
+    let normalEditor = textOnly && p.field >= 2 && height == nil
     if height == nil, runs.count == 1 {
       let run = runs[0]
       if textOnly,
@@ -105,7 +112,9 @@ final class TextMeasurementResources {
       if size == nil {
         let text = measurementText(run, bytes)
         let spaceExceedsOffer = minimum && run.style.family <= 2
-        if !text.utf8.contains(where: { $0 == 9 || $0 == 10 || ($0 == 32 && spaceExceedsOffer) })
+        if !text.utf8.contains(where: {
+          $0 == 9 || $0 == 10 || ($0 == 32 && spaceExceedsOffer) || (normalEditor && $0 >= 128)
+        })
           && isCleanParagraph(text, SceneKernelWhiteSpace(rawValue: p.whitespace)!)
         {
           let plain: [NSAttributedString.Key: Any] = [.font: font]
@@ -171,6 +180,12 @@ final class TextMeasurementResources {
     // TextKit wraps the original text of an editor, without the hints used for labels.
     let final = spaceLines(prewrap && p.field < 2 ? prewrappedLayout(paragraph) : paragraph, gap)
     let width = fittingWidth(width, atomAdvances(final), p.wrap, &breaks)
+    if normalEditor,
+      var metrics = editorMetrics(final, resolveFont(runs[0].style) as CTFont, width, gap)
+    {
+      if minimum { metrics.width = width }
+      return metrics
+    }
     if useBounds {
       let box = CGSize(
         width: width.isFinite ? CGFloat(width) : .greatestFiniteMagnitude,

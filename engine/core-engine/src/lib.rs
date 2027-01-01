@@ -22,6 +22,10 @@ mod bar;
 mod border;
 #[cfg(any(exact_native, exact_box_paint))]
 mod box_paint;
+#[cfg(any(test, exact_platform_paint))]
+mod gradient;
+#[cfg(exact_platform_paint)]
+pub use gradient::mix_gradient;
 #[cfg(all(exact_native, exact_android_slider))]
 mod slider_parts;
 pub use border::inset_rgba;
@@ -145,8 +149,12 @@ mod journal;
 mod later;
 #[cfg(not(exact_core_no_std))]
 mod lifecycle;
+#[cfg(feature = "pull-refresh")]
+mod pull_refresh;
 #[cfg(any(exact_geometry_observers, feature = "intersections"))]
 mod root_margin;
+#[cfg(feature = "pull-refresh")]
+pub use pull_refresh::PullState;
 #[cfg(any(all(exact_native, exact_snap_changes), feature = "scroll-rests"))]
 mod scroll_rests;
 #[cfg(not(exact_core_no_std))]
@@ -276,8 +284,8 @@ pub use publication::HeldLooks;
 pub use terminal_companion::VideoFacts;
 #[cfg(not(exact_core_no_std))]
 pub use terminal_companion::{
-    fit_field, DesktopCommand, FieldDecoration, FieldPreferences, ParagraphFacts, SnapFacts,
-    TerminalCompanion, TerminalNodeMeta, TerminalSurfaceSample,
+    fit_field, ActiveDescendant, DesktopCommand, FieldDecoration, FieldPreferences, ParagraphFacts,
+    SnapFacts, TerminalCompanion, TerminalNodeMeta, TerminalSurfaceSample,
 };
 #[cfg(all(feature = "desktop-audio", not(exact_core_no_std)))]
 pub use terminal_companion::{AudioEvent, AudioTrack, VideoPart};
@@ -386,6 +394,8 @@ pub struct CoreEngine<
     /// The plan as construction admitted it, with the links of the product. Open boots it.
     admitted: Admitted<DATA, SELECT>,
     session: Option<Session<DATA, SELECT>>,
+    #[cfg(exact_list_text)]
+    held_rows: Option<exact_core_plan::HeldRows>,
     /// This window's handle on the store its app shares.
     #[cfg(all(
         not(exact_core_no_std),
@@ -411,9 +421,11 @@ pub struct CoreEngine<
     timing: ClockState,
     view: PublicationState<SELECT>,
     kept: Option<Box<KeptStore>>,
-    /// Why the last reply that was delivered gave no value.
+    #[cfg(all(exact_kept_mutations, not(exact_core_no_std)))]
+    kept_mutations: kept_mutations::Local,
+    /// Present in the engine of a document that a server renders for a request.
     #[cfg(feature = "ssr")]
-    pub reply_failure: Option<exact_core_plan::WorkFailure>,
+    pub document: Option<Box<data::DocumentReads>>,
     /// The mounted wake holders and the result committed with them (LLP 1172.008.001).
     #[cfg(any(exact_wakelock, feature = "development"))]
     wake: wake::Holders,
@@ -844,6 +856,8 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             plan: shared.clone(),
             admitted,
             session: None,
+            #[cfg(exact_list_text)]
+            held_rows: None,
             #[cfg(all(
                 not(exact_core_no_std),
                 any(not(exact_core_product), exact_shared_settings)
@@ -865,9 +879,11 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             log,
             timing: ClockState::default(),
             #[cfg(feature = "ssr")]
-            reply_failure: None,
+            document: None,
             view,
             kept: None,
+            #[cfg(all(exact_kept_mutations, not(exact_core_no_std)))]
+            kept_mutations: Default::default(),
             #[cfg(any(exact_wakelock, feature = "development"))]
             wake: wake::Holders::of(plan),
             #[cfg(any(exact_window_requests, feature = "development"))]
@@ -1341,3 +1357,10 @@ mod selection_tests;
 mod timeout_tests;
 #[cfg(all(test, debug_assertions))]
 mod work_tests;
+
+#[cfg(all(exact_kept_mutations, not(exact_core_no_std)))]
+mod kept_mutations;
+#[cfg(all(exact_engine_development, exact_kept_mutations))]
+pub use kept_mutations::KeptEvent;
+#[cfg(all(test, exact_kept_mutations, not(exact_core_no_std)))]
+mod kept_mutations_tests;

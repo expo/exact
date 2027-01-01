@@ -19,12 +19,22 @@ fn keyboard_paint_is_separate_from_the_pointer_on_the_same_box() {
         use exact_scene::HoverFeedback;
         let hover = HoverFeedback {
             node: 1,
-            flags: hover_flag::HAS_OPACITY,
+            flags: hover_flag::HAS_OPACITY | hover_flag::HAS_INK,
+            ink_light: 0x112233ff,
+            ink_dark: 0x445566ff,
             opacity: 0.25,
             ..Default::default()
         };
         HoverFeedback::of_mut(&mut page.sides).insert(1, (hover, String::new()));
     }
+    let press = PressFeedback {
+        node: 1,
+        flags: press_flag::HAS_BG,
+        bg_light: 0x339966ff,
+        bg_dark: 0x664433ff,
+        ..Default::default()
+    };
+    PressFeedback::of_mut(&mut page.sides).insert(1, (press, String::new()));
     let focus = FocusFeedback {
         node: 1,
         flags: hover_flag::HAS_OPACITY | hover_flag::HAS_BG,
@@ -44,16 +54,36 @@ fn keyboard_paint_is_separate_from_the_pointer_on_the_same_box() {
         state,
         other,
     };
+    let system = System {
+        #[cfg(exact_platform_paint)]
+        named: Some(Box::new(HashMap::from([
+            ((1, true), [0xabcdefff; 2]),
+            ((1, false), [0xfedcbaff; 2]),
+        ]))),
+        ..Default::default()
+    };
+    #[cfg(exact_platform_paint)]
+    {
+        let (of, _) = system.of(&scene, PaintPass::Resting { idle: false });
+        assert_eq!(of(1, Use::Ground, 0, [0; 2]), Some([0xfedcbaff; 2]));
+        assert_eq!(of(1, Use::Ink, 0, [0; 2]), Some([0xabcdefff; 2]));
+    }
     assert_eq!(
-        looks(&scene, &System::default()),
+        looks(&scene, &system),
         [
             #[cfg(exact_hover_look)]
             expected(State::Over, Other::Opacity(0.25)),
+            #[cfg(exact_hover_look)]
+            expected(State::Over, Other::Ink([0x112233ff, 0x445566ff])),
             expected(
                 State::Keyed,
                 Other::Background([focus.bg_light, focus.bg_dark])
             ),
             expected(State::Keyed, Other::Opacity(0.75)),
+            expected(
+                State::Held,
+                Other::Background([press.bg_light, press.bg_dark])
+            ),
         ]
     );
 }
@@ -158,7 +188,7 @@ fn a_raised_contrast_changes_colours_but_not_those_of_a_shadow() {
         ..Default::default()
     };
     let scene = Snapshot::default();
-    let (of, all) = system.of(&scene, false);
+    let (of, all) = system.of(&scene, PaintPass::Resting { idle: false });
     assert!(all);
     assert_eq!(of(1, Use::Ground, 0, [1, 2]), Some([3, 4]));
     assert_eq!(of(1, Use::Ink, 0, [5, 6]), Some([5, 6]));
@@ -168,7 +198,7 @@ fn a_raised_contrast_changes_colours_but_not_those_of_a_shadow() {
 #[cfg(all(exact_native, exact_tier2_text))]
 #[test]
 fn a_link_in_a_text_has_its_colour_for_the_scheme() {
-    use exact_scene::{GlyphLines, Item, Kind, Node, Producer, Side, Tables};
+    use exact_scene::{GlyphLines, Item, Kind, Node, Producer, Side, Tables, exgl};
     let glyph = |source_start| exgl::ExglGlyph {
         source_start,
         source_end: source_start + 1,
@@ -380,4 +410,63 @@ fn a_view_opens_after_the_gpu_was_readied_and_without_that() {
         View::open(CALayer::new()).unwrap();
         assert!(PREPARES.lock().unwrap().is_none());
     }
+}
+
+#[test]
+fn a_box_with_only_an_exit_is_drawn_in_its_part_alone() {
+    use exact_painted::APART;
+    use exact_scene::{Item, Node, Paint, Producer, Side, Tables, motion};
+    let mut scene = Tables::default();
+    scene.roots.push(1);
+    for node in [1, 2] {
+        let children = (node == 1).then_some(2).into_iter().collect();
+        let node = Node {
+            node,
+            generation: 1,
+            width: 20.,
+            height: 20.,
+            ..Default::default()
+        };
+        scene.items.push(Item { node, children });
+    }
+    let paint = Paint {
+        node: 2,
+        background_light: 0xff00_00ff,
+        ..Default::default()
+    };
+    Paint::of_mut(&mut scene.sides).insert(2, (paint, String::new()));
+    let exit = motion::WireAnim {
+        name: "leave".into(),
+        duration_ms: 200.,
+        delay_ms: 0.,
+        iterations: 1.,
+        infinite: false,
+        paused: false,
+        direction: 0,
+        fill_mode: 1,
+        easing: motion::WireEasing::Linear,
+        stops: vec![],
+    };
+    let row = KeyframeAnim::new(2, motion::anim_flag::HAS_EXIT, 0);
+    let wire = motion::encode_base64_wire(&[], &[exit]).unwrap();
+    KeyframeAnim::of_mut(&mut scene.sides).insert(2, (row, wire));
+    let mut view = View::open(CALayer::new()).unwrap();
+    let scene = Producer::new(1, 1).unwrap().next(scene).unwrap().unwrap();
+    view.apply(&scene).unwrap();
+    assert_eq!(view.apart(), [2]);
+    view.part(2, Some([CALayer::new(), CALayer::new()]), true);
+    let mut shown = |top| {
+        let (size, space) = (
+            Size {
+                width: 20,
+                height: 20,
+            },
+            crate::display::srgb(),
+        );
+        view.refresh(top, size, 1., Scheme::Light, None, &space);
+        let (read, _) = view.surfaces[&top].read.as_ref().unwrap();
+        let own = read.display.iter().filter(|drawing| drawing.node == 2);
+        own.map(|drawing| drawing.unread).collect::<Vec<_>>()
+    };
+    assert_eq!([shown(PAGE), shown(2)], [vec![Some(APART)], vec![None]]);
 }

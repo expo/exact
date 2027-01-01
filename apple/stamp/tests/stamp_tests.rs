@@ -949,6 +949,34 @@ fn seeded_host_abi_digest_and_commit_mismatches_are_refused() {
     assert!(PlanFormatContract::current()
         .admits_plan(&routed_plan)
         .is_ok());
+
+    // 6. A pack from before plans shared the shapes of long bodies refuses one that does.
+    let handlers: String = (0..40)
+        .map(|i| {
+            let arms: Vec<_> = (0..90)
+                .map(|arm| format!("(n > {arm} ? n + {i} : {arm})"))
+                .collect();
+            format!("  action a{i}:\n    n = {}\n", arms.join(" + "))
+        })
+        .collect();
+    let mut shared = contract::compile(&format!(
+        "component App:\n  state n = 1\n{handlers}  view:\n    text `${{n}}`\n"
+    ))
+    .unwrap();
+    shared.share_code_shapes();
+    assert!(shared.shares_code_shapes());
+    let mut contract = PlanFormatContract::current();
+    contract.admits_plan(&shared).unwrap();
+    contract.optional_table_digests.remove("code_shapes");
+    let err = contract.admits_plan(&shared).unwrap_err();
+    assert_eq!(err.code, "stamp.abi-mismatch");
+    assert!(err.message.contains("code_shapes"), "{err}");
+    // Such a pack has to be built again whatever the app, as after any new optional table.
+    let mut older = build_host_pack(pack.path(), SdkTarget::Device, COMMIT_A, "core");
+    older.validate_schema_and_abi().unwrap();
+    older.plan_format_contract = contract;
+    let err = older.validate_schema_and_abi().unwrap_err();
+    assert_eq!(err.code, "stamp.abi-mismatch");
 }
 
 #[test]

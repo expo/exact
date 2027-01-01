@@ -71,6 +71,15 @@ pub fn check_ios_bundles(
     })?;
     let manifest = manifest.for_ios();
     let mut refusals = Vec::new();
+    if manifest.json["renderer"] == "uniform" {
+        if let Some(message) = uniform_stroke_refusal(plan) {
+            refusals.push(app_error(
+                Some("style.text_stroke".into()),
+                message.into(),
+                None,
+            ));
+        }
+    }
     if let Err(message) = fresh_entry(plan, &manifest.json) {
         refusals.push(app_error(
             Some("start_url".into()),
@@ -420,10 +429,27 @@ pub fn check_ios_bundles(
     }
     .filter(is_new);
     let info_keys = exact_apple_stamp::plist::ios_info_keys(&manifest.json);
+    let swift_entitlements =
+        exact_apple_stamp::plist::swift_code_dict(&manifest.json, "ios", "entitlements");
+    let has_watch = manifest.watch().ok().flatten().is_some()
+        || manifest.json["code"]["swift"].get("watchos").is_some();
+    let watch_info_err = if has_watch {
+        exact_apple_stamp::plist::swift_code_dict(&manifest.json, "watchos", "infoPlist").err()
+    } else {
+        None
+    };
+    let watch_entitlements_err = if has_watch {
+        exact_apple_stamp::plist::swift_code_dict(&manifest.json, "watchos", "entitlements").err()
+    } else {
+        None
+    };
     let mut transport = None;
     let invalid = [
         ("host.ios.backgroundModes", mode_error),
         ("host.ios.infoPlist", info_keys.err()),
+        ("code.swift.entitlements", swift_entitlements.err()),
+        ("code.swift.watchos.infoPlist", watch_info_err),
+        ("code.swift.watchos.entitlements", watch_entitlements_err),
     ];
     if invalid.iter().any(|(_, message)| message.is_some()) {
         for (key, message) in invalid {

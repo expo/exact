@@ -6,15 +6,27 @@ extension MacParagraph {
     textStorage.flatMap { hasStandIns($0, NSRange(location: 0, length: $0.length)) ? $0 : nil }
   }
 
-  /// Text is copied, dragged and sent to services as the app wrote it.
-  override func writeSelection(to board: NSPasteboard, types: [NSPasteboard.PasteboardType]) -> Bool
-  {
-    let ranges = selectedRanges.map(\.rangeValue)
-    guard let atoms, ranges.contains(where: { hasStandIns(atoms, $0) }) else {
-      return super.writeSelection(to: board, types: types)
+  private var selectionWithStandIns: NSAttributedString? {
+    guard let textStorage,
+      selectedRanges.contains(where: { hasStandIns(textStorage, $0.rangeValue) })
+    else { return nil }
+    return textStorage
+  }
+
+  override var writablePasteboardTypes: [NSPasteboard.PasteboardType] {
+    guard let text = selectionWithStandIns else { return super.writablePasteboardTypes }
+    return AtomTransfer.types(
+      selectedRanges.contains { text.containsAttachments(in: $0.rangeValue) })
+  }
+
+  override func writeSelection(to board: NSPasteboard, type: NSPasteboard.PasteboardType) -> Bool {
+    guard let text = selectionWithStandIns else {
+      return super.writeSelection(to: board, type: type)
     }
-    board.clearContents()
-    return board.setString(ranges.map { atomSource(atoms, $0) }.joined(), forType: .string)
+    guard writablePasteboardTypes.contains(type) else { return false }
+    let words: PillWords = type == AtomTransfer.sourceType ? .source : .label
+    return board.setString(
+      selectedRanges.map { atomSource(text, $0.rangeValue, words) }.joined(), forType: type)
   }
 
   override func accessibilityValue() -> String? {
@@ -48,3 +60,7 @@ extension MacParagraph {
 
 // A text with inline atoms links the concrete overload.
 @inline(__always) private func atomSpeech<T>(_: T) -> String? { nil }
+
+func pageLabel(_ text: NSAttributedString, _ range: NSRange) -> String {
+  atomSource(text, range, .label)
+}

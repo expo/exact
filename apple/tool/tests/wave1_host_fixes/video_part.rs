@@ -17,6 +17,9 @@ fn a_video_plays_one_part_of_its_file_and_then_the_next() {
     .swift();
     let numbers = include_bytes!("../../../../web/tests/fixtures/video-part/assets/numbers.mp4");
     let fast = include_bytes!("../../../../web/tests/fixtures/video-part/assets/fast.mp4");
+    // Only the second item of the failure fixture loses access to the file.
+    let part = include_str!("../../../video/VideoPart.swift")
+        .replace("AVPlayerItem(asset: asset)", "pendingItem(asset)");
     let probe = include_str!("../VideoPart.swift")
         .replace("NUMBERS_BYTES", &format!("{numbers:?}"))
         .replace("FAST_BYTES", &format!("{fast:?}"));
@@ -25,7 +28,7 @@ fn a_video_plays_one_part_of_its_file_and_then_the_next() {
             include_str!("../../../video/VideoResolution.swift"),
             &format!("{policy}{view}"),
             include_str!("../../../video/VideoCuts.swift"),
-            include_str!("../../../video/VideoPart.swift"),
+            &part,
             include_str!("../../../video/VideoReports.swift"),
             include_str!("../../../image-pipeline/ExactAppFiles.swift"),
             &probe,

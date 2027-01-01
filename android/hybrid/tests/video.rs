@@ -1343,7 +1343,8 @@ fn a_library_without_the_small_window_refuses_an_app_that_opens_one() {
 
 #[cfg(exact_video)]
 fn boot_part() -> Result<exact_android::Session, String> {
-    let source = r#"component App
+    boot_video_source(
+        r#"component App
   state from = 1.5
   action next
     from = 3
@@ -1354,7 +1355,12 @@ fn boot_part() -> Result<exact_android::Session, String> {
       button "Next" press=next testId="next"
   action ignore(time: number)
     from = from
-"#;
+"#,
+    )
+}
+
+#[cfg(exact_video)]
+fn boot_video_source(source: &str) -> Result<exact_android::Session, String> {
     exact_android::Session::boot(
         &contract::compile(source).unwrap().encode(),
         1,
@@ -1401,4 +1407,48 @@ fn a_video_sends_the_times_of_its_part_after_its_source() {
 fn a_library_without_parts_refuses_an_app_that_plays_one() {
     let error = boot_part().err().expect("the app needs its own library");
     assert!(error.contains("exact_video_part"), "{error}");
+}
+
+#[cfg(all(exact_native, exact_video))]
+#[test]
+fn cuts_have_their_own_flag_beside_time_updates() {
+    let result = boot_video_source(
+        r#"component App
+  state cuts = "0:2,5:6,9:10"
+  action edit
+    cuts = "1:5,7:10"
+  action tick(time: number)
+    cuts = cuts
+  view
+    column
+      video "assets/film.mp4" -exact-video-cuts=cuts timeupdate=tick
+      video "assets/whole.mp4" timeupdate=tick
+      button "Edit" press=edit testId="edit"
+"#,
+    );
+    if !cfg!(exact_video_cuts) {
+        let error = result.err().expect("an unlinked player accepted cuts");
+        assert!(error.contains("exact_video_cuts"), "{error}");
+        return;
+    }
+    let mut session = result.unwrap();
+    let mut mirror = wire::Mirror::default();
+    let rows = mirror
+        .apply(&session.take_and_acknowledge_delta().unwrap())
+        .video
+        .unwrap()
+        .upserts;
+    assert_eq!(rows[0].flags >> 13, 3);
+    assert_eq!(rows[0].src, "assets/film.mp4\00:2,5:6,9:10");
+    assert_eq!(rows[1].flags >> 13, 1);
+    assert_eq!(rows[1].src, "assets/whole.mp4");
+    let edit = mirror.by_test_id("edit").unwrap();
+    assert!(session.press(mirror.revision, edit, mirror.nodes[&edit].generation, 10));
+    let rows = mirror
+        .apply(&session.take_and_acknowledge_delta().unwrap())
+        .video
+        .unwrap()
+        .upserts;
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].src, "assets/film.mp4\01:5,7:10");
 }

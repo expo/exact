@@ -248,6 +248,19 @@ pub fn permits_launch_file(manifest: &Value) -> bool {
     manifest["file_handlers"].get(0).is_some() && approves(manifest, "fs.read doc:/")
 }
 
+/// A path grant can constrain a host operation, but Swift writes directly as the app.
+pub fn check_macos_write(manifest: &Value, id: &str) -> Result<(), String> {
+    if grant_lines(manifest).any(|line| line == "fs.write") {
+        return Ok(());
+    }
+    Err(format!(
+        "Add `fs.write` without a path to grants in app.json for `{id}`. \
+         Exact cannot restrict a macOS provider’s own writes to a path. \
+         To release a picked file, replace `requires fs.write` with `requires fs.read`, \
+         grant `fs.read app:/tmp` and call `releasePickedFile`."
+    ))
+}
+
 /// Whether an app grants its provider access to the session's temporary files.
 pub fn permits_temporary_files(manifest: &Value, name: &str) -> bool {
     use exact_grants::{GrantSet, Operation};
@@ -1019,6 +1032,16 @@ pub fn standalone_ios_refusals(
         })
 }
 
+/// Whether an Apple app links the provider of this package beside its collection. Every provider
+/// of a Linux app can run there.
+pub fn runs_beside_collection(package: &str, target: &str) -> bool {
+    match target {
+        "ios" => package == calls::PACKAGE_ID,
+        "macos" => package == login_item::PACKAGE_ID,
+        _ => false,
+    }
+}
+
 /// Send a standard package's call to its linked provider.
 pub fn bind_provider(m: &mut contract_syntax::ModuleDecl) {
     // The host writes plain text itself. A plan keeps one package for each extension, so the
@@ -1117,6 +1140,7 @@ pub fn links_call(package: &str, slice: &str, declared: &str, target: &str) -> b
         }
         (scanner::PACKAGE_ID, _, _) => matches!(target, "ios" | "macos" | "android" | "web"),
         (login_item::PACKAGE_ID, _, _) => matches!(target, "macos" | "windows" | "linux"),
+        (age_range::PACKAGE_ID, "play", _) => target == "android",
         (age_range::PACKAGE_ID | calls::PACKAGE_ID, _, _) => target == "ios",
         (vision::PACKAGE_ID | dictionary::PACKAGE_ID | translation::PACKAGE_ID, _, _) => {
             matches!(target, "ios" | "macos")

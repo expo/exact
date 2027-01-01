@@ -5,8 +5,18 @@ use super::*;
 #[cfg(feature = "surfaces")]
 pub type SurfaceLibrary = Arc<(std::path::PathBuf, std::fs::File)>;
 
+/// The bytes of each declared sound, by its path in the plan.
+#[cfg(feature = "sounds")]
+pub type SoundFiles = Arc<std::collections::BTreeMap<String, Vec<u8>>>;
+
 /// The packaged application supplies both the provider and its allowed sources.
 pub trait Sources: Calls + Send + std::panic::UnwindSafe + 'static {
+    /// The app's lasting, local folder. The shared app opens it on its storage worker.
+    #[cfg(feature = "storage")]
+    fn kept_folder(&self) -> Result<std::path::PathBuf, String> {
+        Err("This embedding has no kept operations folder".into())
+    }
+
     #[cfg(feature = "canvas-capture")]
     fn capture_files(&self) -> Option<([std::path::PathBuf; 3], String)> {
         None
@@ -102,6 +112,11 @@ pub trait Sources: Calls + Send + std::panic::UnwindSafe + 'static {
     /// The font files packed with the plan.
     #[cfg(feature = "forms")]
     fn fonts(&self) -> Option<&Arc<Fonts>> {
+        None
+    }
+    /// The sounds packed with the plan.
+    #[cfg(feature = "sounds")]
+    fn sounds(&self) -> Option<&SoundFiles> {
         None
     }
     /// The documents that this app shows in an `iframe`.

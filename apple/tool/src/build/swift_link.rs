@@ -159,6 +159,7 @@ impl swift_hooks::SwiftHooks {
         sources.swift(self.pointer_titles, "tooltips/PointerTips");
         let enabled = required
             || self.pointer_titles
+            || self.platform_paint
             || self.apple_backdrop
             || self.colour_scopes
             || self.file_drops
@@ -405,6 +406,7 @@ impl swift_hooks::SwiftHooks {
 
     pub(super) fn reads_input_rows(&self) -> bool {
         self.press_detail
+            || self.control_events
             || self.alerts
             || self.hrefs
             || self.file_drops
@@ -522,6 +524,8 @@ pub(super) fn select_opt_in_hosts(
         reader: own.config.reader.then(|| Reader::select(plan)).flatten(),
         playback: own.config.playback,
         apple_backdrop: own.config.apple_backdrop,
+        backdrop_colour: own.config.backdrop_colour,
+        platform_paint: own.config.platform_paint,
         popover_side: own.config.popover_side,
         popover_anchor: own.config.popover_anchor,
         popover_rect: own.config.popover_rect,
@@ -644,6 +648,8 @@ pub(super) fn select_opt_in_hosts(
         "glass/ButtonConfiguration",
     );
     sources.swift(hooks.material, "glass/GlassHost");
+    let unions = reloadable || exact_core_plan::glass_unions(plan);
+    sources.swift(unions, "glass/GlassUnions");
     let progressive = dynamic_core || link::plan_uses_progressive_blur(plan);
     hooks.progressive_blur = host(progressive, "progressive-blur")?;
     sources.swift(hooks.progressive_blur, "glass/ProgressiveBlur");
@@ -677,8 +683,10 @@ pub(super) fn select_opt_in_hosts(
         sources.swift(hooks.view_timelines, "motion/ViewTimeline");
         sources.swift(hooks.view_timelines, "motion/UIKitTimeline");
         sources.swift(hooks.drag_timelines, "motion/DragTimeline");
+        hooks.exits = reloadable || link::plan_uses_exits(plan);
+        sources.swift(hooks.exits, "motion/ExitReturn");
         sources.swift(
-            (reloadable || link::plan_uses_exits(plan))
+            hooks.exits
                 && (hooks.box_shadow || hooks.scroll_edge || selection::scroll_edge_bar(plan)),
             "motion/ShadowExit",
         );
@@ -920,6 +928,7 @@ pub(super) struct SwiftFlags {
 }
 
 pub(super) struct SwiftLinkInputs<'a> {
+    pub staged: &'a extensions::Staged,
     pub share_code: Option<&'a share_target::ShareCode>,
     pub shared_host: bool,
     pub app: &'a str,
@@ -1206,7 +1215,10 @@ pub(super) fn compile_and_link(
     }
     if ctx.own.background_tasks {
         sources.push(root().join("apple/background/BackgroundHost.swift"));
-        sources.swift(hooks.ibex_carrier, "background/BackgroundIbex");
+        sources.swift(
+            hooks.ibex_carrier && hooks.has_script_background_handlers(),
+            "background/BackgroundIbex",
+        );
         sources.swift(
             ctx.own.packages.background_calls,
             "background/BackgroundModules",
@@ -1343,10 +1355,9 @@ pub(super) fn compile_and_link(
         let geometry =
             ctx.app == "scene-admission" || (ctx.canvas_product.is_some() && development);
         sources.swift(geometry, "tool/tests/scene_admission/ScrollGeometry");
-        sources.swift(
-            hooks.scene_admission_acceptance,
-            "tool/tests/scene_admission/Read",
-        );
+        if hooks.scene_admission_acceptance {
+            sources.group("tool/tests/scene_admission", &["Read", "GlassUnion"]);
+        }
         sources.swift(
             hooks.dialog_access_fixture,
             "tool/tests/dialog_access/Witness",

@@ -660,7 +660,12 @@ impl super::NodeMeta {
 }
 
 impl super::CoreLayoutDriver {
-    #[cfg(any(exact_text_fit, not(exact_core_product), exact_geometry_observers))]
+    #[cfg(any(
+        exact_text_fit,
+        not(exact_core_product),
+        exact_geometry_observers,
+        exact_view_that_fits
+    ))]
     pub(crate) fn content_room(&self, key: NodeKey) -> Option<[LayoutUnit; 2]> {
         let fragment = self.job.accepted_fragment(key)?;
         Some(self.job.arena().with(fragment, |f| {
@@ -852,6 +857,8 @@ impl super::CoreLayoutDriver {
         #[cfg(exact_text_fit)]
         let measurer = style
             .text_fit()
+            // The platform draws the text of a field.
+            .filter(|_| label)
             .and(self.inline.as_ref())
             .and_then(|inline| inline.fits_by.as_ref())
             .unwrap_or(measurer);
@@ -966,7 +973,7 @@ impl super::CoreLayoutDriver {
             .map(|boxed| {
                 let valid = |r: &OwnedTextRun| {
                     r.size.is_finite()
-                        && r.size > 0.
+                        && r.size >= 0.
                         && r.leading.is_none_or(f32::is_finite)
                         && r.letter_spacing.is_finite()
                 };

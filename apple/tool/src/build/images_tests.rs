@@ -2,14 +2,14 @@ use super::*;
 #[test]
 fn seeded_image_api_hooks_refuse_missing_and_duplicate_declarations() {
     let source = SESSION_HEADER;
-    image_api_from(source, true, true, false).unwrap();
+    image_api_from(source, true, true, false, false, false).unwrap();
     let anchor = "void *exact_snapshot_create(void);";
     assert_eq!(source.matches(anchor).count(), 1);
     for seed in [
         source.replace(anchor, ""),
         source.replace(anchor, &anchor.repeat(2)),
     ] {
-        assert!(image_api_from(&seed, true, true, false)
+        assert!(image_api_from(&seed, true, true, false, false, false)
             .unwrap_err()
             .to_string()
             .contains("restore exactly one"));
@@ -19,7 +19,21 @@ fn seeded_image_api_hooks_refuse_missing_and_duplicate_declarations() {
 #[test]
 fn image_snapshot_exports_follow_scene_admission() {
     for (admission, panels) in [(false, false), (false, true), (true, false), (true, true)] {
-        let (header, swift) = image_api(admission, panels).unwrap();
+        let (header, swift) =
+            image_api_from(SESSION_HEADER, admission, panels, false, !panels, panels).unwrap();
+        assert!(!header.contains("presenter_title"));
+        assert!(!swift.contains("presenter_title"));
+        let backdrop = "exact_images_snapshot_backdrop_colour";
+        assert_eq!(header.contains(backdrop), !panels);
+        assert_eq!(swift.contains(backdrop), !panels);
+        for symbol in [
+            "exact_images_revision_platform_paint",
+            "exact_images_snapshot_platform_paint",
+            "exact_images_snapshot_detail_platform_paint",
+        ] {
+            assert_eq!(header.contains(symbol), panels);
+            assert_eq!(swift.contains(symbol), panels);
+        }
         for suffix in ["dialog_can_open", "modal_dialog", "set_modal_panel"] {
             let name = format!("exact_images_snapshot_{suffix}");
             assert_eq!(header.contains(&name), panels, "{name}");
@@ -42,7 +56,8 @@ fn image_snapshot_exports_follow_scene_admission() {
 fn image_snapshot_visitors_are_c_callbacks() {
     let dir = tempfile::tempdir().unwrap();
     let (scene, _) = scene_headers::scene_headers(true, false, true, true, true, false);
-    let (mut header, mut swift) = image_api_from(SESSION_HEADER, true, false, true).unwrap();
+    let (mut header, mut swift) =
+        image_api_from(SESSION_HEADER, true, false, true, true, true).unwrap();
     scroll_clip::emit(true, &mut header, &mut swift);
     fs::write(dir.path().join("Scene.h"), scene).unwrap();
     fs::write(
@@ -138,6 +153,20 @@ fn image_results_link_only_the_selected_callbacks() {
 }
 
 #[test]
+fn only_a_fixed_core_product_can_separate_image_events() {
+    use core_product::{Own, Selected};
+
+    let action = BuildAction::LinkOwn(Own::Core);
+    let mut fixed = Selected::of(&action);
+    assert!(fixed.separate_image_events(false));
+    assert!(!fixed.separate_image_events(true));
+    assert!(!Selected::for_build(&action, true).separate_image_events(false));
+    fixed.config.uikit.delivery_check = true;
+    assert!(!fixed.separate_image_events(false));
+    assert!(!Selected::of(&BuildAction::LinkOwn(Own::DynamicCore)).separate_image_events(false));
+}
+
+#[test]
 fn only_a_load_action_with_a_parameter_links_the_source_size() {
     use core_product::{Own, Selected};
 
@@ -155,7 +184,7 @@ fn only_a_load_action_with_a_parameter_links_the_source_size() {
         let mut host = Selected::of(&BuildAction::LinkOwn(Own::Core));
         host.configure_plan_providers(&plan, &serde_json::json!({}), (false, false, false))
             .unwrap();
-        let archive = CoreArchivePlan {
+        let mut archive = CoreArchivePlan {
             images: true,
             target: "aarch64-apple-ios".into(),
             catalogue: "rust-native-images".into(),
@@ -173,6 +202,16 @@ fn only_a_load_action_with_a_parameter_links_the_source_size() {
             reads
         );
         assert_eq!(swift.contains("let size: CGSize?"), reads);
+        archive.select_controls(&hooks);
+        assert!(!archive.product_rustflags().contains(&"exact_image_events"));
+        archive.catalogue = "rust-typography-images".into();
+        let flags = archive.product_rustflags();
+        assert!(flags.contains(&"exact_image_events"));
+        assert!(!flags.contains(&"exact_native"));
+        assert_eq!(flags.contains(&"exact_load_sizes"), reads);
+        hooks.image_events = ImageEvents::default();
+        archive.select_controls(&hooks);
+        assert!(!archive.product_rustflags().contains(&"exact_image_events"));
     }
 }
 

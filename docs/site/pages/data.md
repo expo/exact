@@ -161,6 +161,8 @@ component Editor(id: string):
 - **When the list is full,** the editor of any other note is disabled. Dropping the oldest entry would lose its words.
 - **Until `notes` has loaded,** the editor is disabled too, because typing into an empty field would replace a text that the person has not seen.
 
+For a purchase or another write that cannot safely happen twice, [keep the operation until the server settles it](orders.md).
+
 A value over [the size limit](#save-a-small-value) is not saved, and only the host's log says so. The limit is 256 KiB on a device and 65,536 characters in a browser, so 50 entries have room for 1,000 characters each.
 
 Each request holds the whole text, so sending it twice does no harm. Without a `timeout`, a request that never gets an answer would stop the task on the web.
@@ -265,8 +267,9 @@ component Books:
     column gap=8:
       if failed(books):
         text "Books are unavailable." role="status"
-      input value=draft input=typeTitle aria-label="Title"
-      button "Add book" press=add
+      if !pending(books) && !failed(books):
+        input value=draft input=typeTitle aria-label="Title"
+        button "Add book" press=add
       if failed(added):
         text `The book couldn't be added: ${addWhy}` role="status"
       list virtualized=true height=384 estimated-item-height=48:
@@ -308,9 +311,58 @@ A `for` placed directly in a `list virtualized=true` reads the collection, in th
 
 That loop is the only way to read a collection. Reading it anywhere else, such as `books.length`, a `derive` over it or a second loop, is refused with `type-collection-window`, and an `if` around a row is refused with `lower-collection-template`. A collection has no lookup by key, filter or count.
 
+The list can be on the screen of a route, also behind a [guard](sign-in.md#show-screens-only-to-signed-in-people) that waits for an answer. Only one screen can hold it. In this app for macOS and Android, `Checking` shows until the server answers, and then the books or the sign-in screen:
+
+```contract
+type Session = {
+  signedIn: bool,
+}
+
+type Book = {
+  id: string,
+  title: string,
+}
+
+source getSession() -> Session:
+  url "https://books.example/session"
+
+collection books: Book key id origin:
+  order (title)
+
+routes nav pending=Checking:
+  shelf "/" Shelf:
+    when session.signedIn else redirect login
+  login "/login" Login
+
+component App:
+  resource session = getSession() as shape Session else empty()
+  view:
+    main navigationKey=`${top(nav).id}`:
+      outlet
+
+component Checking:
+  view:
+    text "Checking your sign-in…"
+
+component Login:
+  view:
+    text "Sign in to see your books."
+
+component Shelf:
+  view:
+    list virtualized=true height=384 estimated-item-height=48:
+      for b in books:
+        row height=48:
+          text b.title
+```
+
+Linux and local iOS collections refuse the HTTP source. A guard that reads only the state of the app works there too.
+
 The list shows the first records in the collection's order: as many as fill the window's height at the estimated row height, and 128 more, up to 256.
 
-`pending(books)` is true while the store opens, and `failed(books)` is true when it cannot open. A write is refused until the store has answered its first read: a named one reports `collection-opening` through `failure`, and one without a name adds nothing. Linux and Android show the app after that answer. For the other hosts, show the controls that write under `if !pending(books)`.
+A local collection on macOS, Linux or Android shows its first frame after the store answers its first read. You can add a book as soon as the button appears. On a Mac, a shortcut pressed while the store opens waits for that frame if the window keeps focus. If another app instance holds the store or the record type has changed, the window shows why it cannot open.
+
+On hosts that show the app sooner, `pending(books)` is true while the store opens. The example hides the input and button until the store is ready and shows a message if `failed(books)` is true. A write before the first read finishes adds nothing. Name the write to see the `collection-opening` error through `failure(added)`.
 
 ### Check which hosts run it
 

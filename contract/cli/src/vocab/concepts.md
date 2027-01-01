@@ -373,7 +373,7 @@ component App
   `button id="back" press=back` with `text "Settings"` (no `‹`: iOS draws it) in the pushed
   route's `header`, with `navigationBack="back"` on the root.
 - A deep link (`protocol_handlers` in app.json, `contract vocab app-json`) arrives at `navigate`.
-  In a session, open or deliver one directly (e.g. `exact open ios /p/sample%3A%2F%2Fp%2Fabc`, or
+  In a session, open or deliver one directly (e.g. `exact open ios '/p?url=sample%3A%2F%2Fp%2Fabc'`, or
   `type <root> sample://p/abc` against the `navigate=` root node in an authored test; a path such
   as `/recipe/Ramen` works on every host).
 
@@ -891,8 +891,8 @@ component App
 - For a status outside 200–299, a nonempty top-level string `reason` supplies both
   `code` and `reason`. Add `refusal "error"` to try `error` second, or a JSON Pointer such as
   `refusal "/error/code"` for a nested member. An `api` sets a default that a source can
-  override or clear with `refusal none`. Without a matching string, `code` is `"error"` and
-  `reason` is `""`.
+  override or clear with `refusal none`. Without a matching string, `reason` is `""`;
+  `code` is `"unknown"` for a mutation answered 502 or 504, otherwise `"error"`.
 - `live`, alone on a line, keeps a resource's answer up to date: Exact asks again about once a
   second, unseen unless the answer differs, and after each `send` over a declared source. Another
   `send` (a module's function, `app.ts`) asks only for what its mutation `refreshes`. A server that
@@ -1322,10 +1322,11 @@ component App
 - A row's second `text`, under the first (a block `button`, or `flex-direction="column"`), is
   its grey subtitle on iOS and macOS 14.4 or later. For example, write `text "Name"` then
   `text "A to Z"`. Side by side or on older macOS versions they stay one title.
-- On iOS and macOS, put a symbol before the text. Give it an alternative such as
-  `image "symbol:sf/folder" alt="Folder"` when it distinguishes the destination. The menu
+- On iOS and macOS, put a symbol or a bundled picture before the text, as in
+  `image "symbol:sf/folder" alt="Folder"` or `image "assets/work.png" alt="Work"`.
+  Choose from fixed paths under `assets/`. Native menu rows cannot fetch pictures. The menu
   includes the alternative in the accessible name unless the button has its own label.
-  From version 27 both systems also get a request to keep that symbol visible. Omit `alt`
+  From version 27 both systems also get a request to keep that image visible. Omit `alt`
   or write `alt=""` for decoration to leave visibility to the system.
 - On the web and Android, a menu and its rows without styles of their own get the look of a
   menu: below its button, padded rows, a check mark on a checked row. A `position-area` or an
@@ -1558,7 +1559,9 @@ children sends both events. In the window, declare one
 Derive `canDuplicate` from the active selection alone. A read-only note
 disables Duplicate even when a writable folder remains selected. On hosts
 without row focus events, select the pane explicitly with `press`. On iOS,
-Android and Linux a listener on a group that contains both fields and
+the same pane listeners hear text fields and controls that take keyboard
+focus. Tapping a button sends no button focus event. On Android and Linux
+a listener on a group that contains both fields and
 buttons receives events from its fields only. Put a listener on each
 pane for a separate check of its targets. Windows rejects both events.
 
@@ -1858,7 +1861,8 @@ Without a colour, the platform chooses one.
 
 On the web, size the hint independently with `font-size=16`, a length token
 with one value across modes and platforms, or a choice such as `font-size=(compact ? 14 : 16)`.
-Omit the size on other hosts to use the field's font.
+On iOS, macOS, Linux, Windows and Android, write a whole number from 1 to 127.
+Omit the size to use the field's font. The terminal refuses it.
 
 ```contract
 style Field
@@ -1893,7 +1897,9 @@ content behind the window. Put the material on the box around a text, image, can
 The web and Linux draw a blur that approximates each. A glass button is `buttonStyle="glass"` or
 `"prominent-glass"`, and `glassGroup=<points>` on a box merges the glass inside it as
 `GlassEffectContainer` does. On iOS a glass a tap adds to a group grows out of the
-nearest glass within that spacing, and one it removes is drawn back into it.
+nearest glass within that spacing, and one it removes is drawn back into it. To keep chosen
+buttons on one shape, give siblings with `buttonStyle="glass"` the same
+`-exact-glass-union="pages"` on iOS and macOS.
 
 ```contract
 component App
@@ -1999,16 +2005,17 @@ An action can also report an outcome with `"success"`, `"warning"` or `"error"`.
 Use `exact check web`, `exact check ios` or `exact check android` to check the app for its host.
 
 ## status-bar: the phone's status bar icons, and hiding the system bars
-names: status bar, statusbar, setStatusBarStyle, UIStatusBarStyle, preferredStatusBarStyle, system-bars-hidden, statusBarHidden, prefersStatusBarHidden, prefersHomeIndicatorAutoHidden, autoHideHomeIndicator, immersive
+names: status bar, statusbar, navigation bar icons, -exact-navigation-bar-style, setStatusBarStyle, UIStatusBarStyle, preferredStatusBarStyle, system-bars-hidden, statusBarHidden, prefersStatusBarHidden, prefersHomeIndicatorAutoHidden, autoHideHomeIndicator, immersive
 
 `status-bar-style="light-content"` requests light text on a dark surface.
 Use `"dark-content"` on a light surface or `"auto"` to follow the local
 colour scheme. Bind the value to state to change it with a header.
 
-On Android 11 and later, the last styled box painted at the status bar
-wins. On a page inside the safe area, the first row of content decides.
-The icons keep their contrast during predictive Back. Navigation icons
-follow the system theme, as do both bars on Android 10.
+On Android, use `-exact-navigation-bar-style="light-content"` for light
+navigation buttons. It takes the same values as `status-bar-style`.
+The last styled box painted at each bar wins. Inside the safe area,
+the nearest row or column of content decides. Each bar follows the system
+theme without a declaration and keeps its contrast during predictive Back.
 
 On iOS, the top page controls the icons. A fullscreen presentation
 takes over from the stack. A medium sheet leaves the presenter in
@@ -2717,7 +2724,7 @@ component App:
 
 - The value is one or more literal ids, separated by spaces. Each belongs to a `button` with `press` in the same component and, in a `for`, in the same row.
 - Use it on a `text`, a `button`, a `link`, a box with `role="group" a11y-merge=true` or an element with a widget role.
-- VoiceOver on iOS and macOS and TalkBack on Android offer the press under the button's name, except while the button is disabled or not shown. The web writes the attribute for browsers that support it, and an app on Windows 11 names the buttons in the same UI Automation property as Chromium browsers. Linux offers the press too, but refuses the attribute on a `summary` and on an element that has its own `press` or `href`.
+- VoiceOver on iOS and macOS, TalkBack on Android and AT-SPI on Linux offer the press under the button's name, except while the button is disabled or not shown. The web writes the attribute for browsers that support it, and an app on Windows 11 names the buttons in the same UI Automation property as Chromium browsers.
 
 ## aria-details: more to hear on demand
 names: accessibilityCustomContent

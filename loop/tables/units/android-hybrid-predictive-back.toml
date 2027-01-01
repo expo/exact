@@ -17,6 +17,7 @@ paths = [
     "android/hybrid/src/entries_delta.rs",
     "android/hybrid/src/flight.rs",
     "android/hybrid/src/jni.rs",
+    "android/hybrid/src/jni/element.rs",
     "android/hybrid/src/jni/jni_measure.rs",
     "android/hybrid/src/lib.rs",
     "android/hybrid/src/session_state.rs",

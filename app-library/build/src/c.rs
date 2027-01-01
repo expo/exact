@@ -54,7 +54,7 @@ pub(crate) fn find_msvc_tool(target: &str, tool: &str) -> Result<cc::Tool, Strin
     })
 }
 
-fn c_compiler(
+pub(crate) fn c_compiler(
     target: &str,
     env: &[(&str, &str)],
     scratch: &Path,
@@ -403,6 +403,8 @@ impl Package<'_> {
                 library,
                 files,
                 link_flags,
+                resource_bundles: Vec::new(),
+                frameworks: Vec::new(),
             });
         }
 
@@ -552,6 +554,8 @@ impl Package<'_> {
             library,
             files,
             link_flags,
+            resource_bundles: Vec::new(),
+            frameworks: Vec::new(),
         })
     }
 }

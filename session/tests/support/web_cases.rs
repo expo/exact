@@ -39,7 +39,7 @@ component Probe:
       text "exists" testId="now"
       text "old" testId="status"
       button "Disabled" testId="disabled" disabled=true press=under
-      input type="password" value=value input=edit maxlength=1 aria-label="PIN" testId="pin"
+      input type="password" value=value input=edit aria-label="PIN" testId="pin"
       column role="button" testId="outer" press=under width="12rem" height=42:
         button "Inner" testId="inner" press=over width="12rem" height=42
       column role="button" testId="parent" press=under width="12rem" height=42:
@@ -49,7 +49,7 @@ component Probe:
       column testId="group":
         text "Control"
         input type="range" value=amount min=0 max=9 step=3 change=slide testId="range" aria-label="Range"
-      button "Far" testId="far" press=under position="absolute" top=4000
+      button "Far" testId="far" press=under position="absolute" top=-4000
 "#;
 
 fn run(steps: &str, seed: &str) -> Value {
@@ -166,6 +166,31 @@ fn run_files(seed: &str, suite: &str, files: &[(&str, &str)]) -> Value {
               const m=ctx.measureText('Hi');
               const baseline=100+(24+m.fontBoundingBoxAscent-m.fontBoundingBoxDescent)/2;
               ctx.fillText('Hi',100+Number(host.node('dx').textContent),baseline+Number(host.node('dy').textContent));
+            })()`);"#,
+        ),
+        // Draw the letters eight times larger and scale the picture down, for other edges than
+        // the field's.
+        "scaled-paint" => (
+            "const result=await act(record,receipt);",
+            r#"const result=await act(record,receipt);
+            if(record.enter)await evaluate(`(()=>{
+              const host=document.body.sessionHost, large=new OffscreenCanvas(3200,1600);
+              const big=large.getContext('2d',{alpha:false});
+              big.scale(8,8);
+              big.fillStyle='white';
+              big.fillRect(0,0,400,200);
+              big.fillStyle='black';
+              big.font='600 24px system-ui';
+              const m=big.measureText('Ink');
+              const baseline=100+(24+m.fontBoundingBoxAscent-m.fontBoundingBoxDescent)/2;
+              big.fillText('Ink',100+Number(host.node('dx').textContent),Math.round(baseline)+Number(host.node('dy').textContent));
+              const canvas=document.createElement('canvas');
+              canvas.width=400;
+              canvas.height=200;
+              host.node('stage').append(canvas);
+              const ctx=canvas.getContext('2d',{alpha:false});
+              ctx.imageSmoothingQuality='high';
+              ctx.drawImage(large,0,0,400,200);
             })()`);"#,
         ),
         "inert" => (
@@ -630,7 +655,7 @@ fn seeded_web_inputs_need_the_intended_control_and_value() {
         (
             "",
             "  type \"q\" \"AB\"\n  expect text \"echo\" == \"A\"",
-            "expected \"AB\", got \"A\"",
+            "at most 1 characters, its `maxlength`",
         ),
         (
             "",
@@ -649,7 +674,11 @@ fn seeded_web_inputs_need_the_intended_control_and_value() {
             "  type \"q\" \"X\"",
             "expected \"X\", got \"Z\"",
         ),
-        ("", "  type \"pin\" \"private\"", "secure value withheld"),
+        (
+            "transformed",
+            "  type \"pin\" \"private\"",
+            "secure value withheld",
+        ),
     ] {
         let out = run(steps, seed);
         assert_eq!(out["findings"][0]["id"], "verify.false", "{out}");
@@ -968,6 +997,73 @@ test "handoff" on web:
                 "{out}"
             );
         }
+    }
+}
+
+#[test]
+#[ignore = "real Chromium input and canvas pixels"]
+fn seeded_web_screenshot_share_tells_aligned_letters_from_shifted_ones() {
+    let app = r#"component App:
+  state writing = true
+  state dx = 0
+  state dy = 0
+  action put:
+    writing = false
+  action left:
+    dx = -1
+  action right:
+    dx = 1
+  action up:
+    dy = -1
+  action down:
+    dy = 1
+  view:
+    column:
+      box testId="stage" position="relative" width=400 height=200 margin=12:
+        if writing
+          input aria-label="Words" testId="words" value="Ink" submit=put
+            position="absolute" left=100 top=(100 - 24 * 0.1) height=(24 * 1.2) padding=0 border="none"
+            font-family="system-ui" font-size=24 font-weight=600 line-height=1.2
+      text dx testId="dx"
+      text dy testId="dy"
+      button "Left" testId="left" press=left
+      button "Right" testId="right" press=right
+      button "Up" testId="up" press=up
+      button "Down" testId="down" press=down
+"#;
+    let case = |shift: &str, except: &str| {
+        let tap = match shift {
+            "" => String::new(),
+            shift => format!("  tap \"{shift}\"\n"),
+        };
+        format!(
+            r#"test "aligned {shift}" on web:
+{tap}  remember screenshot "stage" at 96 98 size 48 28 as typed
+  type "words" key "Enter"
+  expect screenshot "stage" at 96 98 size 48 28 matches typed{except}
+"#
+        )
+    };
+    let run = |cases: String| {
+        let source = format!("{app}{cases}");
+        run_files("scaled-paint", "App.contract", &[("App.contract", &source)])
+    };
+    let failure = |out: &Value, row: usize| {
+        let failures = &out["result"]["tests"][row]["failures"];
+        failures[0].as_str().map(str::to_owned)
+    };
+    // The fonts of the host decide the count, so the limit is the share that an exact match reports.
+    let out = run(case("", ""));
+    let why = failure(&out, 0).unwrap_or_else(|| panic!("the renderers agree: {out}"));
+    let share = why.split("of 1344 pixels differ (").nth(1);
+    let share = share.and_then(|s| s.split(')').next()).expect(&why);
+    let limit = format!(" except {share}");
+    let names = ["", "left", "right", "up", "down"];
+    let out = run(names.map(|shift| case(shift, &limit)).concat());
+    assert_eq!(failure(&out, 0), None, "{out}");
+    for row in 1..names.len() {
+        let why = failure(&out, row).unwrap_or_else(|| panic!("{} passed: {out}", names[row]));
+        assert!(why.contains(&format!("({share})")), "{why}");
     }
 }
 

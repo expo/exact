@@ -94,7 +94,7 @@ extension SessionView {
       snapshot.font(titleNode) != nil ? measuredTitleFont(platformFont(titleNode), traits) : nil
     // Two lines of different colours paint themselves over the colour of the button.
     let inkNode = subtitle?.sharesInk == false ? nil : caption.first
-    let ink = snapshot.buttonTitleInk(inkNode, button: id)
+    let ink = platformCaption(self, snapshot, snapshot.buttonTitleInk(inkNode, button: id))
     let inkKey = ink.map { (UInt64($0.light) << 32) | UInt64($0.dark) }
     #if VISUAL_STYLE
       let disabledStyled =
@@ -131,7 +131,7 @@ extension SessionView {
       contentSizeCategory: traits.preferredContentSizeCategory,
       legibilityWeight: traits.legibilityWeight, image: imageKey)
     signature.subtitle = captionKey(subtitle?.key, snapshot, titleNode)
-    let paintLines = buttonLines(snapshot, titleNode, &signature.subtitle)
+    let paintLines = buttonLines(self, snapshot, titleNode, &signature.subtitle)
     signature.keepsInk = keepInk != nil
     #if TEXT_STYLES
       let textRow = textStyle(titleNode)
@@ -141,7 +141,8 @@ extension SessionView {
     if button.configuration != nil, button.faceSignature == signature { return }
     button.faceSignature = signature
     applyButtonRole(button, face)
-    var config = buttonConfiguration(style: style, size: size)
+    var config =
+      sharedGlassFace(self, id, style, size) ?? buttonConfiguration(style: style, size: size)
     // The metrics of a control size are captured with UIKit's own font.
     if size == 0 { applyMeasuredTitleFont(&config, traits) }
     applyButtonFaceOverrides(&config, on: button, face: face, isRtl: isRtl)
@@ -242,6 +243,9 @@ extension SessionView {
 @MainActor @inline(__always) private func buttonInkKeeper<T: UIView>(
   _: T, _: UInt32, _: ExactSceneNode?, _: Bool
 ) -> ButtonInkKeep? { nil }
+@MainActor @inline(__always) private func sharedGlassFace<T: UIView>(
+  _: T, _: UInt32, _: UInt32, _: UInt32
+) -> UIButton.Configuration? { nil }
 @MainActor @inline(__always) private func buttonReplacement<T: UIView>(
   _: T, _: Snapshot, _: SceneButton
 ) -> (() -> Void)? { nil }
@@ -261,7 +265,7 @@ extension SessionView {
     _: T, _: UInt32, _: UInt32, _: String, _: CGSize?
   ) {}
 #endif
-@inline(__always) private func buttonLines<T>(_: T, _: UInt32, _: inout AnyHashable?)
+@inline(__always) private func buttonLines<T>(_: T, _: Snapshot, _: UInt32, _: inout AnyHashable?)
   -> (@MainActor (SessionView, inout UIButton.Configuration) -> Void)?
 { nil }
 
@@ -272,3 +276,5 @@ extension SessionView {
 /// An app with `-exact-max-text-size` links the concrete overload.
 @MainActor @inline(__always)
 func limitedTraits<T: UIView>(_ host: T, _: UInt32) -> UITraitCollection { host.traitCollection }
+
+@inline(__always) func platformCaption<T>(_: SessionView, _: Snapshot, _ ink: T?) -> T? { ink }

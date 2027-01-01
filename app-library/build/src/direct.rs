@@ -258,6 +258,77 @@ fn parse_ident_list(raw: &str, kind: &str) -> Result<Vec<String>, String> {
     Ok(names)
 }
 
+/// Returns the parameters of the method `<keyword> <method_name>(...)` one brace deep, so in the
+/// body of a type. `clean` has neither comments nor strings.
+pub(crate) fn find_method_params(clean: &str, keyword: &str, method_name: &str) -> Option<String> {
+    let bytes = clean.as_bytes();
+    let mut i = 0usize;
+    let mut brace_depth = 0usize;
+    while i < bytes.len() {
+        match bytes[i] {
+            b'{' => {
+                brace_depth += 1;
+                i += 1;
+            }
+            b'}' => {
+                brace_depth = brace_depth.saturating_sub(1);
+                i += 1;
+            }
+            _ if brace_depth == 1 && bytes[i..].starts_with(keyword.as_bytes()) => {
+                let before_ok =
+                    i == 0 || !(bytes[i - 1].is_ascii_alphanumeric() || bytes[i - 1] == b'_');
+                let after = i + keyword.len();
+                let after_ok = after < bytes.len() && bytes[after].is_ascii_whitespace();
+                if before_ok && after_ok {
+                    let mut j = after;
+                    while j < bytes.len() && bytes[j].is_ascii_whitespace() {
+                        j += 1;
+                    }
+                    let backtick = j < bytes.len() && bytes[j] == b'`';
+                    if backtick {
+                        j += 1;
+                    }
+                    if bytes[j..].starts_with(method_name.as_bytes()) {
+                        let name_end = j + method_name.len();
+                        let end_ok = if backtick {
+                            name_end < bytes.len() && bytes[name_end] == b'`'
+                        } else {
+                            name_end < bytes.len()
+                                && !(bytes[name_end].is_ascii_alphanumeric()
+                                    || bytes[name_end] == b'_')
+                        };
+                        if end_ok {
+                            let mut k = if backtick { name_end + 1 } else { name_end };
+                            while k < bytes.len() && bytes[k].is_ascii_whitespace() {
+                                k += 1;
+                            }
+                            if k < bytes.len() && bytes[k] == b'(' {
+                                let params_start = k + 1;
+                                let mut depth = 1usize;
+                                k += 1;
+                                while k < bytes.len() && depth > 0 {
+                                    if bytes[k] == b'(' {
+                                        depth += 1;
+                                    } else if bytes[k] == b')' {
+                                        depth -= 1;
+                                    }
+                                    k += 1;
+                                }
+                                if depth == 0 {
+                                    return Some(clean[params_start..k - 1].to_owned());
+                                }
+                            }
+                        }
+                    }
+                }
+                i += 1;
+            }
+            _ => i += 1,
+        }
+    }
+    None
+}
+
 #[derive(Clone, Debug, Default)]
 pub(crate) struct ContractShapes {
     pub(crate) tables: Vec<TableSchema>,
@@ -526,6 +597,10 @@ fn inspect_file_with_shapes(
             let decl = crate::direct_kotlin::parse_kotlin_export_header(&text)?;
             crate::direct_kotlin::inspect_kotlin_direct(&text, &decl, shapes)
         }
+        crate::Language::Alien => {
+            let decl = crate::direct_alien::parse_alien_export_header(&text)?;
+            crate::direct_alien::inspect_alien_direct(&text, &decl, shapes)
+        }
     }
 }
 
@@ -700,7 +775,7 @@ fn parse_return(
     unit_fields: &BTreeMap<String, String>,
 ) -> Result<(DirectReturn, bool), String> {
     let syn::ReturnType::Type(_, ty) = output else {
-        return Err(sig_err(fn_name, "must return `f64`, `bool`, `Table<Record>`, a flat record of numbers and booleans, or `Result<T, i32>`."));
+        return Ok((DirectReturn::Unit, false));
     };
     let (inner_ty, is_fallible) = match ty.as_ref() {
         syn::Type::Path(p) if p.path.segments.last().is_some_and(|s| s.ident == "Result") => {
@@ -723,16 +798,19 @@ fn parse_return(
         }
         other => (other, false),
     };
+    if matches!(inner_ty, syn::Type::Tuple(t) if t.elems.is_empty()) {
+        return Ok((DirectReturn::Unit, is_fallible));
+    }
     let syn::Type::Path(p) = inner_ty else {
         return Err(sig_err(
             fn_name,
-            "must return `f64`, `bool`, `Table<Record>`, or a flat record of numbers and booleans.",
+            "must return `()`, `f64`, `bool`, `String`, `Table<Record>`, or a flat record of numbers and booleans.",
         ));
     };
     let seg = p.path.segments.last().ok_or_else(|| {
         sig_err(
             fn_name,
-            "must return `f64`, `bool`, `Table<Record>`, or a flat record of numbers and booleans.",
+            "must return `()`, `f64`, `bool`, `String`, `Table<Record>`, or a flat record of numbers and booleans.",
         )
     })?;
     if seg.ident == "Table" {
@@ -756,12 +834,13 @@ fn parse_return(
     if !seg.arguments.is_empty() {
         return Err(sig_err(
             fn_name,
-            "must return `f64`, `bool`, `Table<Record>`, or a flat record of numbers and booleans.",
+            "must return `()`, `f64`, `bool`, `String`, `Table<Record>`, or a flat record of numbers and booleans.",
         ));
     }
     let ret = match seg.ident.to_string().as_str() {
         "f64" => DirectReturn::Number,
         "bool" => DirectReturn::Bool,
+        "String" => DirectReturn::String,
         name => {
             if let Some(field) = unit_fields.get(name) {
                 return Err(format!(
@@ -827,344 +906,5 @@ pub(crate) fn inspect_for_build(app: &Path, rs_text: &str) -> Result<AppDirectSu
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    const CONTRACT: &str = r#"
-type Order = { price: number, quantity: number, active: bool, name: string }
-type Best = { total: number, active: number }
-type Nested = { order: Order }
-
-component App:
-  view:
-    text "ok"
-"#;
-
-    #[test]
-    fn parses_export_headers_and_direct_signatures() {
-        let both = r#"
-use exact_app::Rows;
-use exact_types::{Order, Best};
-exact_app::export!(Orders: sumOrders; best, check);
-fn best(orders: Rows<'_, Order>, min_price: f64, tag: &str) -> Result<Best, i32> {
-    let _ = (orders, min_price, tag);
-    Ok(Best { total: 0.0, active: 0.0 })
-}
-fn check(flag: bool) -> bool { flag }
-"#;
-        let shapes = classify_shapes(&contract_syntax::parse(CONTRACT).unwrap().shapes).unwrap();
-        assert_eq!(shapes.tables.len(), 2);
-        let surface = inspect_sources_with_shapes(&shapes, both).unwrap();
-        assert_eq!(surface.functions.len(), 2);
-        assert_eq!(surface.fallible, vec![true, false]);
-        assert_eq!(
-            parse_export_header(both).unwrap().sources,
-            vec!["sumOrders"]
-        );
-        assert_eq!(
-            parse_export_header("exact_app::export!(direct: best);")
-                .unwrap()
-                .app_type,
-            None
-        );
-    }
-
-    #[test]
-    fn refuses_non_flat_return_and_missing_fn() {
-        let shapes = classify_shapes(&contract_syntax::parse(CONTRACT).unwrap().shapes).unwrap();
-        let bad_ret = "exact_app::export!(direct: bad);\nfn bad() -> Order { unreachable!() }\n";
-        assert!(inspect_sources_with_shapes(&shapes, bad_ret)
-            .unwrap_err()
-            .contains("non-optional numbers and booleans"));
-        assert!(
-            inspect_sources_with_shapes(&shapes, "exact_app::export!(direct: missing);")
-                .unwrap_err()
-                .contains("defines no `fn missing(...)`")
-        );
-        // 1.1: `extern crate` shadowing any name used by generated glue is refused with one sentence.
-        let sneaky = "extern crate self as exact_types;\nexact_app::export!(direct: ok);\nfn ok() -> f64 { 1.0 }\n";
-        let err = inspect_sources_with_shapes(&shapes, sneaky).unwrap_err();
-        assert!(
-            err.contains("exact_types") && err.contains("extern crate"),
-            "{err}"
-        );
-        let nested = "mod m { extern crate self as core; }\nexact_app::export!(direct: ok);\nfn ok() -> f64 { 1.0 }\n";
-        let err = inspect_sources_with_shapes(&shapes, nested).unwrap_err();
-        assert!(
-            err.contains("core") && err.contains("extern crate"),
-            "{err}"
-        );
-    }
-
-    #[test]
-    fn builds_app_rs_with_generated_contract_types_and_direct_function() {
-        let app = tempfile::tempdir().unwrap();
-        let work = tempfile::tempdir().unwrap();
-        fs::write(app.path().join("app.contract"), CONTRACT).unwrap();
-        fs::write(
-            app.path().join("app.rs"),
-            r#"use exact_app::Rows;
-use exact_types::{Best, Order};
-
-exact_app::export!(direct: best);
-
-fn best(orders: Rows<'_, Order>, min_price: f64) -> Best {
-    let (mut total, mut active) = (0.0, 0.0);
-    for row in orders {
-        if row.active() && row.price() >= min_price {
-            total += row.price() * row.quantity();
-            active += 1.0;
-        }
-    }
-    Best { total, active }
-}
-"#,
-        )
-        .unwrap();
-        let root = Path::new(env!("CARGO_MANIFEST_DIR"))
-            .parent()
-            .unwrap()
-            .parent()
-            .unwrap();
-        let host_target = match (std::env::consts::ARCH, std::env::consts::OS) {
-            ("aarch64", "macos") => "aarch64-apple-darwin",
-            ("x86_64", "macos") => "x86_64-apple-darwin",
-            ("aarch64", "linux") => "aarch64-unknown-linux-gnu",
-            ("x86_64", "linux") => "x86_64-unknown-linux-gnu",
-            ("aarch64", "windows") => "aarch64-pc-windows-msvc",
-            ("x86_64", "windows") => "x86_64-pc-windows-msvc",
-            other => panic!("unsupported host for direct test: {other:?}"),
-        };
-        let mut b = exact_plan::builder::PlanBuilder::new(0, 0);
-        let num = b.primitive(exact_plan::TypeKind::Number);
-        let boolean = b.primitive(exact_plan::TypeKind::Bool);
-        let string = b.primitive(exact_plan::TypeKind::String);
-        let order = b.record(
-            "Order",
-            &[
-                ("price", num),
-                ("quantity", num),
-                ("active", boolean),
-                ("name", string),
-            ],
-        );
-        b.record("Best", &[("total", num), ("active", num)]);
-        b.record("Nested", &[("order", order)]);
-        let plans = crate::ContractPlans::from_plan(b.finish().unwrap());
-        let pkg = crate::Package {
-            app: app.path(),
-            root,
-            work: work.path(),
-            target: host_target,
-            crate_type: crate::CrateType::StaticLib,
-            env: &[],
-            plans: Some(&plans),
-        };
-        assert!(pkg.build(false).unwrap().library.is_file());
-
-        fs::write(
-            app.path().join("app.rs"),
-            r#"use exact_app::Rows;
-use exact_types::Order;
-use std::cell::RefCell;
-
-thread_local! {
-    static KEPT: RefCell<Option<Rows<'static, Order>>> = const { RefCell::new(None) };
-}
-exact_app::export!(direct: keep);
-fn keep(orders: Rows<'_, Order>) -> f64 {
-    KEPT.with(|slot| *slot.borrow_mut() = Some(orders));
-    0.0
-}
-"#,
-        )
-        .unwrap();
-        let err = pkg
-            .build(false)
-            .err()
-            .expect("stashing Rows must fail to compile");
-        assert!(err.contains("lifetime") || err.contains("E0521"), "{err}");
-
-        // Shadowing `exact_types` in `app.rs` cannot bypass the ABI check (1.4 / 3.1).
-        fs::write(
-            app.path().join("app.rs"),
-            r#"mod exact_types {
-    #[repr(C)]
-    #[derive(Clone, Copy)]
-    pub struct Best { pub evil: [u64; 100] }
-}
-exact_app::export!(direct: sneaky);
-fn sneaky() -> exact_types::Best {
-    exact_types::Best { evil: [0; 100] }
-}
-"#,
-        )
-        .unwrap();
-        let shadow_err = pkg
-            .build(false)
-            .err()
-            .expect("shadowed exact_types must fail to compile");
-        assert!(
-            shadow_err.contains("mismatched types") || shadow_err.contains("E0308"),
-            "{shadow_err}"
-        );
-    }
-
-    #[test]
-    fn refuses_unit_columns_reserved_names_and_resolves_used_contract_files() {
-        // 2.2 unit column refused with one sentence.
-        let app = tempfile::tempdir().unwrap();
-        fs::write(
-            app.path().join("app.contract"),
-            "type Event = { id: number, tag: unit }\ncomponent App:\n  view:\n    text \"ok\"\n",
-        )
-        .unwrap();
-        fs::write(
-            app.path().join("app.rs"),
-            "exact_app::export!(direct: count);\nfn count(e: Rows<'_, Event>) -> f64 { let _ = e; 0.0 }\n",
-        )
-        .unwrap();
-        let err = inspect(app.path()).unwrap_err();
-        assert!(err.contains("unit") && err.contains("Event"), "{err}");
-
-        // 2.9 reserved JS / exact:app direct function names refused naming the function.
-        fs::write(app.path().join("app.contract"), CONTRACT).unwrap();
-        for bad in ["table", "openDirect", "new", "default"] {
-            fs::write(
-                app.path().join("app.rs"),
-                format!("exact_app::export!(direct: {bad});\nfn {bad}() -> f64 {{ 0.0 }}\n"),
-            )
-            .unwrap();
-            let err = inspect(app.path()).unwrap_err();
-            assert!(err.contains(bad) && err.contains("reserved"), "{err}");
-        }
-
-        // Colliding Rust field names (`unitPrice` and `unit_price`) are refused naming both.
-        fs::write(
-            app.path().join("app.contract"),
-            "type Bad = { unitPrice: number, unit_price: number }\ncomponent App:\n  view:\n    text \"ok\"\n",
-        )
-        .unwrap();
-        fs::write(
-            app.path().join("app.rs"),
-            "exact_app::export!(direct: ok);\nfn ok() -> f64 { 0.0 }\n",
-        )
-        .unwrap();
-        let err = inspect(app.path()).unwrap_err();
-        assert!(
-            err.contains("unitPrice") && err.contains("unit_price") && err.contains("unit_price"),
-            "{err}"
-        );
-
-        // 2.8 records from `use`d sibling Contract files + 3.2 enum variants in digest.
-        let used_dir = tempfile::tempdir().unwrap();
-        fs::write(
-            used_dir.path().join("types.contract"),
-            "type Order = { price: number, state: enum<\"open\", \"closed\"> }\n",
-        )
-        .unwrap();
-        fs::write(
-            used_dir.path().join("app.contract"),
-            "use Order from \"./types.contract\"\ncomponent App:\n  view:\n    text \"ok\"\n",
-        )
-        .unwrap();
-        fs::write(
-            used_dir.path().join("app.rs"),
-            "exact_app::export!(direct: score);\nfn score(o: Rows<'_, Order>) -> f64 { let _ = o; 0.0 }\n",
-        )
-        .unwrap();
-        let surface1 = inspect(used_dir.path()).unwrap();
-        assert_eq!(surface1.tables.len(), 1);
-        assert_eq!(surface1.tables[0].name, "Order");
-        assert_eq!(
-            surface1.tables[0].columns[1].variants,
-            vec!["open", "closed"]
-        );
-        let d1 = surface1.functions[0].digest();
-
-        // Changing enum variants changes the digest even though the runtime layout is identical.
-        fs::write(
-            used_dir.path().join("types.contract"),
-            "type Order = { price: number, state: enum<\"draft\", \"live\"> }\n",
-        )
-        .unwrap();
-        let surface2 = inspect(used_dir.path()).unwrap();
-        assert_eq!(
-            surface1.tables[0].schema_id(),
-            surface2.tables[0].schema_id()
-        );
-        assert_ne!(d1, surface2.functions[0].digest());
-    }
-
-    #[test]
-    fn direct_accepted_for_rust_c_swift_and_kotlin() {
-        // Rust, C, Swift, and Kotlin all support direct-only and unused-source + direct headers.
-        for (file, header) in [
-            (
-                "app.rs",
-                "exact_app::export!(direct: best);\nfn best() -> f64 { 1.0 }\n",
-            ),
-            (
-                "app.rs",
-                "exact_app::export!(App: desktopOnly; best);\nfn best() -> f64 { 1.0 }\n",
-            ),
-            (
-                "app.c",
-                "EXACT_EXPORT_DIRECT(best);\nstatic double best(void) { return 1.0; }\n",
-            ),
-            (
-                "app.c",
-                "EXACT_EXPORT(App, desktopOnly);\nEXACT_EXPORT_DIRECT(best);\nstatic double best(void) { return 1.0; }\n",
-            ),
-            (
-                "app.swift",
-                "let exactApp = exactExport(direct: \"best\")\nfunc best() -> Double { 1.0 }\n",
-            ),
-            (
-                "app.swift",
-                "let exactApp = exactExport(App.self, \"desktopOnly\", direct: \"best\")\nfunc best() -> Double { 1.0 }\n",
-            ),
-            (
-                "app.kt",
-                "val exactApp = exactExport(direct = listOf(\"best\"))\nfun best(): Double = 1.0\n",
-            ),
-            (
-                "app.kt",
-                "val exactApp = exactExport(::App, \"desktopOnly\", direct = listOf(\"best\"))\nfun best(): Double = 1.0\n",
-            ),
-        ] {
-            let dir = tempfile::tempdir().unwrap();
-            fs::write(dir.path().join(file), header).unwrap();
-            fs::write(
-                dir.path().join("app.ts"),
-                "export function score() { return 1; }\n",
-            )
-            .unwrap();
-            assert!(!crate::uses_direct(dir.path()), "{file}");
-            fs::write(
-                dir.path().join("app.ts"),
-                "import { best } from \"exact:app\";\nexport function score() { return best(); }\n",
-            )
-            .unwrap();
-            assert!(crate::uses_direct(dir.path()), "{file}");
-        }
-
-        // Duplicate direct function across app.rs and app.c is refused naming both files.
-        let dup = tempfile::tempdir().unwrap();
-        fs::write(
-            dup.path().join("app.rs"),
-            "exact_app::export!(direct: best);\nfn best() -> f64 { 1.0 }\n",
-        )
-        .unwrap();
-        fs::write(
-            dup.path().join("app.c"),
-            "EXACT_EXPORT_DIRECT(best);\nstatic double best(void) { return 2.0; }\n",
-        )
-        .unwrap();
-        let dup_err = inspect(dup.path()).unwrap_err();
-        assert!(
-            dup_err.contains("app.rs") && dup_err.contains("app.c") && dup_err.contains("best"),
-            "{dup_err}"
-        );
-    }
-}
+#[path = "direct_tests.rs"]
+mod tests;

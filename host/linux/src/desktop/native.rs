@@ -95,7 +95,7 @@ impl DialogWidgets {
             }
             #[cfg(feature = "context-menus")]
             if layers::asks_context(meta) {
-                layers::watch_context(widget, target, false, tx);
+                layers::watch_context(widget, target, Some(self.content.upcast_ref()), false, tx);
             }
             #[cfg(feature = "commands")]
             if meta.pointer.any() {
@@ -255,7 +255,7 @@ pub(super) struct Native {
     widget_facts: Option<Box<exact_core_engine::WidgetFacts>>,
     applying: LazyCell<Rc<Cell<bool>>>,
     edit: Option<Rc<FieldEdit>>,
-    tint: Option<gtk4::CssProvider>,
+    hint: Option<Rc<hints::Line>>,
 }
 
 /// A picture of what a widget shows now.
@@ -277,13 +277,22 @@ pub(super) fn spoken(widget: &Widget) -> Widget {
 
 /// The part of a widget that holds the focus: the text in a field, the button of a `select`, the
 /// label of a paragraph, or the first link in a text that the uniform renderer draws.
-pub(super) fn stop(widget: &Widget) -> Option<Widget> {
+pub(super) fn keeper(widget: &Widget) -> Widget {
     let line = || Some(widget.downcast_ref::<Entry>()?.delegate()?.upcast());
     let holds = widget.is::<gtk4::DropDown>();
     #[cfg(feature = "uniform")]
     let holds = holds || widget.is::<uniform::Words>();
     let inner = || widget.first_child().filter(|_| holds);
-    let part = line().or_else(inner).unwrap_or_else(|| spoken(widget));
+    let held = || button(widget).map(|button| button.clone().upcast());
+    line()
+        .or_else(inner)
+        .or_else(held)
+        .unwrap_or_else(|| spoken(widget))
+}
+
+/// The part that holds the focus, if it can take it now.
+pub(super) fn stop(widget: &Widget) -> Option<Widget> {
+    let part = keeper(widget);
     (part.is_focusable() && part.is_sensitive() && !concealed(&part)).then_some(part)
 }
 
@@ -374,6 +383,7 @@ struct GroupData {
     single: Cell<bool>,
     // A previous frame may have installed a controller that stays attached.
     bound: Cell<bool>,
+    mark: active::Mark,
 }
 
 #[glib::object_subclass]
@@ -381,8 +391,10 @@ impl ObjectSubclass for GroupData {
     const NAME: &'static str = "ExactDesktopGroup";
     type Type = Group;
     type ParentType = Fixed;
+    type Interfaces = (gtk4::Accessible,);
 }
 
+active::marked!(GroupData);
 impl ObjectImpl for GroupData {}
 impl FixedImpl for GroupData {}
 // SAFETY: A group has no class structure of its own, so its subclass inherits only that of `Fixed`.
@@ -422,54 +434,6 @@ pub(super) fn container() -> Fixed {
 
 fn gesture_data(c: &Control) -> Option<&String> {
     c.meta.dataset.as_ref().filter(|_| c.meta.has_gesture)
-}
-
-fn selection_keys(button: &Button) {
-    let keys = gtk4::EventControllerKey::new();
-    keys.connect_key_pressed(|keys, key, _, mods| {
-        let forward = match key {
-            gdk::Key::Left | gdk::Key::Up => false,
-            gdk::Key::Right | gdk::Key::Down => true,
-            _ => return glib::Propagation::Proceed,
-        };
-        if mods.intersects(gtk4::accelerator_get_default_mod_mask()) {
-            return glib::Propagation::Proceed;
-        }
-        let current = keys.widget().unwrap();
-        let parent = current.parent().unwrap();
-        if current.accessible_role() == Ar::Radio
-            && std::iter::successors(Some(parent.clone()), WidgetExt::parent)
-                .any(|w| w.accessible_role() == Ar::RadioGroup)
-        {
-            return glib::Propagation::Proceed;
-        }
-        let mut next = current.clone();
-        loop {
-            let sibling = if forward {
-                next.next_sibling().or_else(|| parent.first_child())
-            } else {
-                next.prev_sibling().or_else(|| parent.last_child())
-            };
-            let Some(widget) = sibling else { break };
-            if widget == current {
-                break;
-            }
-            // A button on its way out takes no focus.
-            if widget.accessible_role() == current.accessible_role()
-                && widget.is_sensitive()
-                && widget.can_focus()
-            {
-                if let Some(button) = widget.downcast_ref::<Button>() {
-                    button.grab_focus();
-                    button.emit_clicked();
-                    return glib::Propagation::Stop;
-                }
-            }
-            next = widget;
-        }
-        glib::Propagation::Proceed
-    });
-    button.add_controller(keys);
 }
 
 // Input methods can use the surface's unmap notification to dismiss their
@@ -533,7 +497,8 @@ pub(super) fn restack<'a>(
     let retired = retired.into_iter();
     let mut pending = HashMap::new();
     for gone in retired.clone() {
-        let flags = gone.state_flags();
+        let front = front(gone);
+        let flags = front.state_flags();
         if !flags.intersects(Flags::PRELIGHT | Flags::ACTIVE | Flags::FOCUSED) {
             continue;
         }
@@ -541,8 +506,8 @@ pub(super) fn restack<'a>(
             .filter_map(|w| w.downcast::<Fixed>().ok())
             .find(|parent| siblings.contains_key(parent))
         {
-            if gone.is::<Button>() && gone.is_focus() {
-                scroll::retire_press(gone, &parent);
+            if front.is::<Button>() && front.is_focus() {
+                scroll::retire_press(front, &parent);
             }
             *pending.entry(parent).or_insert(Flags::empty()) |=
                 flags & (Flags::PRELIGHT | Flags::ACTIVE);
@@ -575,6 +540,7 @@ pub(super) fn restack<'a>(
     }
 }
 
+mod acting;
 pub(super) mod content;
 pub(super) mod crossing;
 mod fading;
@@ -585,26 +551,33 @@ mod hollow;
 pub(super) mod ink;
 mod lined;
 mod pressable;
+mod pressed;
 #[cfg(feature = "commands")]
 pub(super) mod ranges;
 mod roles;
 mod rows;
+mod selection;
 mod sets;
 mod spin;
+pub(super) use acting::{button, front};
 use content::replace_entry;
 pub(super) use content::{draw_input, mark_paint, replace_text};
 use crossing::watch_hover;
 pub(super) use fields::named;
+#[cfg(feature = "context-menus")]
+pub(super) use fields::{around, name_around, node};
 pub(super) use fields::{editor, focused_node, keep_language, name_node, Editors};
 use fields::{field_hints, field_state, FieldEdit};
 pub(super) use hollow::{concealed, hollow, hollowed, hollows, take_name};
-pub(super) use pressable::{plain_caption, solid};
+pub(super) use pressable::{marker, plain_caption, solid};
 use pressable::{ButtonLook, Pressable};
+pub(super) use pressed::{press, pressed, takes_focus};
 pub(super) use roles::structure;
 #[cfg(feature = "wayland-desktop")]
 pub(super) use roles::structures;
 use roles::{role, standalone_image};
 pub(super) use rows::{plain as plain_row, Mounts};
+use selection::selection_keys;
 pub(super) mod history;
 
 /// Whether the uniform renderer draws what this control shows.
@@ -688,8 +661,10 @@ impl Native {
             // A field holds a selection and its undo steps, so it moves to its new parent.
             && (self.parent == c.parent || self.holds_text())
             && (c.fades && c.port.is_none()) == fading::fades(&self.widget)
-            && lined::fits(&self.widget, c.row.is_some())
+            && acting::fits(&self.widget, c)
+            && lined::fits(front(&self.widget), c.row.is_some())
             && spin::fits(&self.widget, c)
+            && pressed::fits(&self.widget, c)
             && (c.multiline || c.port.is_some()) == self.widget.is::<ScrolledWindow>()
             && (c.kind != Kind::Progress
                 || self.widget.is::<ProgressBar>() == (c.state & state::VALUED != 0))
@@ -865,6 +840,7 @@ impl Native {
             _ if c.group && !matches!(c.kind, Kind::Pressable | Kind::Button) => revealed
                 .unwrap_or_else(|| match spin::facts(c) {
                     Some(_) => spin::new(c, &tx),
+                    None if c.pressed_box() => pressed::new(c, &tx),
                     None => mounts.group(c),
                 }),
             _ if c.symbol.is_some() && !matches!(c.kind, Kind::Pressable | Kind::Button) => {
@@ -877,16 +853,13 @@ impl Native {
                     let new = || mounts.button(c.row.is_some());
                     revealed.map_or_else(new, |w| w.downcast::<Button>().unwrap())
                 } else {
-                    Button::builder().has_frame(c.kind == Kind::Button).build()
+                    pressable::framed(c.kind == Kind::Button)
                 };
                 if c.group {
                     let child = container();
                     child.set_can_target(false);
                     button.set_child(Some(&child));
                     content = Some(child);
-                }
-                if c.parent.is_some() && matches!(c.role, Role::Radio | Role::Tab) {
-                    selection_keys(&button);
                 }
                 let release = aim::button_release(&button, c)?;
                 let menu = c.menu.clone();
@@ -910,7 +883,14 @@ impl Native {
                 } else {
                     button.connect_clicked(click);
                 }
-                button.upcast()
+                let widget = match c.acts {
+                    true => acting::new(button),
+                    false => button.upcast(),
+                };
+                if c.parent.is_some() && matches!(c.role, Role::Radio | Role::Tab) {
+                    selection_keys(&widget);
+                }
+                widget
             }
         };
         #[cfg(feature = "commands")]
@@ -954,29 +934,24 @@ impl Native {
                 paragraph.report_selection(target, contacts);
             }
         }
-        #[cfg(feature = "context-menus")]
-        if layers::asks_context(&c.meta) {
-            layers::watch_context(&widget, target, c.kind == Kind::Field, &context);
+        #[cfg(feature = "commands")]
+        if let Some((owner, hears)) = c.around.as_ref().and_then(|around| around.pointer) {
+            contacts::attach(
+                &widget,
+                owner,
+                hears,
+                contacts::Over::Fixed,
+                pointer().trails.of(owner),
+                &pointer().queue,
+                context.clone(),
+            );
         }
         #[cfg(feature = "context-menus")]
-        if let Some(around) = &c.around {
-            #[cfg(feature = "commands")]
-            if let Some((owner, hears)) = around.pointer {
-                contacts::attach(
-                    &widget,
-                    owner,
-                    hears,
-                    contacts::Over::Fixed,
-                    pointer().trails.of(owner),
-                    &pointer().queue,
-                    context.clone(),
-                );
-            }
-            if let Some(owner) = around.context {
-                layers::watch_context(&widget, owner, false, &context);
-            }
+        layers::watch_menus(&widget, target, c, &context);
+        if pressed::stops(c) && matches!(c.role, Role::Radio | Role::Tab) {
+            selection_keys(&widget);
         }
-        if c.kind == Kind::Box && c.meta.tab_index == Some(0) {
+        if takes_focus(c) {
             mounts.focus_ring(&widget);
             let click = gtk4::GestureClick::new();
             click.set_propagation_phase(gtk4::PropagationPhase::Capture);
@@ -986,7 +961,7 @@ impl Native {
                 // A selectable label reports focusable even when it cannot take focus.
                 let mut path = std::iter::successors(hit, WidgetExt::parent);
                 let owner = path.find(|w| w.can_focus() && w.is_focusable());
-                if owner.as_ref() == Some(&group) {
+                if owner.as_ref() == Some(&group) && group.gets_focus_on_click() {
                     group.grab_focus();
                 }
             });
@@ -1038,16 +1013,17 @@ impl Native {
             widget_facts: None,
             applying,
             edit,
-            tint: None,
+            hint: None,
         })
     }
 
     #[allow(deprecated)]
     pub fn apply(&mut self, c: &Control, ack: u64, sources: &mut raster::Sources) {
         let w = &self.widget;
+        let front = front(w);
         if let Some(row) = c.row {
             // The uniform renderer draws the lines of the rows.
-            lined::set(w, row.line.filter(|_| !cfg!(feature = "uniform")));
+            lined::set(front, row.line.filter(|_| !cfg!(feature = "uniform")));
         }
         if let (Some(mount), Some(handle)) = (&self.handle, &c.handle) {
             mount.displayed.set((handle.height, handle.deliveries));
@@ -1058,8 +1034,9 @@ impl Native {
             if !rows::plain(c) {
                 group.imp().bound.set(true);
             }
-            if c.meta.tab_index == Some(0) {
+            if takes_focus(c) {
                 group.set_focusable(!c.hidden);
+                group.set_focus_on_click(!c.meta.retain_focus);
             }
             // What such an element holds can still tell it, or the element around a fixed box, of
             // the pointer.
@@ -1081,9 +1058,9 @@ impl Native {
             scroll.apply(port);
         }
         let mut properties = String::new();
-        let pressable = w.downcast_ref::<Pressable>();
-        if w.is::<Button>() {
-            w.set_focus_on_click(!c.meta.retain_focus);
+        let pressable = front.downcast_ref::<Pressable>();
+        if front.is::<Button>() {
+            front.set_focus_on_click(!c.meta.retain_focus);
             if pressable.is_none() {
                 // The allocated box includes the authored padding.
                 properties.push_str("padding: 0; min-width: 0; min-height: 0; border-width: 0;");
@@ -1166,8 +1143,16 @@ impl Native {
             }
         }
         if c.menu.as_ref().is_some_and(|m| m.opens()) {
-            w.update_property(&[Property::HasPopup(true)]);
+            if c.menu.as_ref().is_some_and(|m| m.opens_menu()) {
+                w.update_property(&[Property::HasPopup(true)]);
+            }
             w.update_state(&[State::Expanded(Some(false))]);
+        }
+        let panel = || c.meta.popover.as_ref()?.panel.as_ref();
+        if cfg!(feature = "context-menus") && panel().is_some_and(|p| p.default_surface) {
+            properties.push_str(
+                "background-color: @theme_bg_color; border-radius: 8px; box-shadow: 0 4px 12px #0003, 0 0 0 1px #0002;",
+            );
         }
         if c.role == Role::Menu {
             properties.push_str(
@@ -1196,20 +1181,20 @@ impl Native {
         }
         if drawn {
             properties.clear();
-            if let Some(p) = c.background.filter(|_| w.is::<Button>()) {
+            if let Some(p) = c.background.filter(|_| front.is::<Button>()) {
                 // The ring around the focus has the box's corners.
                 push_radii(&mut properties, &p);
             }
         }
-        hover::apply(&mut self.background, w, c, properties, tinted && !drawn);
+        hover::apply(&mut self.background, front, c, properties, tinted && !drawn);
         w.set_sensitive(c.enabled);
         // A group can have a descendant that restores pointer-events:auto.
         w.set_can_target(c.group || !c.meta.pointer_ignored);
         let class = |name: &str, on| {
             if on {
-                w.add_css_class(name)
+                front.add_css_class(name)
             } else {
-                w.remove_css_class(name)
+                front.remove_css_class(name)
             }
         };
         class("background", c.sticky.is_some() && !drawn);
@@ -1280,8 +1265,8 @@ impl Native {
         let pressed = c.state & state::PRESSED != 0;
         let tri = |yes| if yes { Tri::True } else { Tri::False };
         if c.state & (state::EXPANDED | state::COLLAPSED) != 0 {
-            if self.expanded_state.replace(true).is_none() && w.is::<Button>() {
-                disclosure::press_once(w);
+            if self.expanded_state.replace(true).is_none() && front.is::<Button>() {
+                disclosure::press_once(front);
             }
             w.update_state(&[State::Expanded(Some(c.state & state::EXPANDED != 0))]);
         } else if self.expanded_state == Some(true) {
@@ -1297,6 +1282,9 @@ impl Native {
             }
             Role::Row | Role::Gridcell => w.reset_state(gtk4::AccessibleState::Selected),
             Role::Radio | Role::Menuitemradio | Role::Menuitemcheckbox => {
+                w.update_state(&[State::Checked(tri(checked))])
+            }
+            Role::Checkbox | Role::Switch if roles::toggles(c) => {
                 w.update_state(&[State::Checked(tri(checked))])
             }
             _ if c.meta.toggle || pressed => {
@@ -1341,7 +1329,7 @@ impl Native {
             && !c.title.is_empty()
             && (c.symbol.is_some() || c.graphic.is_some())
         {
-            captioned_symbol(w.downcast_ref::<Button>().unwrap(), c);
+            captioned_symbol(front.downcast_ref::<Button>().unwrap(), c);
         } else if let Some(photo) = &c.photo {
             // A button can replace its child. Only a direct drawing area keeps its callback.
             if !w.is::<DrawingArea>() || self.drawing.changed(photo) {
@@ -1385,28 +1373,7 @@ impl Native {
                     edit.ink.replace(ink);
                 }
             }
-            if let Some(text) = field
-                .first_child()
-                .and_then(|w| w.first_child())
-                .filter(|w| w.css_name() == "placeholder")
-            {
-                if let Some(old) = self.tint.take() {
-                    text.style_context().remove_provider(&old);
-                }
-                if let Some(colour) = c
-                    .meta
-                    .preferences
-                    .as_ref()
-                    .and_then(|p| p.placeholder_colour)
-                    .map(|pair| c.palette.pick(pair))
-                {
-                    let css = gtk4::CssProvider::new();
-                    css.load_from_string(&format!("* {{color: #{colour:08x};}}"));
-                    text.style_context()
-                        .add_provider(&css, gtk4::STYLE_PROVIDER_PRIORITY_APPLICATION);
-                    self.tint = Some(css);
-                }
-            }
+            hints::line(&mut self.hint, field, c);
         } else if let Some(field) = &editor(w) {
             field.set_editable(field_state(field, c));
             let (purpose, hints) = field_hints(&c.meta);
@@ -1451,7 +1418,7 @@ impl Native {
             }
         } else if let Some(bar) = w.downcast_ref::<ProgressBar>() {
             bar.set_fraction(f64::from(c.value.min(1_000_000)) / 1_000_000.);
-        } else if let Some(button) = w.downcast_ref::<Button>().filter(|_| !c.group) {
+        } else if let Some(button) = front.downcast_ref::<Button>().filter(|_| !c.group) {
             if let Some(icon) = c.symbol {
                 button.set_icon_name(icon);
             } else {

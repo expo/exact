@@ -81,18 +81,21 @@ impl Loader<'_, '_> {
     ) -> Result<(), Vec<crate::CompileError>> {
         let directory = module.parent().unwrap_or(self.app_root);
         let mut grants = self.sources.fetch_grants.take();
-        let names = imported(
-            module,
-            directory,
-            &mut grants,
-            target,
-            self,
-            manifest.or(self.sources.manifest.as_ref()),
-        );
+        let manifest = manifest.or(self.sources.manifest.as_ref());
+        let names = imported(module, directory, &mut grants, target, self, manifest);
         self.sources.fetch_grants = grants;
-        let names = names?;
+        let mut names = names?;
         if let Some(error) = target.and_then(|host| refused_on(host, &names)) {
             return Err(vec![error]);
+        }
+        let actor = manifest.is_some_and(|m| !m.data_actor().is_empty());
+        if (target == Some("android") && actor)
+            || (matches!(target, Some("ios" | "macos"))
+                && (actor || self.units.iter().any(|u| !u.file.collections().is_empty())))
+        {
+            for bindings in names.values_mut() {
+                bindings.shared_session = true;
+            }
         }
         self.load_packages(names, target)
     }
@@ -471,7 +474,10 @@ impl Loader<'_, '_> {
         // Without a target the build of each host decides; compiled app code can subscribe to
         // package streams on every host that implements the package.
         let compiled = imported.is_some_and(|b| b.compiled);
-        let reads = matches!(target, None | Some("linux" | "windows" | "web"));
+        let reads = matches!(
+            target,
+            None | Some("ios" | "macos" | "android" | "linux" | "windows" | "web")
+        );
         let contract_only = |m: &contract_syntax::ModuleDecl| {
             contract_only(m).filter(|_| !((compiled && m.live) || (reads && streams(m))))
         };
@@ -486,7 +492,7 @@ impl Loader<'_, '_> {
                 .iter()
                 .any(|m| m.declared == *member && streams(m));
             let more = if stream {
-                ", and read this stream only on Linux, Windows and the web"
+                ", and read this stream only on iOS, macOS, Android, Linux, Windows and the web"
             } else {
                 ""
             };
@@ -505,11 +511,27 @@ impl Loader<'_, '_> {
             .filter_map(|op| op["name"].as_str())
             .collect();
         let read = |op: &str| imported.is_some_and(|b| b.reads(op)) || names.contains(op);
-        self.sources.imports_module_stream |= file
-            .modules
-            .iter()
-            .any(|m| streams(m) && (read(&m.declared) || read(WHOLE)));
         if !compiled {
+            let shared = imported.is_some_and(|b| b.shared_session);
+            let android_actor = shared && target == Some("android");
+            if let Some(m) = file
+                .modules
+                .iter()
+                .find(|m| (android_actor || streams(m)) && (read(&m.declared) || read(WHOLE)))
+            {
+                if shared {
+                    let message = if target == Some("android") {
+                        format!("To call `{}` from `{name}` on Android, use Contract or remove dataActor from app.json.", m.declared)
+                    } else {
+                        format!("To read the stream `{}` from `{name}` in app.ts on iOS or macOS, use a standalone app without dataActor or collections.", m.declared)
+                    };
+                    return Err(vec![locate(
+                        &m.declared,
+                        super::name_error("contract-module-kind", message, span),
+                    )]);
+                }
+                self.sources.imports_module_stream = true;
+            }
             if let Some(op) = presses.iter().find(|op| read(op)) {
                 return Err(vec![locate(op, needs_press(op, name, "", span))]);
             }
@@ -658,7 +680,7 @@ fn secret_refusal(
     lines: &[String],
     reserved: &exact_js_admit::secrets::Reservations,
     host: Option<&str>,
-    collection: bool,
+    (collection, account): (bool, bool),
     actor: bool,
 ) -> Option<crate::CompileError> {
     use exact_js_admit::secrets::{self, Forwarded, Links};
@@ -732,7 +754,7 @@ fn secret_refusal(
         ));
     }
     let host = host?;
-    if matches!(host, "ios" | "macos" | "android") || host == "linux" && actor && !collection {
+    if matches!(host, "ios" | "macos" | "android") || host == "linux" && actor {
         let store = secrets::secret_store(host, collection);
         let message = secrets::unapplied_policy(store, &kept)?;
         return Some(refuse("contract-module-target-unsupported", message, site));
@@ -741,7 +763,7 @@ fn secret_refusal(
         "The web cannot load `exact:secrets`, because every script of a page can read what the page \
          stores. Remove the import. Let your server keep the login in an HttpOnly cookie."
             .into()
-    } else if host == "linux" && !collection {
+    } else if host == "linux" && !account {
         "linux loads `exact:secrets` only in an app with `dataActor`. Remove the import from this \
          target's entry, or name the sources that use the secret in `dataActor` in app.json."
             .into()
@@ -793,6 +815,8 @@ fn imported(
             .map(|(name, _)| name.to_owned())
             .collect(),
     });
+    let actor = manifest.is_some_and(|m| !m.data_actor().is_empty());
+    let android_actor = actor && target == Some("android");
     let mut next = vec![module.to_path_buf()];
     while let Some(file) = next.pop() {
         if !seen.insert(file.clone()) || file.components().any(|c| c.as_os_str() == "node_modules")
@@ -811,6 +835,12 @@ fn imported(
                 if let Ok(Some(mut export)) =
                     exact_js_admit::app_grant_export(program, &mut Default::default())
                 {
+                    if android_actor && (!export.sockets.is_empty() || !export.secrets.is_empty()) {
+                        let at =
+                            oxc_span::Span::new(export.range.start as u32, export.range.end as u32);
+                        refusal = Some(("Android dataActor cannot use WebSocket or exact:secrets. Remove net.websocket and secret.keep grants or move those operations out of the app.".into(), at));
+                        return;
+                    }
                     secret_lines = std::mem::take(&mut export.secrets);
                     *grants = crate::grants::FetchGrants::read(export, &text);
                 }
@@ -824,6 +854,14 @@ fn imported(
         });
         if let Some(grants) = grants.as_mut().filter(|_| file == module) {
             grants.exports.clone_from(&own.names);
+        }
+        if android_actor {
+            if let Some((spec, _, at)) = imports
+                .iter()
+                .find(|(s, _, _)| matches!(s.as_str(), "exact:app" | "exact:table"))
+            {
+                refusal = Some((format!("Android dataActor cannot import {spec}. Remove the import from the TypeScript module or remove dataActor from app.json."), *at));
+            }
         }
         if let Some((message, at)) = refusal {
             let mut error = super::name_error(
@@ -894,18 +932,16 @@ fn imported(
     }
     if walked.iter().any(|w| w.direct.is_some()) {
         let host = target.or(loader.cx.page_target.as_deref());
-        let collection = loader
-            .units
-            .iter()
-            .any(|u| !u.file.collections().is_empty());
-        let actor = manifest.is_some_and(|m| !m.data_actor().is_empty());
+        let mut collections = loader.units.iter().flat_map(|u| u.file.collections());
+        let collection = collections.clone().next().is_some();
+        let account = collections.any(|c| c.partition.is_some());
         if let Some(error) = secret_refusal(
             module,
             &walked,
             &secret_lines,
             &reserved,
             host,
-            collection,
+            (collection, account),
             actor,
         ) {
             return Err(vec![error]);
@@ -1040,6 +1076,7 @@ struct ImportedNames {
     members: BTreeSet<String>,
     /// True when scanned from compiled app code (`app.rs`/`app.c`) rather than `app.ts`.
     compiled: bool,
+    shared_session: bool,
     #[cfg(feature = "ts-imports")]
     star: bool,
     /// One package can be imported by several files in the same directory.

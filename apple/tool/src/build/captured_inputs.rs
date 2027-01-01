@@ -11,6 +11,7 @@ pub struct CapturedInputs {
 pub struct LinkSelection {
     pub motion: bool,
     pub native: bool,
+    pub image_events: bool,
     pub reports: bool,
     pub development: bool,
     pub inspect: bool,
@@ -56,6 +57,7 @@ impl CapturedInputs {
             || exact_core_link::plan_uses_refresh(plan)
             || plan.handlers.iter().any(|h| match h.event {
                 Press | Input | Change | Key | Keyup | Keycapture | Hover | Submit => true,
+                Focus | Blur | Focusin | Focusout => true,
                 Accessibilityfocuschange | ExactDetentChange | Selectionchange => true,
                 Intersect | Resize | Truncationchange | Scrolldragstart | Scrolldragend | Load
                 | Error | Message | Atompress => true,
@@ -125,7 +127,7 @@ impl CapturedInputs {
         let controller = navigation || links.dialog_owner;
         let inspect = links.inspect || links.development;
         // Workers accept posted input. Viewport and decision queries are synchronous.
-        let posted = links.native && self.shown;
+        let posted = (links.native || links.image_events) && self.shown;
         let receipts = self.clock || appkit;
         let counted = self.shown && self.clock && !appkit;
         if counted {
@@ -213,7 +215,8 @@ impl CapturedInputs {
             let take = publishes_images && name == "take";
             let access = link_or(take && links.accessible, "_accessible","");
             let pair = link_or(take && links.reports, "_paired","");
-            let symbol = format!("{prefix}{name}{access}{pair}");
+            let entry = if name == "native" && !links.native { "image_result" } else { name };
+            let symbol = format!("{prefix}{entry}{access}{pair}");
             *header += &format!("{result} {symbol}({args});\n");
             *swift += &format!("let exact_{namespace}_{name} = {symbol}\n");
         }
@@ -364,12 +367,21 @@ pub(super) fn add_event_sources(
 }
 
 impl super::swift_hooks::SwiftHooks {
+    pub(super) fn needs_native_input(&self) -> bool {
+        self.reads_input_rows()
+            || self.gesture_commits
+            || self.paste
+            || self.growing_textarea
+            || self.native_views
+            || self.surface_events
+    }
+
     pub(super) fn layout_sources(&self, keyboard: bool, sources: &mut Vec<PathBuf>) {
         sources.swift(
-            keyboard || self.viewport || self.growing_textarea,
+            keyboard || self.viewport || self.resize_textarea,
             "keyboard/LayoutAnimation",
         );
-        sources.swift(self.growing_textarea, "keyboard/FieldResize");
+        sources.swift(self.resize_textarea, "keyboard/FieldResize");
     }
 
     pub(crate) fn select_editors(
@@ -426,19 +438,23 @@ impl super::swift_hooks::SwiftHooks {
         sources.swift(self.field_presses, "fonts/FieldPress");
         sources.swift(self.field_presses, "selection/PressTextArea");
         sources.swift(self.growing_textarea, "swift/GrowingTextArea");
-        if self.font_lines {
-            let reader = sources
-                .iter()
-                .any(|p| p.ends_with("selection/SelectableParagraph.swift"));
-            sources.swift(self.growing_textarea || reader, "fonts/LayoutLines");
-            sources.swift(self.growing_textarea, "fonts/EditorLines");
-            sources.swift(reader, "fonts/ReaderLayout");
-        }
+        self.select_line_layout(sources, self.growing_textarea);
         sources.swift(self.field_selection, "swift/TextAreaSelection");
         sources.swift(self.padded_fields, "swift/InsetTextField");
         sources.swift(self.spaced_fields, "swift/FieldSpacing");
         sources.swift(self.search_field, "search/SearchField");
         sources.swift(search_insets, "search/InsetSearchTextField");
+    }
+
+    pub(super) fn select_line_layout(&self, sources: &mut Vec<PathBuf>, editor: bool) {
+        let reader = self.font_lines
+            && sources
+                .iter()
+                .any(|p| p.ends_with("selection/SelectableParagraph.swift"));
+        sources.swift(editor && !self.font_lines, "fonts/NormalBox");
+        sources.swift(editor || reader, "fonts/LayoutLines");
+        sources.swift(editor, "fonts/EditorLines");
+        sources.swift(reader, "fonts/ReaderLayout");
     }
 }
 

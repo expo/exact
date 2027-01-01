@@ -516,6 +516,55 @@ component Heading(word: string):
 }
 
 #[test]
+fn conditional_controls_follow_enclosing_titles() {
+    check(
+        r#"component App:
+  state enabled = true
+  state locked = false
+  state daily = false
+  action rename:
+    daily = !daily
+  view:
+    column:
+      text (daily ? "Daily notifications" : "Notifications") id="caption"
+      if enabled:
+        input type="checkbox" switch checked=enabled aria-labelledby="caption" testId="alerts"
+        if locked:
+          text "Locked"
+        else:
+          button "Caption" aria-labelledby="action caption" testId="target"
+      text "Edit" id="action"
+      button "Rename" press=rename testId="rename""#,
+        &[
+            ("alerts", "Notifications"),
+            ("target", "Edit Notifications"),
+        ],
+        "rename",
+        &[
+            ("alerts", "Daily notifications"),
+            ("target", "Edit Daily notifications"),
+        ],
+        Labels(&[], &["caption", "action caption"]),
+    );
+}
+
+#[test]
+fn a_conditional_button_cannot_use_a_duplicate_id_to_name_itself() {
+    check(
+        &form(
+            r#"text "Outer" id="remove"
+      text "Draft" id="title"
+      if !on:
+        button "Remove" id="remove" aria-labelledby="remove title" testId="target""#,
+        ),
+        &[("target", "Remove")],
+        "",
+        &[],
+        Refused("declared more than once"),
+    );
+}
+
+#[test]
 fn names_outside_the_current_scope_keep_the_caption() {
     let caption = &[("target", "Caption")];
     check(
@@ -528,17 +577,6 @@ fn names_outside_the_current_scope_keep_the_caption() {
         "",
         &[],
         Labels(&[], &["a", "a"]),
-    );
-    check(
-        &form(
-            r#"text "Outer" id="a"
-      if !on:
-        button "Caption" aria-labelledby="a" testId="target""#,
-        ),
-        caption,
-        "",
-        &[],
-        Labels(&[], &["a"]),
     );
     check(
         &form(

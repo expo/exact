@@ -45,8 +45,12 @@ impl DoorWork {
         &self.capability
     }
     pub fn picture(&self) -> Option<&exact_core_engine::Picture> {
+        self.engine_capability()?.picture.as_ref()
+    }
+    /// What names the request to the engine, unless a source of the origin made it.
+    pub fn engine_capability(&self) -> Option<&exact_core_engine::Capability> {
         match &self.work.capability {
-            Capability::Engine(cap) => cap.picture.as_ref(),
+            Capability::Engine(cap) => Some(cap),
             Capability::Source(_) => None,
         }
     }
@@ -144,9 +148,10 @@ pub(crate) fn credentialed(headers: &[(String, String)]) -> bool {
 /// nothing the carrier said.
 pub(crate) fn scrubbed(kind: FailureKind) -> String {
     match kind {
-        FailureKind::Network => "the request did not reach its server",
+        FailureKind::Network => "the connection failed; the server may have the request",
+        FailureKind::Unsent => "the request was not applied",
         FailureKind::Timeout => "the request timed out",
-        FailureKind::Refused => "the request was refused before it was sent",
+        FailureKind::Refused => "the request was refused",
         FailureKind::Status => "the server answered the request with an error",
         FailureKind::Decode => "the server's answer could not be read",
     }
@@ -382,4 +387,9 @@ where
         self.work.push(work.clone());
         Verdict::Delayed
     }
+}
+
+#[test]
+fn a_refusal_does_not_claim_the_request_was_unsent() {
+    assert_eq!(scrubbed(FailureKind::Refused), "the request was refused");
 }

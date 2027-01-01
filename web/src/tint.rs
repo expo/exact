@@ -1,7 +1,7 @@
 //! `AccentColor` on the web, from the design or an `accent-color`: the accent of controls, links
 //! and fills.
 use crate::{census::Census, dial, mode, plan::Plan, projection::styles};
-use exact_kernel_style::StyleId;
+use exact_kernel_style::{gradient::color_css, style::roles, ColorValue, StyleId};
 use exact_plan::{BindingKind, BindingsRow, Code, StrId, Value};
 
 /// Black or white on `--exact-accent`, whichever has the higher contrast ratio of WCAG 2.2. The two
@@ -24,19 +24,37 @@ fn value(plan: &Plan) -> Option<StrId> {
     Some(row.value)
 }
 
+pub(crate) fn mentions_accent(text: &str) -> bool {
+    text.contains("AccentColor")
+}
+
 /// Whether an `accent-color` colours text and fills too: the design has an accent, or the app sets
 /// one and reads the role. Other apps pay no bytes for the variables.
 pub(crate) fn enabled(plan: &Plan) -> bool {
     let sets = |b: BindingsRow| b.kind == BindingKind::Style && b.id == StyleId::AccentColor as u16;
     value(plan).is_some()
-        || plan.bindings.iter().any(sets) && plan.strings.iter().any(|s| s.contains("AccentColor"))
+        || plan.bindings.iter().any(sets) && plan.strings.iter().any(mentions_accent)
 }
 
-/// The document's rules, empty for a design without an accent. A link keeps the design's accent
-/// where an `accent-color` replaces it for the controls.
+/// The document's rules, empty for a design without an accent whose app publishes none of its own.
+/// A link keeps the page's accent where an `accent-color` replaces it for the controls.
 pub(crate) fn sheet(plan: &Plan, census: &Census) -> Result<Accent, String> {
     let Some(accent) = value(plan) else {
-        return Ok(Accent::default());
+        if !enabled(plan) {
+            return Ok(Accent::default());
+        }
+        let root = match &census.fragment {
+            Some(_) => ":scope",
+            None => ":root",
+        };
+        let id = roles::role("AccentColor").expect("the kernel declares the accent role");
+        let mut css = format!("{root}{{--exact-linktext:");
+        color_css(&mut css, ColorValue::Role(id));
+        css.push('}');
+        return Ok(Accent {
+            css,
+            ..Accent::default()
+        });
     };
     let binding = BindingsRow {
         kind: BindingKind::Style,

@@ -269,6 +269,79 @@ fn dev_server_streams_html_with_reload() {
 }
 
 #[test]
+fn a_preview_loads_only_in_a_frame_of_the_same_host() {
+    let dir = tempfile::tempdir().unwrap();
+    let page = format!("<head>{}</head><body></body>", exact_static_web::DEV_ORIGIN);
+    fs::write(dir.path().join("index.html"), page).unwrap();
+    fs::write(dir.path().join("exact-preview.x.mjs"), "previewPaths").unwrap();
+    let mut server = DevServer::bind(dir.path().into(), Some(0), true, false).unwrap();
+    let previews = server.serve_previews(dir.path()).unwrap().unwrap();
+    assert!(matches!(previews, PreviewOrigin::Port(_)));
+    *server.state.active.lock().unwrap() = Arc::new(ActiveState {
+        retained: vec![dir.path().into()],
+        previews: Some(previews),
+        ..ActiveState::default()
+    });
+    let port = server.preview_port.unwrap();
+    assert_ne!(port, server.port());
+
+    let ask = |port: u16, headers: &str| {
+        let mut stream = TcpStream::connect((Ipv4Addr::LOCALHOST, port)).unwrap();
+        write!(stream, "GET / HTTP/1.1\r\n{headers}\r\n").unwrap();
+        let mut reply = String::new();
+        stream.read_to_string(&mut reply).unwrap();
+        reply
+    };
+    let lan = Ipv4Addr::new(192, 168, 1, 20).to_string();
+    for host in ["localhost", "127.0.0.1", &lan] {
+        let page = ask(
+            server.port(),
+            &format!("Host: {host}:{}\r\n", server.port()),
+        );
+        assert!(
+            page.contains(&format!("<head>http://{host}:{port}</head>")),
+            "{page}"
+        );
+    }
+    for (at, site, dest, status) in [
+        (port, "same-site", "iframe", 200),
+        (port, "same-origin", "script", 200),
+        (port, "same-site", "script", 403),
+        (port, "cross-site", "iframe", 403),
+        (server.port(), "same-site", "iframe", 403),
+    ] {
+        let headers =
+            format!("Host: 127.0.0.1:{at}\r\nSec-Fetch-Site: {site}\r\nSec-Fetch-Dest: {dest}\r\n");
+        let reply = ask(at, &headers);
+        assert!(
+            reply.starts_with(&format!("HTTP/1.1 {status} ")),
+            "{site} {dest}: {reply}"
+        );
+    }
+}
+
+#[test]
+fn a_public_preview_origin_differs_from_the_page() {
+    let page = "https://gallery.example/";
+    assert_eq!(preview_origin_for(page, Some(" ")), Ok(None));
+    let origin = preview_origin_for(page, Some(" https://stories.example/ ")).unwrap();
+    assert_eq!(origin.as_deref(), Some("https://stories.example"));
+    for value in [
+        page,
+        "https://stories.example/v1",
+        "https://stories.example/?theme=dark",
+        "https://stories.example/#story",
+        "https://name:secret@stories.example/",
+        "https://stories.exam\nple/",
+        "file:///stories",
+        "stories",
+    ] {
+        let why = preview_origin_for(page, Some(value)).unwrap_err();
+        assert!(why.contains("EXACT_DEV_PREVIEW_URL"), "{value}: {why}");
+    }
+}
+
+#[test]
 fn an_image_outlives_a_build_that_changed_nothing() {
     let app = tempfile::tempdir().unwrap();
     let write = |path: &str, text: &str| fs::write(app.path().join(path), text).unwrap();
@@ -667,8 +740,8 @@ fn compile_ios_revision_pairs_plan_and_bytecode_and_refuses_broken_app_ts() {
     )
     .unwrap();
 
-    let mut server = DevServer::bind(root.into(), Some(0), false, false).unwrap();
-    server.ios_compiler = Some(Box::new(contract::CompileSession::new()));
+    let mut server =
+        DevServer::bind_with_ios(root.into(), Some(0), false, false, Some("1")).unwrap();
     let first = server.refresh();
     assert!(first.passed, "{}", first.summary);
     let manifest = |server: &DevServer, revision: &str| {
@@ -680,6 +753,7 @@ fn compile_ios_revision_pairs_plan_and_bytecode_and_refuses_broken_app_ts() {
         )
         .0
     };
+    finish_ios(&mut server);
     assert_eq!(manifest(&server, &first.revision), 200);
     let latest = |server: &DevServer| {
         server
@@ -705,10 +779,9 @@ fn compile_ios_revision_pairs_plan_and_bytecode_and_refuses_broken_app_ts() {
         "export const shout = (word: string): number => word;\n",
     )
     .unwrap();
-    assert!(
-        compile_ios_revision(server.ios_compiler.as_deref_mut().unwrap(), root, "bad").is_none()
-    );
+    assert!(compile_ios_revision(&mut contract::CompileSession::new(), root, "bad").is_none());
     let broken = server.refresh();
+    finish_ios(&mut server);
     assert_eq!(manifest(&server, &broken.revision), 404);
     assert_eq!(latest(&server).revision, first.revision);
 
@@ -721,6 +794,7 @@ fn compile_ios_revision_pairs_plan_and_bytecode_and_refuses_broken_app_ts() {
     let third = server.refresh();
     assert!(third.passed, "{}", third.summary);
     assert_eq!(manifest(&server, &first.revision), 200);
+    finish_ios(&mut server);
     let ok3 = latest(&server);
     assert_eq!(ok3.revision, third.revision);
     assert!(ok3.plan.starts_with(b"EXPL"));
@@ -776,20 +850,18 @@ struct Demo;
 exact_app::export!(Demo: echo);
 impl Demo {
     async fn echo(&self, word: String) -> Result<String, Error> {
-        #[cfg(target_os = "ios")]
-        {
-            use std::io::Write;
-            std::net::TcpStream::connect("ADDRESS").unwrap().write_all(word.as_bytes()).unwrap();
-        }
+        PROBE
         Ok(word)
     }
 }
 "#;
-    fs::write(
-        root.join("app.rs"),
-        library.replace("ADDRESS", &address.to_string()),
-    )
-    .unwrap();
+    let probe = r#"use std::io::Write;
+        std::net::TcpStream::connect("ADDRESS").unwrap().write_all(word.as_bytes()).unwrap();"#;
+    let source = root.join("app.rs");
+    let installed = library
+        .replace("PROBE", probe)
+        .replace("ADDRESS", &address.to_string());
+    fs::write(&source, installed).unwrap();
     let edit = |word: &str| {
         let page = format!(
             "component App:\n  resource answer = echo(\"{word}\") as shape string\n  view:\n    text answer\n"
@@ -799,10 +871,16 @@ impl Demo {
     edit("bundled");
     let mut server = DevServer::bind(root.into(), Some(0), false, false).unwrap();
     assert!(
-        server.ios_compiler.is_some(),
+        server
+            .state
+            .ios_requested
+            .as_ref()
+            .is_some_and(|flag| flag.load(Ordering::Relaxed)),
         "run with EXACT_DEV_EMIT_IOS=1"
     );
-    let device = Simulator::fresh_named("live-ios-rust").unwrap();
+    let name =
+        std::env::var("EXACT_TEST_SIMULATOR_NAME").unwrap_or_else(|_| "live-ios-rust".into());
+    let device = Simulator::fresh_named(&name).unwrap();
     let status = Command::new(std::env::current_exe().unwrap())
         .args([
             "--ignored",
@@ -832,15 +910,65 @@ impl Demo {
         assert_eq!(received, word);
     };
     expect("bundled");
+    // Web refuses raw sockets. Only the installed library can report the edited word.
+    fs::write(source, library.replace("PROBE", "")).unwrap();
     edit("edited");
     let built = server.refresh();
     assert!(built.passed, "{}", built.summary);
+    finish_ios(&mut server);
     let path = format!("/__exact_dev/ios/{}/manifest.json", built.revision);
     let (status, _, body) = request(&server, "GET", &path, "");
     assert_eq!(status, 200);
     let manifest: serde_json::Value = serde_json::from_str(&body).unwrap();
     assert_eq!(manifest.get("ibc"), Some(&serde_json::Value::Null));
     expect("edited");
+}
+
+fn finish_ios(server: &mut DevServer) {
+    server.advance_ios(true);
+    server.wait_ios(&mut InputWatch::new(&server.app));
+    server.advance_ios(true);
+}
+
+#[test]
+fn ios_coalesces_web_saves_and_discards_late_results() {
+    let app = tempfile::tempdir().unwrap();
+    let mut server =
+        DevServer::bind_with_ios(app.path().into(), Some(0), false, false, Some("1")).unwrap();
+    fs::write(
+        app.path().join("app.json"),
+        r#"{"app":{"id":"org.example.edits","name":"Edits"}}"#,
+    )
+    .unwrap();
+    let now = Instant::now();
+    let edit = |server: &mut DevServer, label| {
+        fs::write(
+            app.path().join("app.contract"),
+            format!("component App:\n  view:\n    text \"{label}\"\n"),
+        )
+        .unwrap();
+        let built = server.refresh();
+        assert!(built.passed, "{}", built.summary);
+        server.advance_ios_at(now);
+        built.revision
+    };
+    let mut watch = InputWatch::new(app.path());
+    edit(&mut server, "one");
+    edit(&mut server, "two");
+    edit(&mut server, "three");
+    assert_eq!(server.ios.as_ref().unwrap().generation, 1);
+    server.wait_ios(&mut watch);
+    server.advance_ios_at(now);
+    assert_eq!(server.ios.as_ref().unwrap().generation, 3);
+    server.wait_ios(&mut watch);
+    // The next scan finds a fourth save after collecting the third result.
+    let last = edit(&mut server, "four");
+    assert_eq!(request(&server, "GET", "/__exact_dev/version", "").2, last);
+    assert!(server.state.active.lock().unwrap().ios_revisions.is_empty());
+    finish_ios(&mut server);
+    let active = server.state.active.lock().unwrap();
+    assert_eq!(active.ios_revisions.len(), 1);
+    assert_eq!(active.version(true), last);
 }
 
 #[test]
@@ -858,12 +986,26 @@ fn ios_poll_skips_a_web_build_with_a_broken_ios_import() {
     let card = "component Card:\n  view:\n    text \"First\"\n";
     write("card.contract", card);
     write("card.ios.contract", card);
-    let mut server = DevServer::bind(app.path().into(), Some(0), false, false).unwrap();
-    server.ios_compiler = Some(Box::new(contract::CompileSession::new()));
+    let mut server =
+        DevServer::bind_with_ios(app.path().into(), Some(0), false, false, Some("on-demand"))
+            .unwrap();
     let version = "/__exact_dev/ios/version";
-    assert_eq!(request(&server, "GET", version, "").2, "");
     let first = server.rebuild();
     assert!(first.passed, "{}", first.summary);
+    assert_eq!(request(&server, "HEAD", version, "").0, 200);
+    assert_eq!(
+        request(&server, "GET", version, "Sec-Fetch-Site: cross-site\r\n").0,
+        403
+    );
+    server.advance_ios(true);
+    assert!(server.ios.is_none());
+    assert_eq!(
+        request(&server, "GET", version, "").2,
+        "",
+        "web publication waited for iOS"
+    );
+    finish_ios(&mut server);
+    assert_eq!(request(&server, "GET", version, "").2, first.revision);
     write(
         "card.ios.contract",
         "component Card:\n  view:\n    text (\n",
@@ -875,6 +1017,7 @@ fn ios_poll_skips_a_web_build_with_a_broken_ios_import() {
         request(&server, "GET", "/__exact_dev/version", "").2,
         second.revision
     );
+    finish_ios(&mut server);
     let manifest = format!("/__exact_dev/ios/{}/manifest.json", second.revision);
     assert_eq!(request(&server, "GET", &manifest, "").0, 404);
     let poll = format!("{version}?{}", first.revision);
@@ -882,6 +1025,7 @@ fn ios_poll_skips_a_web_build_with_a_broken_ios_import() {
     write("card.ios.contract", &card.replace("First", "Third"));
     let third = server.refresh();
     assert!(third.passed, "{}", third.summary);
+    finish_ios(&mut server);
     let repaired = request(&server, "GET", &poll, "").2;
     assert_ne!(repaired, first.revision);
     let manifest = format!("/__exact_dev/ios/{repaired}/manifest.json");
@@ -936,18 +1080,35 @@ component Card:
 
     let mut inputs = InputWatch::new(&app);
     inputs.opens(Some("web"));
-    let mut server = DevServer::bind(app.clone(), Some(0), false, false).unwrap();
-    server.ios_compiler = Some(Box::new(contract::CompileSession::new()));
-    let mut publish = |manual| {
-        inputs.rebuild(manual, |watch| {
+    let mut server =
+        DevServer::bind_with_ios(app.clone(), Some(0), false, false, Some("1")).unwrap();
+    let scan = |manual, inputs: &mut InputWatch, server: &mut DevServer| {
+        let admitted = inputs.rebuild(manual, |watch| {
             let outcome = server.refresh();
             assert!(outcome.passed, "{}", outcome.summary);
             report_build(watch, outcome);
         });
+        server.advance_ios(admitted);
+    };
+    scan(true, &mut inputs, &mut server);
+    // Save after the compiler has read the new package, before its paths reach the watcher.
+    server.wait_ios_after(&mut inputs, |inputs| {
+        write(
+            detail,
+            "component Detail:\n  view:\n    text \"During compilation\"\n",
+        );
+        inputs.scan_after_timestamp_margin();
+    });
+    scan(false, &mut inputs, &mut server);
+    assert!(server.state.active.lock().unwrap().ios_revisions.is_empty());
+    let mut publish = |manual| {
+        scan(manual, &mut inputs, &mut server);
+        server.wait_ios(&mut inputs);
+        scan(false, &mut inputs, &mut server);
         let active = server.state.active.lock().unwrap();
         (active.revision.clone(), active.version(true).to_owned())
     };
-    let (web, first) = publish(true);
+    let (web, first) = publish(false);
     assert!(!first.is_empty());
     write("card.contract", &card.replace("First", "Browser"));
     let (edited, second) = publish(false);
@@ -1062,4 +1223,270 @@ fn only_the_web_takes_a_release_preview() {
             "{host}"
         );
     }
+}
+
+#[test]
+fn only_a_word_edit_can_update_the_open_page() {
+    let app = tempfile::tempdir().unwrap();
+    let root = app.path().canonicalize().unwrap();
+    fs::write(
+        root.join("app.json"),
+        r#"{"app":{"id":"com.example.words","name":"Words"}}"#,
+    )
+    .unwrap();
+    fs::write(
+        root.join("app.contract"),
+        include_str!("../../../../apps/web-fixture/texts/app.contract"),
+    )
+    .unwrap();
+    let strings = root.join("strings");
+    fs::create_dir(&strings).unwrap();
+    let en = r#"{"count":"{n} items","add":"Add"}"#;
+    let de = r#"{"count":"{n} Dinge","add":"Mehr"}"#;
+    fs::write(strings.join("en.json"), en).unwrap();
+    fs::write(strings.join("de.json"), de).unwrap();
+    let mut server = DevServer::bind(root, Some(0), false, false).unwrap();
+    let first = server.refresh();
+    assert!(first.passed, "{}", first.summary);
+    let mut save = |tag: &str, text: &str| {
+        let path = strings.join(format!("{tag}.json"));
+        if text.is_empty() {
+            fs::remove_file(&path).unwrap();
+        } else {
+            fs::write(&path, text).unwrap();
+        }
+        let old = server.state.active.lock().unwrap().revision.clone();
+        let outcome = server.publish(false, Some(&path), || false);
+        let version = request(
+            &server,
+            "GET",
+            &format!("/__exact_dev/version?{old}&texts"),
+            "",
+        )
+        .2;
+        (outcome, version)
+    };
+    let (updated, version) = save("de", &de.replace("Mehr", "Weiter"));
+    assert_eq!(version, format!("{} de", updated.revision));
+    for (tag, text, pass) in [
+        ("fr", de, true),
+        ("fr", "", true),
+        ("en", &en.replace("Add", "More"), true),
+        ("de", r#"{"count":"{n} Dinge"}"#, true),
+        ("de", r#"{"count":"{wrong} Dinge"}"#, false),
+        ("de", "{", false),
+        ("de", de, true),
+    ] {
+        let (result, version) = save(tag, text);
+        assert_eq!(result.passed, pass, "{}", result.summary);
+        assert_eq!(version, result.revision);
+    }
+}
+
+/// A page keeps its state through a save of a view that it has not loaded (LLP 1243.001 D6).
+#[test]
+fn a_saved_view_reaches_the_open_pages_without_a_reload() {
+    let dir = tempfile::tempdir().unwrap();
+    let app = dir.path().join("app");
+    fs::create_dir(&app).unwrap();
+    fs::write(
+        app.join("app.json"),
+        r#"{"app":{"id":"test.views","name":"Views"},"web_routes":{"client_shell":true}}"#,
+    )
+    .unwrap();
+    let (mut routes, mut views) = (String::new(), String::new());
+    for page in 1..8 {
+        routes += &format!("  page{page} \"/page{page}\" render=client\n");
+        views += &format!("      if top(nav).name == \"page{page}\":\n        column:\n");
+        for row in 0..12 {
+            views += &format!("          text `Page {page} row {row} ${{n + {row}}}`\n");
+        }
+    }
+    let source = format!(
+        "routes nav:\n  home \"/\" render=client\n{routes}\ncomponent App:\n  state n = 0\n  action visit(url: string):\n    nav = push(nav, url)\n  view:\n    main navigationKey=top(nav).id.toString() navigate=visit:\n      text `Total ${{n}}`\n{views}"
+    );
+    let save = |text: &str| fs::write(app.join("app.contract"), text).unwrap();
+    save(&source);
+    let mut server = DevServer::bind(app.clone(), Some(0), false, false).unwrap();
+    let ask = |server: &DevServer, revision: &str| {
+        let (status, _, body) =
+            request(server, "GET", &format!("/__exact_dev/views?{revision}"), "");
+        (status == 200).then(|| serde_json::from_str::<serde_json::Value>(&body).unwrap())
+    };
+    let first = server.rebuild();
+    assert!(first.passed, "{}", first.summary);
+    let shown = ask(&server, &first.revision).unwrap();
+
+    // Text, and an element that renumbers every later view.
+    let edited = source.replace("Page 3 row 1 ", "Page 3 edited ");
+    let added = edited.replace(
+        "          text `Page 3 row 2 ",
+        "          text \"Added\"\n          text `Page 3 row 2 ",
+    );
+    for text in [&edited, &added] {
+        save(text);
+        let next = server.refresh();
+        let answer = ask(&server, &first.revision).expect("the page takes the view");
+        assert_eq!(answer["revision"], next.revision.as_str());
+        assert_ne!(answer["paths"]["page3"], shown["paths"]["page3"]);
+        assert_eq!(answer["paths"]["page2"], shown["paths"]["page2"]);
+    }
+
+    // A start serves the last run's site before it has built, and learns the views from the build.
+    let mut active = ActiveState::default();
+    {
+        let shown = server.state.active.lock().unwrap();
+        active.revision.clone_from(&shown.revision);
+        active.retained.clone_from(&shown.retained);
+    }
+    let started = active.revision.clone();
+    *server.state.active.lock().unwrap() = Arc::new(active);
+    assert_eq!(server.refresh().revision, started);
+    save(&edited);
+    server.refresh();
+    assert!(ask(&server, &started).is_some());
+
+    save(&added.replace("Total ", "Sum "));
+    let shared = server.refresh();
+    assert_eq!(ask(&server, &first.revision), None);
+    let forced = server.rebuild();
+    assert_eq!(ask(&server, &shared.revision), None);
+
+    save("component App:");
+    assert!(!server.refresh().passed);
+    assert_eq!(ask(&server, &forced.revision), None);
+    save(&source);
+    assert!(server.refresh().passed);
+    assert_eq!(ask(&server, &forced.revision), None);
+}
+
+/// Seeds: without the check just before publication, `held` sees a new revision. With the
+/// translation of an unpublished build, the page keeps the word that was removed.
+#[test]
+fn seeded_a_newer_save_keeps_the_published_site() {
+    let app = tempfile::tempdir().unwrap();
+    let root = app.path().canonicalize().unwrap();
+    let write = |path: &str, text: &str| fs::write(root.join(path), text).unwrap();
+    write(
+        "app.json",
+        r#"{"app":{"id":"com.example.words","name":"Words"}}"#,
+    );
+    let source = include_str!("../../../../apps/web-fixture/texts/app.contract");
+    let titled = |title: &str| format!("{source}      text \"{title}\"\n");
+    write("app.contract", &titled("Zero"));
+    fs::create_dir(root.join("strings")).unwrap();
+    write("strings/en.json", r#"{"count":"{n} items","add":"Add"}"#);
+    write("strings/de.json", r#"{"count":"{n} Dinge","add":"Mehr"}"#);
+    let mut inputs = InputWatch::new(&root);
+    let mut server = DevServer::bind(root.clone(), Some(0), false, false).unwrap();
+    assert!(server.refresh().passed);
+
+    // Save `first`, and `then` while its build runs. Returns the page and what an open page hears.
+    let mut save = |first: (&str, &str), then: Option<(&str, &str)>| {
+        let old = request(&server, "GET", "/__exact_dev/version?", "").2;
+        write(first.0, first.1);
+        let mut then = then;
+        let mut published = Vec::new();
+        inputs.rebuild(false, |inputs| {
+            let changed = inputs.changed().unwrap().clone();
+            let only = changed.first().filter(|_| changed.len() == 1).cloned();
+            let newer = then.take();
+            let held = newer.is_some();
+            let built = server.publish(false, only.as_deref(), || {
+                if let Some((path, text)) = newer {
+                    write(path, text);
+                }
+                inputs.superseded()
+            });
+            assert_eq!(built.superseded, held, "{}", built.summary);
+            let now = request(&server, "GET", "/__exact_dev/version?", "").2;
+            assert_eq!(now == old, held);
+            if !held {
+                published.push(built.passed);
+            }
+            super::super::report_build(inputs, built);
+        });
+        assert_eq!(published.len(), 1);
+        let heard = request(
+            &server,
+            "GET",
+            &format!("/__exact_dev/version?{old}&texts"),
+            "",
+        );
+        let (status, _, page) = request(&server, "GET", "/", "");
+        assert_eq!(status == 200, published[0]);
+        (page, heard.2.contains(" de"))
+    };
+
+    let (page, _) = save(
+        ("app.contract", &titled("First")),
+        Some(("app.contract", &titled("Second"))),
+    );
+    assert!(page.contains("Second") && !page.contains("First"));
+    // Good, then broken: the error is shown. Broken, then good: it is not.
+    let (page, _) = save(
+        ("app.contract", &titled("Third")),
+        Some(("app.contract", "component App:\n  view:\n    nonsense\n")),
+    );
+    assert!(page.contains("nonsense"), "{page}");
+    let (page, _) = save(("app.contract", &titled("Fourth")), None);
+    assert!(page.contains("Fourth"));
+    let (page, _) = save(
+        ("app.contract", "component App:\n  view:\n    nonsense\n"),
+        Some(("app.contract", &titled("Fifth"))),
+    );
+    assert!(page.contains("Fifth"));
+
+    let word = |server: &DevServer| request(server, "GET", "/exact-texts/de.json", "").2;
+    // The first edit takes a whole build, because a word is gone. The second changes one word of
+    // that build, which no page has.
+    let (_, in_place) = save(
+        ("strings/de.json", r#"{"count":"{n} Dinge"}"#),
+        Some(("strings/de.json", r#"{"count":"{n} Sachen"}"#)),
+    );
+    assert!(!in_place);
+    // From the published site, one word is an update in place again.
+    let (page, in_place) = save(("strings/de.json", r#"{"count":"{n} Stück"}"#), None);
+    assert!(in_place && page.contains("Fifth"));
+    let words = word(&server);
+    assert!(
+        words.contains("Stück") && !words.contains("Mehr"),
+        "{words}"
+    );
+}
+
+/// Seed: if the build after a requested one counts as requested too, its site is published.
+#[test]
+fn seeded_a_save_during_a_requested_build_is_a_save() {
+    let app = tempfile::tempdir().unwrap();
+    let root = app.path().canonicalize().unwrap();
+    let write = |path: &str, text: &str| fs::write(root.join(path), text).unwrap();
+    write("app.json", r#"{"app":{"id":"com.example.r","name":"R"}}"#);
+    let save = |title: &str| {
+        let text = format!("component App:\n  view:\n    text \"{title}\"\n");
+        write("app.contract", &text);
+    };
+    save("Zero");
+    let mut inputs = InputWatch::new(&root);
+    let mut server = DevServer::bind(root.clone(), Some(0), false, false).unwrap();
+    let first = server.refresh();
+    assert!(first.passed, "{}", first.summary);
+    let mut revisions = vec![first.revision];
+    let mut superseded = Vec::new();
+    inputs.rebuild(true, |inputs| {
+        if superseded.len() == 1 {
+            save("Second");
+        }
+        let built = server.refresh_inputs(inputs);
+        if superseded.is_empty() {
+            save("First");
+        }
+        superseded.push(built.superseded);
+        revisions.push(built.revision.clone());
+        super::super::report_build(inputs, built);
+    });
+    assert_eq!(superseded, [false, true, false]);
+    assert_ne!(revisions[0], revisions[1], "`r` reloads every page");
+    assert_eq!(revisions[1], revisions[2]);
+    assert_ne!(revisions[2], revisions[3]);
 }

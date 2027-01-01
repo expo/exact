@@ -731,6 +731,25 @@ test.each([['TypeScript', inScript], ['Rust', inRust]])('a picture that a source
   }
 }, 300_000);
 
+test('a page keeps the picture that its decoder can read', async () => {
+  const kept = answered.replace('?key={token}', '').replace('  state id = "blue"', '  state userId = "ada"\n  state id = "blue"');
+  const manifest = {...JSON.parse(files['app.json']), host: {web: {pictureCache: {account: 'userId', sources: ['photo']}}}};
+  const site = publish('answered-kept', {...inScript, 'app.contract': kept, 'app.json': JSON.stringify(manifest)});
+  const {page, asked, log, press, close} = await open(site, watched);
+  try {
+    await log('400x300 1');
+    for (const loads of [2, 3]) {
+      await press('Damaged');
+      await page.getByTestId('log').filter({hasText: 'error: the dot ends early'}).waitFor();
+      await press('Blue');
+      await log(`400x300 ${loads}`);
+    }
+    expect(asked.filter(path => path.startsWith('/photos/'))).toEqual(['blue', 'damaged', 'damaged'].map(id => `/photos/${id}.dot`));
+  } finally {
+    await close();
+  }
+}, 60_000);
+
 test('a route whose launch script has the transport reads an answered picture', async () => {
   const routed = answered.replace('component App:', 'type Album = {name: string}\nsource album() -> Album:\n  origin serving\n  url "/photos/album.json"\nroutes nav\n  tab home "/"\n  tab other "/other"\ncomponent App:\n  resource about = album()')
     .replace('      text label\n', '      text label\n      text about.name\n' + '      text "row"\n'.repeat(1200));
@@ -855,6 +874,24 @@ test('a decoder in Rust that is not there stops the build', () => {
   const native = inRust['modules/dots/rust/lib.rs'].replace(', target_family = "wasm"', '');
   expect(() => publish('native-rust', {...inRust, 'modules/dots/rust/lib.rs': native})).toThrow(/sets no IMAGE_DECODER for the web.*target_family/);
 }, 300_000);
+
+test('a module with a stream decodes in Rust, with the sources of the other hosts', async () => {
+  const lib = inRust['modules/dots/rust/lib.rs'].replace('NameArgs, Operations}', 'NameArgs, Operations, Sender, TicksArgs}')
+    .replace('    fn name(', `    fn ticks(&mut self, _: &Context, _: TicksArgs, sender: Sender<f64>) -> Result<(), String> {
+        std::thread::spawn(move || sender.send(1.0));
+        Ok(())
+    }
+    fn name(`);
+  const site = publish('streams', {...inRust, 'app.contract': single, 'modules/dots/rust/lib.rs': lib,
+    'modules/dots/module.contract': files['modules/dots/module.contract'] + '  stream ticks: number lossless(2)\n',
+    'modules/dots/web/index.mjs': files['modules/dots/web/index.mjs'] + '\nexport async function* ticks() { yield 1; }\n'});
+  const {log, close} = await open(site);
+  try {
+    await log('400x300');
+  } finally {
+    await close();
+  }
+}, 120_000);
 
 test('only a script that imports `exact:rust` gets the Rust, whatever its name and folder', () => {
   const modules = site => [...new Bun.Glob('exact-pkg/*/**/*.wasm').scanSync(site)].map(path => path.split('/')[1]);

@@ -7,7 +7,7 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 publish = false
-build = "../../plan/build/field_defaults.rs"
+build = "build.rs"
 
 [[example]]
 name = "profile_call"
@@ -47,6 +47,9 @@ ibex-vm = { workspace = true, features = ["web-apis"] }
 [target.'cfg(any(target_vendor = "apple", target_os = "android", target_os = "linux"))'.dependencies]
 ibex-vm = { workspace = true, features = ["host-time-zone"] }
 libc = "0.2"
+
+[target.'cfg(target_os = "android")'.dependencies]
+jni = "0.22.4"
 
 [target.'cfg(not(unix))'.dependencies]
 getrandom = "0.4"

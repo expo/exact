@@ -71,6 +71,16 @@ After an edit, build and install again. The first build from a source checkout c
 
 From a source checkout on Windows, `exact build android` builds a test-signed `arm64-v8a` development APK (`--profile direct`) for plain Contract apps: views, text, bundled images, buttons, keyed rows, text inputs with local state, declared sounds and `event_streams`. Run `exact build android --plan` first to check the Android SDK, NDK Clang for `host.android.minSdkVersion` (default 29), `KOTLIN_HOME` and plan compatibility before compiling.
 
+Exact keeps your Windows test key in `%LOCALAPPDATA%\exact\android\debug.keystore`. Builds from different folders use the same key, including builds with a host pack. To check that two builds can update the same installation, run this command in each app folder with the Android SDK build tools on your path. The signer certificate’s SHA-256 digest should match.
+
+```powershell
+apksigner verify --print-certs .exact/build/android/app.apk
+```
+
+Keep `exact` and `android` as ordinary folders under `%LOCALAPPDATA%`. Exact refuses links and junctions there. Your account must own the key file. In **Properties → Security → Advanced**, check that inheritance is disabled and the only permission entry grants your account at least Read access.
+
+If Exact refuses the key, it leaves the file in place. Check its permissions or restore the original file. If you lose the key or the installed app used a temporary key, back up the app’s data before uninstalling it. Android requires an uninstall to switch keys.
+
 To package an APK on Windows from a prepared Android host stage, pass `--host-pack <dir>` (Windows only, with `--profile direct` and without `--release`). The stage provides `unsigned.apk`, `unstripped/libexact_android.so` and either `dex/classes.dex`, `app-classes.jar` with `kotlin-stdlib.jar`, or `kotlin/ExactActivity.kt` (the Kotlin form needs `KOTLIN_HOME` and a JDK with `jar.exe`). Add `--link-resources` to relink the manifest, `app.plan` and bundled images for a plain Contract app with text or images after text or image edits; layout, style, action or minimum-SDK changes require restaging the host. An installed Windows toolchain with an `android-builder` part uses its prebuilt hosts for matching plain apps without local Rust or `KOTLIN_HOME`.
 
 Windows Android builds refuse the following (build on macOS or Linux instead):
@@ -165,7 +175,7 @@ tap save
 
 ## Diagnose a style refusal
 
-For `animation` and `-exact-exit-animation`, check and build require a complete literal or a [choice between complete strings](../motion.md#play-a-sequence-with-keyframes). For a fixed delay, write `animation="wiggle 5000ms ease-in-out 1200ms infinite"`.
+For `animation` and `-exact-exit-animation`, check and build require a complete literal or a [choice between complete strings](../motion.md#play-a-sequence-with-keyframes). For a fixed delay, write `animation="wiggle 5000ms ease-in-out 1200ms infinite"`. For [visibility stops](../motion.md#hide-a-panel-after-it-has-closed), use one literal animation. A tooltip can fade out and hide without a separate timer.
 
 For `background-image`, write a complete gradient such as `background-image="linear-gradient(red, blue)"`. To switch gradients, [put a complete literal in each arm of a condition](../styles.md#layer-gradients-behind-a-container). Check and build refuse an interpolated angle, a computed string and a `match`.
 
@@ -266,7 +276,8 @@ A video plays on under an opaque box, so you can show the box until `playing`. A
 `exact check android` refuses these, which other platforms accept:
 
 - A `transition` that animates `opacity` on a box with a `gesture`. Put the `opacity` and its `transition` on a `view` around that box or inside it. The box itself can animate `translate`, `scale` and, where the rotation rules below allow it, `rotate`.
-- A `transition` of `visibility` that takes time or starts after a delay. This includes `transition="all 200ms"`. For `opacity`, `rotate`, `scale`, `transform` and `translate`, one unsupported property or easing in the list stops the whole list. Examples include `color`, `steps()`, `step-start`, `step-end` and `linear()`. See [Transitions](../motion.md#animate-a-change-with-transition).
+- A `transition` that gives `visibility` a duration or a delay, also through `all`, in any of these cases: the box does not set its own `visibility`, that `visibility` can be `"unset"`, the easing for `visibility` is not `linear`, `ease`, `ease-in`, `ease-out` or `ease-in-out`, or the box has an `id` and a `motion(..., then=...)` waits for that `id` or for a computed name. iOS and macOS refuse these cases too. To [hide a panel after it has closed](../motion.md#hide-a-panel-after-it-has-closed), choose between `"visible"` and `"hidden"` on the same box. For an immediate change, append `visibility 0s` to the list.
+- A `transition` list that animates `opacity`, `rotate`, `scale`, `transform`, `translate` or `visibility` and also has a property or easing that Android does not play, such as `color`, `steps()`, `step-start`, `step-end` or `linear()`. See [Transitions](../motion.md#animate-a-change-with-transition).
 - `transform-origin` on a box with a `gesture`. On other boxes, use it for `scale` alone unless the box has a [`transform` list](../motion.md#play-a-sequence-with-keyframes) at rest or in every choice of `animation`. With such a list, you can also use `translate`, `rotate` or `-exact-layout-transition`. Exact keeps `transform="skewX(10deg)"` as a list, but treats `transform="rotate(10deg)"` on its own as `rotate`.
 - A `rotate` that turns outside the display plane, or turns a text field, a control such as a `select`, or a scroller, also inside the box, or turns a `text` with styled parts such as a `strong`. On other boxes, texts, images and buttons, use a number of degrees such as `rotate=(distance * 5)` or choose between literal angles with `rotate=(picked ? "90deg" : "0deg")`.
 - `-exact-layout-transition` on a `scroll`, a box with `overflow="auto"` or `"scroll"`, a field, a video, a native view or a `button` with children. Put it on a `view` around the element. A `dialog` or a popover cannot play one either.

@@ -193,11 +193,19 @@ pub(super) fn link_and_finalize(
     let linked_app_code = app_code_build(ctx);
     if !ctx.hooks.app_code_loaded {
         if let Some(code) = &linked_app_code {
-            let (objects, flags) = code
-                .objects_with_debug(!development, symbols_out.is_some())
+            let linked = code
+                .objects_with_assets_and_debug(!development, symbols_out.is_some())
                 .map_err(Failure::check)?;
-            args.extend(objects.iter().map(|path| path.display().to_string()));
-            args.extend(flags);
+            args.extend(linked.objects.iter().map(|path| path.display().to_string()));
+            args.extend(linked.link_flags);
+            code.stage_assets(
+                &linked.resource_bundles,
+                &linked.frameworks,
+                ctx.bundle,
+                ctx.triple,
+                &mut args,
+            )
+            .map_err(Failure::check)?;
         }
     }
     sdui::link_if_selected(&root(), ctx.hooks.sdui, simulator, ctx.out, &mut args)?;
@@ -326,6 +334,7 @@ pub(super) fn link_and_finalize(
         hooks.native_views, "native views", "NativeViewHost.swift" => ["NativeViewHost", "SceneNativeViewContainer"];
         hooks.widget_back, "a native bar with navigationBack and widget history", "WidgetBack.swift" => ["WidgetBack"];
         hooks.material, "glass/materials", "GlassHost.swift" => ["GlassHost"];
+        hooks.glass_unions, "-exact-glass-union", "GlassUnions.swift" => ["GlassUnions", "exact_snapshot_glass_union"];
         hooks.progressive_blur, "a progressive blur", "ProgressiveBlur.swift" => ["ProgressiveBlur"];
         hooks.box_shadow, "shadows", "BoxShadowHost.swift" => ["BoxShadowHost"];
         hooks.alpha_shadow, "alpha shadows", "AlphaShadows.swift" => ["alphaShadow", "AlphaShadow.update"];
@@ -427,7 +436,6 @@ pub(super) fn link_and_finalize(
     if ctx.manifest.json.get("share_target").is_some() {
         share_target::package(ctx, &opts, &entitlements)?;
     }
-    extensions::package(ctx)?;
     watch::package(ctx, &opts, &entitlements)?;
     let product = publication::finalize_bundle(
         ctx.out,
@@ -440,6 +448,7 @@ pub(super) fn link_and_finalize(
             _ if simulator => publication::Signing::Simulator,
             _ => publication::Signing::External((entitlements, ctx.manifest, reads)),
         },
+        ctx.staged,
         exported_hooks,
         linked_app_code
             .as_ref()
@@ -511,9 +520,7 @@ pub(in crate::build) fn entitle_simulator(
             || !entitlements.associated_domains.is_empty()
             || entitlements.aps_environment.is_some()
             || !entitlements.application_groups.is_empty()
-            || entitlements
-                .devices
-                .contains_key("com.apple.developer.healthkit")
+            || !entitlements.devices.is_empty()
             || entitlements.mail_client)
     {
         account_origin::entitle(args, bundle, entitlements)?;

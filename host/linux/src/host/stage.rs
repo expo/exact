@@ -29,6 +29,9 @@ pub(super) enum Aim {
     /// A mounted row for the window's own scroller.
     #[cfg(feature = "list-seek")]
     NativeRow(Vec<Value>),
+    /// `showPopover`, `hidePopover` or `togglePopover`, with its arguments.
+    #[cfg(feature = "popover-actions")]
+    Popover(String, Vec<Value>),
 }
 
 #[cfg(feature = "list-seek")]
@@ -197,9 +200,36 @@ impl<
     /// would discard it.
     pub(super) fn obey(&mut self) {
         self.drain_input();
+        #[cfg(feature = "sound-turns")]
+        self.take_sounds();
         for (name, arguments) in self.engine.drain_terminal_commands() {
             self.command(&name, &arguments);
         }
+    }
+
+    /// Take the sounds of the last turn at its time.
+    #[cfg(feature = "sound-turns")]
+    pub(super) fn take_sounds(&mut self) {
+        let now = self.engine.now_ms();
+        let ops = self.engine.take_sounds(self.sounds.voices(now));
+        self.sounds.add(self.engine.plan(), now, ops);
+    }
+
+    /// Gives `play` what each turn asks for, as soon as the turn ends. The clock must be lent
+    /// already.
+    #[cfg(feature = "sound-turns")]
+    pub fn on_sounds(
+        &mut self,
+        play: impl FnMut(exact_sounds::Turn, u32, &Plan, &Arc<std::sync::atomic::AtomicU32>) + 'static,
+    ) {
+        self.sounds.play(self.engine.plan(), Box::new(play));
+    }
+
+    /// How many outputs the player has lost or could not open.
+    #[cfg(feature = "sound-turns")]
+    #[doc(hidden)]
+    pub fn lost_sound_outputs(&self) -> u32 {
+        self.sounds.lost.load(std::sync::atomic::Ordering::Acquire)
     }
 
     #[cfg(debug_assertions)]
@@ -525,6 +555,11 @@ impl<
             }
             #[cfg(feature = "dialogs")]
             ("showModal", Some(dialog)) => self.note_opened(dialog),
+            #[cfg(feature = "popover-actions")]
+            ("showPopover" | "hidePopover" | "togglePopover", Some(_)) => {
+                self.aimed
+                    .push(Aim::Popover(name.into(), arguments.to_vec()));
+            }
             #[cfg(feature = "kept-window")]
             ("hideWindow", _) => self.asked_window = Some(false),
             #[cfg(feature = "kept-window")]
@@ -732,6 +767,11 @@ impl<
                 #[cfg(feature = "list-seek")]
                 Aim::Row(args, measured) => {
                     self.seek_row(args, measured);
+                    continue;
+                }
+                #[cfg(feature = "popover-actions")]
+                Aim::Popover(name, args) => {
+                    self.run_popover_command(&name, &args);
                     continue;
                 }
                 #[cfg(feature = "list-seek")]
@@ -1122,28 +1162,6 @@ impl<
         Ok(())
     }
 
-    #[cfg(feature = "picture-cache")]
-    pub(super) fn submit_cached_picture(
-        &self,
-        work: &exact_engine_api::Work<Capability>,
-        limit: Option<u32>,
-    ) -> bool {
-        let Some(pictures) = self
-            .http
-            .pictures()
-            .filter(|p| p.cache.is_some() && work.capability.picture.is_some())
-        else {
-            return false;
-        };
-        if let Some(exact_core_engine::HttpOwner::Resource(source)) =
-            self.engine.http_owner(&work.capability)
-        {
-            let answer = HttpAnswer::to(work.capability.clone(), limit, &self.mailbox);
-            pictures.submit_source(work, answer, source);
-        }
-        true
-    }
-
     pub(super) fn deliver_fetch(&mut self, capability: Capability, reply: Reply) {
         #[cfg(feature = "loopback")]
         if let Some(local) = &mut self.loopback {
@@ -1386,6 +1404,8 @@ impl<
             slider: self.slider_position(),
             #[cfg(feature = "slider")]
             suggestions: Some(&self.engine),
+            #[cfg(feature = "pull-refresh")]
+            pulls: self.pulls.as_deref(),
             pictures: &self.given,
             #[cfg(feature = "artwork")]
             artwork: self.artwork.as_deref().map(|a| (a, &a.drawings)),

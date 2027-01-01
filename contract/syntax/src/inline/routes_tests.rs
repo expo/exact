@@ -249,10 +249,11 @@ component Home:
                 cond: Expr::Call(name, args, _),
                 ..
             } if matches!(name.as_str(), "pending" | "failed") => {
-                assert!(
-                    matches!(&args[..], [Expr::Ident(id, _)] if id == lifted),
-                    "{args:?}"
-                );
+                let [Expr::Ident(id, _), visit] = &args[..] else {
+                    panic!("{args:?}")
+                };
+                assert_eq!(id, lifted);
+                assert!(crate::ast::visit_id(visit).is_some(), "{visit:?}");
                 calls.push(name.as_str());
             }
             _ => {}
@@ -263,30 +264,99 @@ component Home:
 
 #[test]
 fn a_refused_visit_request_keeps_no_partial_inputs() {
-    let file = crate::parse(
-        r#"routes nav:
+    for (declarations, reason) in [
+        (
+            r#"state query = ""
+  resource hits = lookup(query, later) as shape string
+  resource later = read() as shape string"#,
+            "declare `later` above `hits`",
+        ),
+        (
+            r#"resource item = read() as shape string
+  state query = item
+  resource hits = lookup(query) as shape string"#,
+            "before its input state initializes",
+        ),
+        // The next request reads the refused one, which is no second mistake.
+        (
+            r#"state query = ""
+  resource hits = lookup(query) when !pending(hits) as shape string
+  resource more = lookup(hits) when !pending(hits) as shape string"#,
+            "its own answer or status",
+        ),
+    ] {
+        let file = crate::parse(&format!(
+            r#"routes nav:
   search "/" Search
 component App:
   view:
     main:
       outlet
 component Search:
-  state query = ""
-  resource first = read() as shape string
-  resource hits = lookup(query, first) as shape string
+  {declarations}
   view:
     text hits
 "#,
-    )
-    .unwrap();
-    let (expanded, errors) = super::expand_typed(&file);
-    assert_eq!(errors.len(), 1, "{errors:?}");
-    assert_eq!(errors[0].id, "syntax-child-request-state");
-    assert!(
-        expanded.visit_inputs.is_empty(),
-        "{:?}",
-        expanded.visit_inputs
-    );
+        ))
+        .unwrap();
+        let (expanded, errors) = super::expand_typed(&file);
+        assert_eq!(errors.len(), 1, "{errors:?}");
+        assert_eq!(errors[0].id, "syntax-child-request-state");
+        assert!(errors[0].message.contains(reason), "{errors:?}");
+        assert!(
+            expanded.visit_inputs.is_empty(),
+            "{:?}",
+            expanded.visit_inputs
+        );
+    }
+}
+
+/// A second source that cannot stand in is refused by its authored name, never dropped.
+#[test]
+fn a_screen_or_a_row_refuses_a_second_source_it_cannot_ask() {
+    let row = r#"for id in ["a"] key=id:
+        Row(id=id)"#;
+    let screen = "resource x = first() as shape string else second()";
+    for (load, root, home, reason) in [
+        (screen, "outlet", "text x", "a declared `source`"),
+        ("", row, r#"text "Home""#, "a custom placeholder"),
+    ] {
+        let file = crate::parse(&format!(
+            r#"routes nav:
+  home "/" Home
+source second() -> string:
+  url "https://menu.example/standard"
+source one(id: string) -> string:
+  url "https://menu.example/{{id}}"
+component App:
+  view:
+    main:
+      {root}
+component Home:
+  {load}
+  view:
+    {home}
+component Row:
+  props:
+    id: string
+  resource x = one(id) as shape string else second()
+  view:
+    text x
+"#
+        ))
+        .unwrap();
+        let (_, errors) = super::expand_typed(&file);
+        let error = errors.first().expect("a refusal");
+        assert_eq!(error.id, "syntax-child-request-place");
+        assert!(
+            error.message.contains("`x`") && error.message.contains(reason),
+            "{errors:?}"
+        );
+        assert!(
+            errors.iter().all(|e| !e.message.contains('@')),
+            "{errors:?}"
+        );
+    }
 }
 
 /// An `outlet` keys its pages by visit, so the root's key is the compiler's to choose, also when
@@ -473,4 +543,46 @@ fn an_arm_of_hundreds_of_routes_expands() {
     let arms = arms(&rows);
     assert_eq!(arms.len(), 1);
     assert_eq!(arms[0].split(' ').count(), 600);
+}
+
+#[test]
+fn stack_reads_need_the_visit_key_and_a_whole_route_arm() {
+    let source = r#"routes nav:
+  home "/"
+  detail "/detail"
+
+component App:
+  state enabled = true
+  view:
+    main:
+      for item in stack(nav) key=item.id:
+        if item.name == "home":
+          text "Home"
+        elif item.name == "detail":
+          Detail()
+
+component Detail:
+  resource title = load() as shape string
+  view:
+    text title
+"#;
+    let expand = |src: &str| super::expand_typed(&crate::parse(src).unwrap());
+    let (expanded, errors) = expand(source);
+    assert!(errors.is_empty(), "{errors:?}");
+    assert!(expanded.root.resources[0].each.is_some());
+    for invalid in [
+        source.replace("key=item.id", "key=item.name"),
+        source.replacen("if item.name", "if enabled && item.name", 1),
+        source.replace(r#"== "home""#, r#"== "detail""#),
+        source.replace("Detail()", "if enabled:\n            Detail()"),
+    ] {
+        let (_, errors) = expand(&invalid);
+        assert!(
+            errors
+                .iter()
+                .any(|error| error.id == "syntax-child-request-place"
+                    && error.message.contains("key=item.id")),
+            "{invalid}\n{errors:?}"
+        );
+    }
 }

@@ -33,6 +33,8 @@ pub(super) fn engine<C: crate::Sources>(
         .flatten();
     #[cfg(feature = "share")]
     let shared = app.calls.preview_files();
+    #[cfg(feature = "sounds")]
+    let sounds = app.calls.sounds().cloned();
     #[cfg(feature = "controls")]
     let mut files = exact_core_plan::needs_file_picker(app.program.app.plan())
         .then(Box::<crate::files::Files>::default);
@@ -169,6 +171,11 @@ pub(super) fn engine<C: crate::Sources>(
     let start = display.host.origin().unwrap_or(start);
     let now = move || start.elapsed().as_secs_f64() * 1000.0;
     display.host.lend_clock(Box::new(now))?;
+    #[cfg(feature = "sounds")]
+    if let Some(files) = sounds {
+        let open = Box::new(move || speaker::open(start));
+        crate::sound::connect(&mut display, files, open);
+    }
     #[cfg(feature = "motion")]
     display.motion_clock(now);
 
@@ -244,7 +251,9 @@ pub(super) fn engine<C: crate::Sources>(
             done.recv().map_err(|_| "presenter stopped")?
         };
         #[cfg(feature = "authored-tests")]
-        let (mut delivered, mut hold, mut dragging) = (Some(0), None, false);
+        let (mut delivered, mut hold, mut dragging) = (Ok(0), None, false);
+        #[cfg(feature = "authored-tests")]
+        let (mut client, mut changes) = ([size.0, size.1, dpi], Vec::new());
         let mut input = targets.capture(Input::Tick);
         let mut pending = None;
         #[cfg(feature = "app-code")]
@@ -276,9 +285,7 @@ pub(super) fn engine<C: crate::Sources>(
                 match request {
                     observations::Request::Hold(n) => hold = Some(n),
                     request => {
-                        delivered = delivered
-                            .filter(|_| request.accepted(&mut display))
-                            .map(|n| n + 1);
+                        delivered = delivered.and_then(|n| request.deliver(&display, n));
                     }
                 }
             }
@@ -319,6 +326,8 @@ pub(super) fn engine<C: crate::Sources>(
             if matches!(input.input, Input::Size(..) | Input::Resize(..)) {
                 minimized_at = input.minimized_at;
             }
+            #[cfg(feature = "authored-tests")]
+            crate::authored::resize(&mut client, &mut changes, &input.input);
             match input.input {
                 Input::Size(w, h) | Input::Resize((w, h), _) => minimized = w == 0 || h == 0,
                 _ => (),
@@ -364,7 +373,11 @@ pub(super) fn engine<C: crate::Sources>(
             }
             #[cfg(feature = "authored-tests")]
             {
-                delivered = crate::authored::observe(&display, &input, delivered, &mut dragging);
+                delivered = delivered.and_then(|n| {
+                    crate::authored::observe(&display, &input, n, &mut dragging).map_err(|why| {
+                        crate::authored::refusal(&display, None, observations::native(handle), why)
+                    })
+                });
             }
             #[cfg(feature = "surfaces")]
             if let Some(event) = input.composition.take() {
@@ -522,7 +535,7 @@ pub(super) fn engine<C: crate::Sources>(
             }
             // The window has its messages about fields and documents by now.
             #[cfg(feature = "authored-tests")]
-            if observations::publish(&display, handle, delivered, !elsewhere, hold)? {
+            if observations::publish(&display, handle, &delivered, !elsewhere, hold, &changes)? {
                 observations::keep_still(hold.take())?;
             }
             let clock = start.elapsed();

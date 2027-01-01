@@ -5,13 +5,13 @@
 use super::{entry::INSTALL, keys, message_keys, Display, Message, Port};
 use crate::{
     field::{Control, Copied, Face, FieldHost},
-    forms::{append, Active, Commands, Shown, MOST},
+    forms::{append, Active, Commands, Shown, Style, MOST},
     labels, Fonts,
 };
 use display::{EditorCommand, Rect};
 use exact_windows_editor::{
     draft::Draft,
-    tsf::{EditTarget, Line, Parked, Typeface},
+    tsf::{EditTarget, FontList, HintFace, Line, Parked, Typeface},
     Edit, Field, Top,
 };
 use std::{
@@ -138,10 +138,14 @@ fn worded(a: &Face, b: &Face) -> bool {
     words(a) == words(b) && a.label == b.label
 }
 
-fn typeface(line: &Line, active: &Active, fonts: &Option<Arc<Fonts>>) -> Result<Typeface> {
-    let style = &active.style;
+/// A font of this style at `size`, and the packed fonts that draw it.
+fn font(
+    style: &Style,
+    size: f32,
+    fonts: &Option<Arc<Fonts>>,
+) -> Result<(labels::Face, Option<FontList>)> {
     let face = labels::Face {
-        size: style.size,
+        size,
         weight: style.weight,
         italic: style.italic,
         family: style.family,
@@ -153,6 +157,28 @@ fn typeface(line: &Line, active: &Active, fonts: &Option<Arc<Fonts>>) -> Result<
         .as_ref()
         .map(|fonts| fonts.list(face.family, face.weight, face.italic, face.size))
         .transpose()?;
+    Ok((face, list))
+}
+
+/// The type of a hint with its own size, as the painter draws it over an idle field.
+fn hint_face(line: &Line, active: &Active, fonts: &Option<Arc<Fonts>>) -> Result<Option<HintFace>> {
+    let hint = active.face.placeholder.as_ref();
+    let Some(size) = hint.and_then(|hint| hint.size) else {
+        return Ok(None);
+    };
+    let (face, list) = font(&active.style, size.into(), fonts)?;
+    let height = active.style.line_height;
+    let line_box = || labels::line_box(line.factory(), &face, height, list.as_ref());
+    Ok(Some(HintFace {
+        size: face.size,
+        line: active.face.multiline.then(line_box).transpose()?,
+        list,
+    }))
+}
+
+fn typeface(line: &Line, active: &Active, fonts: &Option<Arc<Fonts>>) -> Result<Typeface> {
+    let style = &active.style;
+    let (face, list) = font(style, style.size, fonts)?;
     let (height, baseline) =
         labels::line_box(line.factory(), &face, style.line_height, list.as_ref())?;
     Ok(Typeface {
@@ -286,33 +312,78 @@ impl Editor {
     }
 
     #[cfg(feature = "authored-tests")]
+    pub(super) fn test_field(
+        &self,
+        node: u32,
+        focus: super::HWND,
+        facts: &mut crate::authored::Native,
+    ) -> Option<crate::authored::Edit> {
+        let open = self.current()?;
+        let control = &open.control;
+        let private = control.is_private();
+        if control.hwnd.0 == focus {
+            if private {
+                facts.keyboard = "private";
+            } else {
+                facts.focused_editor = Some(control.id.node);
+            }
+        }
+        let store = control.store();
+        facts.composing = !private && store.is_composing();
+        if control.id.node != node {
+            return None;
+        }
+        if !private {
+            facts.limit = open.active.borrow().face.max_length;
+        }
+        Some(crate::authored::Edit {
+            private,
+            focused: facts.focused_editor == Some(node),
+            read_only: store.is_read_only(),
+            composing: facts.composing,
+            pending: store.has_pending_edits(),
+            writable: control.writable(),
+        })
+    }
+
+    #[cfg(feature = "authored-tests")]
     pub unsafe fn type_text(
         &self,
         port: &Port,
         node: u32,
+        field: crate::authored::Edit,
         text: String,
         append: bool,
-    ) -> Result<bool> {
-        let Some(open) = self.current() else {
-            return Ok(false);
-        };
+    ) -> std::result::Result<(), &'static str> {
+        field.check()?;
+        let open = self
+            .current()
+            .filter(|open| open.control.id.node == node)
+            .ok_or("No native editor was installed for the target.")?;
         let control = &open.control;
-        if control.id.node != node
-            || !control.writable()
-            || control.is_private()
-            || GetFocus() != control.hwnd
-        {
-            return Ok(false);
-        }
-        let end = control.store().value()?.encode_utf16().count() as u32;
+        let store = control.store();
+        let end = store
+            .value()
+            .map_err(|_| "The native editor could not read the draft.")?
+            .encode_utf16()
+            .count() as u32;
         let edit = display::TextReplacement {
             text,
             range: Some([if append { end } else { 0 }, end]),
             selection: display::ReplacementSelection::End,
         };
-        let replaced = control.replace_range(&Window { port, editor: self }, None, &edit)?;
-        self.finish_edit(port, &open)?;
-        Ok(replaced)
+        let replaced = control
+            .replace_range(&Window { port, editor: self }, None, &edit)
+            .map_err(|_| "The native editor could not apply the replacement.")?;
+        self.finish_edit(port, &open)
+            .map_err(|_| "The native editor could not finish the edit.")?;
+        if !replaced {
+            let limit = open.active.borrow().face.max_length.unwrap_or(MOST as u32);
+            return Err(crate::authored::Edit::replacement_failure(
+                end, append, &edit.text, limit,
+            ));
+        }
+        Ok(())
     }
 
     pub unsafe fn key(&self, port: &Port, msg: &super::MSG) -> Result<bool> {
@@ -537,6 +608,8 @@ impl Editor {
         control
             .store()
             .set_typeface(Some(typeface(&control.line, &active, &self.fonts)?))?;
+        let hint = hint_face(&control.line, &active, &self.fonts)?;
+        control.line.set_hint_face(hint);
         let hwnd = control.hwnd;
         let open = Rc::new(Open {
             control,
@@ -806,6 +879,9 @@ impl Open {
             control
                 .store()
                 .set_typeface(Some(typeface(&control.line, next, fonts)?))?;
+            control
+                .line
+                .set_hint_face(hint_face(&control.line, next, fonts)?);
         }
         if !placed || (now.face.area, now.clip, &now.covers) != (area, next.clip, &next.covers) {
             cut(hwnd, area, next.clip, &next.covers)?;
@@ -905,6 +981,8 @@ impl FieldHost for Window<'_> {
 
     unsafe fn focused(&self, _: HWND) -> Result<()> {
         // The page gave this field the focus before the editor existed.
+        #[cfg(feature = "semantics")]
+        super::tree::entered(self.port);
         Ok(())
     }
 

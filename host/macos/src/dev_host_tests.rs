@@ -409,6 +409,35 @@ fn the_shared_host_of_this_mac_skips_whole_program_optimization() {
     assert!(host.archive_plan.development && host.archive_plan.quick);
 }
 
+#[cfg(target_os = "macos")]
+#[test]
+fn a_kept_app_with_beforeunload_typechecks() {
+    let source = include_str!("../tests/mail/unload.contract").replace(
+        "component App:",
+        "component App:\n  mutation bought as shape string keep 5m",
+    );
+    let plan = contract::compile(&source).unwrap();
+    crate::admit::admit_plan(&plan, std::path::Path::new("."), false).unwrap();
+    let host = select_for_plan(&plan, &MacosAppConfig::defaults_for("orders"), true);
+    assert!(host.shared_app && !host.multi_window);
+    typechecks(&host, false);
+}
+
+#[test]
+fn only_an_app_with_a_glass_union_links_the_shared_glass() {
+    let source = include_str!("../../../apple/tool/tests/scene_admission/glass-union.contract");
+    let plain = include_str!("../../../apple/tool/tests/scene_admission/glass-pair.contract");
+    for (source, expected) in [(source, true), (plain, false)] {
+        let plan = contract::compile(source).unwrap();
+        let app = select_for_plan(&plan, &MacosAppConfig::defaults_for("Pages"), true);
+        assert_eq!(app.archive_plan.glass_unions, expected);
+        assert_eq!(
+            emit_links(&app).1.contains("class MacGlassUnionView"),
+            expected
+        );
+    }
+}
+
 #[test]
 fn only_lists_with_rotors_link_the_appkit_search_delegate() {
     let source = include_str!("../../../apps/apple-list/a-rotor.contract");
@@ -500,4 +529,19 @@ fn shared_host_restores_only_windows_of_plans_with_restore_state() {
         .nth(1)
         .unwrap()
         .contains("guard macRestoreWindows"));
+}
+
+#[test]
+fn menu_edits_invalidate_the_development_host() {
+    let swift = tempfile::tempdir().unwrap();
+    let key = |edit: &str| {
+        super::dev::host_key("14.0", swift.path(), |path| {
+            Ok(vec![u8::from(path.ends_with(edit))])
+        })
+        .unwrap()
+    };
+    let original = key("unrelated");
+    for source in ["MenuImage.swift", "MenuLabels.swift", "MenuPicture.swift"] {
+        assert_ne!(key(source), original, "{source}");
+    }
 }

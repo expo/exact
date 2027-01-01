@@ -316,41 +316,316 @@ fn a_page_reads_storage_and_upload_progress() {
     let Some(tools) = tools_or_skip() else {
         return;
     };
-    let app = tempfile::tempdir().unwrap();
     // The page keeps its own name beside the one that the build writes.
     let source = r#"import { uploadProgress } from 'exact:http';
 const __exact_web_storage = 0;
 export function countLetters(text: string) {
     return import.meta.storage.fs.directories.data.length + (uploadProgress()?.loaded ?? __exact_web_storage);
 }"#;
-    super::with_source(app.path(), source, |req| {
-        let bun = tools.clone().with_bundler(Path::new("bun")).unwrap();
-        for tools in [&tools, &bun] {
-            let files = exact_js_ts_build::bundle_app_sources(
-                tools,
-                app.path(),
-                "org.exact.storage",
-                &Default::default(),
-                &Default::default(),
-                req.contract_dts,
-                req.expected_sources,
-                &[],
-                false,
-                Some(Factory::Client),
-                None,
-                None,
-                |_| {},
-            )
-            .unwrap();
-            let script = r#"
+    let bun = tools.clone().with_bundler(Path::new("bun")).unwrap();
+    for tools in [&tools, &bun] {
+        let answer = page_answer(tools, &[("app.ts", source)]).unwrap();
+        assert_eq!(answer, "app:/data".len().to_string());
+    }
+}
+
+/// The refusal of a page's bundle of `files`, for an app with the id `app_id`.
+fn page_refusal(tools: &Tools, app_id: &str, files: &[(&str, &str)]) -> Option<String> {
+    let app = tempfile::tempdir().unwrap();
+    write(app.path(), files);
+    super::with_source(app.path(), files[0].1, |req| {
+        let none = Default::default();
+        let (types, sources) = (req.contract_dts, req.expected_sources);
+        let built = exact_js_ts_build::bundle_app_sources(
+            tools,
+            app.path(),
+            app_id,
+            &none,
+            &Default::default(),
+            types,
+            sources,
+            &[],
+            &[],
+            false,
+            None,
+            None,
+            None,
+            |_| {},
+        );
+        built.err().map(|error| error.to_string())
+    })
+}
+
+#[test]
+fn a_type_error_comes_before_what_the_bundler_refuses() {
+    let Some(tools) = tools_or_skip() else {
+        return;
+    };
+    let source = |count: &str| {
+        format!("export function countLetters(text: string): number {{ import.meta.storage; return {count}; }}")
+    };
+    let bun = tools.clone().with_bundler(Path::new("bun")).unwrap();
+    for tools in [&tools, &bun] {
+        // The storage of a page needs an app id.
+        let refusal = |count| page_refusal(tools, "", &[("app.ts", &source(count))]).unwrap();
+        let (bundler, both) = (refusal("text.length"), refusal("text.size"));
+        assert!(bundler.contains("Set app.id"), "{bundler}");
+        assert!(both.contains("TS2339"), "{both}");
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn bun_waits_for_the_checker_where_it_rewrites_a_source() {
+    use std::os::unix::fs::PermissionsExt;
+    let Some(tools) = tools_or_skip() else {
+        return;
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let marker = dir.path().join("bundling");
+    let script = |name: &str, text: String| {
+        let path = dir.path().join(name);
+        fs::write(&path, format!("#!/bin/sh\n{text}\n")).unwrap();
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).unwrap();
+        path
+    };
+    let bun = tools.clone().with_bundler(Path::new("bun")).unwrap();
+    let marker = marker.display();
+    let bundler = script(
+        "bun",
+        format!(
+            "touch '{marker}'; exec '{}' \"$@\"",
+            bun.bundler().display()
+        ),
+    );
+    // This fails if the bundler starts within half a second of the checker.
+    let wait = format!("for i in 1 2 3 4 5; do [ -e '{marker}' ] && exit 1; sleep 0.1; done");
+    let checker = script("tsc", wait);
+    let tools = tools.with_bundler(&bundler).unwrap();
+    let tools = tools.with_checker(&checker).unwrap();
+    let source = "import fs from 'fs';\nexport function countLetters(text: string): number { return fs ? text.length : 0; }";
+    let package = r#"{"browser":{"fs":false}}"#;
+    let files = [("app.ts", source), ("package.json", package)];
+    assert_eq!(page_refusal(&tools, "org.exact.page", &files), None);
+}
+
+/// What the page's bundle of an app answers to `countLetters("")`, or the refusal.
+fn page_answer(tools: &Tools, files: &[(&str, &str)]) -> Result<String, String> {
+    let app = tempfile::tempdir().unwrap();
+    write(app.path(), files);
+    super::with_source(app.path(), files[0].1, |req| {
+        let files = exact_js_ts_build::bundle_app_sources(
+            tools,
+            app.path(),
+            "org.exact.page",
+            &Default::default(),
+            &Default::default(),
+            req.contract_dts,
+            req.expected_sources,
+            &[],
+            &[],
+            false,
+            Some(Factory::Client),
+            None,
+            None,
+            |_| {},
+        )
+        .map_err(|error| error.to_string())?;
+        let script = r#"
 const { create } = await import("./page.mjs");
 const app = await create({});
-process.stdout.write(String(app.countLetters("")));
+process.stdout.write(String(app.countLetters("")));"#;
+        Ok(run_page(&files["index.mjs"], script))
+    })
+}
+
+#[test]
+fn a_page_gets_an_empty_module_for_what_a_package_turns_off() {
+    let Some(tools) = tools_or_skip() else {
+        return;
+    };
+    let files = |browser: &'static str| {
+        [
+            (
+                "app.ts",
+                "import { count } from \"old\";\nimport { off } from \"nested/lib/index.js\";\nexport function countLetters(text: string): number { return count + off + text.length; }\n",
+            ),
+            ("node_modules/old/package.json", browser),
+            ("node_modules/old/index.d.ts", "export const count: number;\n"),
+            (
+                "node_modules/old/index.js",
+                "import fs, { readFile } from \"fs\";\nimport list from \"./list\";\nimport { size } from \"./size.cjs\";\n\
+                 export const count = [fs.readFileSync, readFile, list.length].filter(x => x === undefined).length + size;\n",
+            ),
+            ("node_modules/old/list.js", "export default [];\n"),
+            (
+                "node_modules/old/size.cjs",
+                "if (typeof window === \"undefined\") exports.size = 4; else exports.size = 5;\nexports.fs = require(\"fs\");\n",
+            ),
+            // The inner package.json has no `browser`, so the outer one holds. `..` is its `main`.
+            (
+                "node_modules/nested/package.json",
+                r#"{"name":"nested","main":"./index.js","browser":{"fs":false,"./index.js":false}}"#,
+            ),
+            ("node_modules/nested/lib/index.d.ts", "export const off: number;\n"),
+            ("node_modules/nested/index.js", "module.exports = \"on\";\n"),
+            ("node_modules/nested/lib/package.json", r#"{"type":"module"}"#),
+            (
+                "node_modules/nested/lib/index.js",
+                "import fs from \"fs\";\nimport own from \"..\";\nexport const off = JSON.stringify([fs, own]) === \"[{},{}]\" ? 10 : 0;\n",
+            ),
+        ]
+    };
+    let off = r#"{"name":"old","type":"module","main":"index.js","types":"index.d.ts","browser":{"fs":false,"./list.js":false}}"#;
+    let on = r#"{"name":"old","type":"module","main":"index.js","types":"index.d.ts","browser":{"./list.js":false}}"#;
+    let bun = tools.clone().with_bundler(Path::new("bun")).unwrap();
+    for tools in [&tools, &bun] {
+        assert_eq!(page_answer(tools, &files(off)).unwrap(), "17");
+        // A module of Node that no entry turns off is still missing in a browser.
+        let why = page_answer(tools, &files(on)).unwrap_err();
+        assert!(why.contains("Could not resolve \"fs\""), "{why}");
+    }
+}
+
+#[test]
+fn a_file_that_is_half_commonjs_is_refused() {
+    let Some(tools) = tools_or_skip() else {
+        return;
+    };
+    let app = |store: &'static str| {
+        [
+            (
+                "app.ts",
+                "import { size } from \"./store.js\";\nexport function countLetters(text: string): number { return size() + text.length; }\n",
+            ),
+            ("store.js", store),
+            ("store.d.ts", "export function size(): number;\n"),
+        ]
+    };
+    let bun = tools.clone().with_bundler(Path::new("bun")).unwrap();
+    for tools in [&tools, &bun] {
+        for store in [
+            "const size = () => import.meta.storage.fs.directories.data.length;\nmodule.exports = { size };\n",
+            "const size = () => import.meta.storage.fs.directories.data.length;\nexports.size = size;\n",
+        ] {
+            let why = page_answer(tools, &app(store)).unwrap_err();
+            assert!(why.contains("store.js:2:1: ") && why.contains("`export`"), "{why}");
+        }
+        // A library can look for CommonJS without the need for it, and `module` can be another name.
+        for store in [
+            "export const size = () => import.meta.storage.fs.directories.data.length;\n\
+             if (typeof module !== \"undefined\") module.exports = { size };\n",
+            "export const size = () => import.meta.storage.fs.directories.data.length;\n\
+             try { module.exports = { size }; } catch {}\n",
+            "export const size = () => import.meta.storage.fs.directories.data.length;\n\
+             export const hot = () => module.hot; // exports\n",
+        ] {
+            assert_eq!(page_answer(tools, &app(store)).unwrap(), "9");
+        }
+    }
+}
+
+#[test]
+fn a_page_preloads_only_the_files_of_the_named_lazy_import() {
+    let Some(tools) = tools_or_skip() else {
+        return;
+    };
+    let app = tempfile::tempdir().unwrap();
+    let source = r#"import { size } from "./size";
+export async function countLetters(text: string) {
+  const { panel } = await import("./parts/panel");
+  return text.length + size + panel();
+}
+export const other = () => import("./other");
 "#;
-            assert_eq!(
-                run_page(&files["index.mjs"], script),
-                "app:/data".len().to_string()
-            );
+    write(
+        app.path(),
+        &[
+            ("app.ts", source),
+            // The bundlers remove `unused`, and list its import().
+            (
+                "size.ts",
+                "export const size = [...'SIZE'].length;\nexport const unused = () => import(\"./gone\");\n",
+            ),
+            ("gone.ts", "export const gone = 'GONE';\n"),
+            (
+                "parts/panel.ts",
+                "import { size } from \"../size\";\nimport { word } from \"./word\";\nexport const panel = () => size + word.length;\nexport const more = () => import(\"./more\");\nObject.assign(globalThis, { more });\n",
+            ),
+            ("parts/word.ts", "export const word = [...'WORD'].join('-');\n"),
+            (
+                "parts/more.ts",
+                "import { word } from \"./word\";\nexport const more = word + 'MORE';\n",
+            ),
+            (
+                "other.ts",
+                "import { word } from \"./parts/word\";\nexport const other = word + 'OTHER';\n",
+            ),
+        ],
+    );
+    let bun = tools.clone().with_bundler(Path::new("bun")).unwrap();
+    // A development session keeps its last bundle.
+    let mut cache = exact_js_ts_build::AppBundleCache::default();
+    super::with_source(app.path(), source, |req| {
+        for tools in [&tools, &bun] {
+            let mut bundle = |preload: &[&str], factory| {
+                exact_js_ts_build::bundle_app_sources(
+                    tools,
+                    app.path(),
+                    "org.exact.page",
+                    &Default::default(),
+                    &Default::default(),
+                    req.contract_dts,
+                    req.expected_sources,
+                    &["other"],
+                    &preload
+                        .iter()
+                        .map(|name| name.to_string())
+                        .collect::<Vec<_>>(),
+                    false,
+                    factory,
+                    None,
+                    Some(&mut cache),
+                    |_| {},
+                )
+                .map_err(|error| error.to_string())
+            };
+            let plain = bundle(&[], None).unwrap();
+            // The text of the files that the end of the entry asks for.
+            let mut asked = |import: &str| {
+                let mut files = bundle(&[import], None).unwrap();
+                let entry = files.remove("index.mjs").unwrap();
+                let end = entry.strip_prefix(&*plain["index.mjs"]).unwrap();
+                let end = std::str::from_utf8(end).unwrap().to_owned();
+                assert!(end.contains("modulepreload"), "{end}");
+                let mut same = plain.clone();
+                same.remove("index.mjs");
+                assert_eq!(files, same, "the other files keep their bytes");
+                let asked = files.iter().filter(|(name, _)| end.contains(&**name));
+                asked
+                    .map(|(_, text)| String::from_utf8_lossy(text))
+                    .collect::<String>()
+            };
+            let has = |text: &str, marks: [bool; 4]| {
+                for (mark, expected) in ["SIZE", "WORD", "MORE", "OTHER"].iter().zip(marks) {
+                    assert_eq!(text.contains(mark), expected, "{mark} in {text}");
+                }
+            };
+            // The page has the file with SIZE already, as its entry imports it.
+            has(&asked("./parts/panel"), [false, true, false, false]);
+            has(&asked("./parts/panel.ts"), [false, true, false, false]);
+            has(&asked("./parts/more"), [false, true, true, false]);
+
+            for name in ["./panel", "./gone"] {
+                let error = bundle(&[name], None).unwrap_err();
+                let lazy = "are \"./other\", \"./parts/more\", \"./parts/panel\"";
+                assert!(
+                    error.contains(&format!("{name:?}")) && error.contains(lazy),
+                    "{error}"
+                );
+            }
+            let error = bundle(&["./other"], Some(Factory::Client)).unwrap_err();
+            assert!(error.contains("`dataActor`"), "{error}");
         }
     });
 }

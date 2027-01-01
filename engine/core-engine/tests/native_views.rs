@@ -274,119 +274,6 @@ fn native_view_projects_payload_updates_props_and_dispatches_events() {
 }
 
 #[test]
-fn captured_shown_image_load_event_dispatches_action_and_rejects_stale_generation() {
-    image_result(NativeEvent::Load, "", "loaded");
-    image_result(NativeEvent::Load, "3024.0,4032.0", "3024 × 4032");
-    image_result(
-        NativeEvent::ImageError,
-        "internal transport detail",
-        "error",
-    );
-}
-
-fn image_result(kind: NativeEvent, value: &str, expected: &str) {
-    use exact_engine_api::{ShownInput, ShownInputs};
-
-    let manifest = r#"{"name":"ImgLoad","app":{"id":"dev.exact.imgload","name":"ImgLoad"}}"#;
-    let loaded = if kind == NativeEvent::Load && !value.is_empty() {
-        "action onLoaded(e: ImageLoadEvent)\n    status = `${e.naturalWidth} × ${e.naturalHeight}`"
-    } else {
-        "action onLoaded\n    status = \"loaded\""
-    };
-    let source = format!(
-        r#"component App
-  state status = "pending"
-  {loaded}
-  action onFailure(message: string)
-    status = message
-  view
-    column
-      image "assets/photo.jpg" width=100 height=100 load=onLoaded error=onFailure testId="pic"
-      text status testId="status"
-"#
-    );
-    let plan = compile_app(manifest, &source).expect("image load plan compiles");
-    let host = HostInputs {
-        viewport: Viewport {
-            width: 390.0,
-            height: 844.0,
-            font: 16.0,
-        },
-        platform: Box::new(FixedMeasure),
-        column: StyleColumn::Ios,
-    };
-    let mut engine = CoreEngine::new(plan, 1, host).unwrap();
-    let mut snapshot = Snapshot::default();
-    engine.open("/").unwrap();
-    apply_next(&mut engine, &mut snapshot);
-
-    let identity = engine.shown_identity();
-    let Ok(Answered::Node(Some(pic_node))) = engine.sync(Question::Find {
-        test_id: "pic".into(),
-    }) else {
-        panic!("missing pic node");
-    };
-    let Ok(Answered::Node(Some(status_node))) = engine.sync(Question::Find {
-        test_id: "status".into(),
-    }) else {
-        panic!("missing status node");
-    };
-    let pic_gen = snapshot
-        .item(pic_node)
-        .expect("pic item in snapshot")
-        .node
-        .generation;
-    let (_, initial_text) = snapshot
-        .row::<exact_scene::Text>(status_node)
-        .expect("initial status text");
-    assert_eq!(initial_text, "pending");
-
-    // Stale generation must not dispatch either image handler.
-    let stale_target = Target::new(snapshot.header.revision, pic_node, pic_gen.wrapping_add(1));
-    let _ = engine.post_shown(
-        identity,
-        stale_target.revision,
-        stale_target.generation,
-        ShownInput::from(Event::Native {
-            target: stale_target,
-            kind,
-            request: 0,
-            value: value.into(),
-        }),
-    );
-    let _ = engine.run();
-    apply_next(&mut engine, &mut snapshot);
-    let (_, still_pending) = snapshot
-        .row::<exact_scene::Text>(status_node)
-        .expect("status remains pending after stale generation");
-    assert_eq!(still_pending, "pending");
-
-    // Live target via captured post_shown dispatches the bound handler and updates state.
-    let target = Target::new(snapshot.header.revision, pic_node, pic_gen);
-    assert_eq!(
-        engine.post_shown(
-            identity,
-            target.revision,
-            target.generation,
-            ShownInput::from(Event::Native {
-                target,
-                kind,
-                request: 0,
-                value: value.into(),
-            }),
-        ),
-        Verdict::Queued
-    );
-    assert_eq!(engine.run(), Verdict::Accepted);
-    apply_next(&mut engine, &mut snapshot);
-
-    let (_, loaded_text) = snapshot
-        .row::<exact_scene::Text>(status_node)
-        .expect("updated status text");
-    assert_eq!(loaded_text, expected);
-}
-
-#[test]
 fn field_insets_follow_the_content_box_through_restyle() {
     let manifest = r#"{"name":"Fields","app":{"id":"org.example.fields","name":"Fields"}}"#;
     let fields = include_str!("../../../apps/apple-fields/app.contract")
@@ -1283,6 +1170,32 @@ mod pickers;
 mod search;
 
 #[test]
+fn placeholder_size_selects_the_field_reader_and_reaches_the_scene() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("app.contract");
+    for (style, size) in [
+        ("", 0),
+        (":\n      ::placeholder:\n        font-size=16", 16),
+    ] {
+        let source = format!(
+            "component App:\n  view:\n    textarea aria-label=\"Notes\" testId=\"note\"{style}\n"
+        );
+        std::fs::write(&path, source).unwrap();
+        let plan = contract::CompileSession::for_target(Some("ios"))
+            .compile_path(&path)
+            .unwrap();
+        let mask = exact_core_plan::native_tables::selection_for_native(&plan, true);
+        assert_eq!(mask & 1 != 0, size != 0);
+        let (_, scene, nodes) = mount(plan, &["note"]);
+        let row = scene.row::<exact_scene::FieldHints>(nodes[0]);
+        assert_eq!(
+            row.map_or(0, |(hint, _)| hint.editor_events >> 9 & 127),
+            size
+        );
+    }
+}
+
+#[test]
 fn grapheme_boundary_keeps_the_utf16_budget_per_field() {
     let plan = contract::compile(r#"component App:
   state draft = ""
@@ -1373,5 +1286,42 @@ fn keyboard_context_follows_the_editor_role() {
                 .map(|(_, s)| s.as_str()),
             role
         );
+    }
+}
+
+#[test]
+fn placeholder_choices_reach_one_ios_field() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("app.contract");
+    let app = |tag: &str, hints: &str| {
+        format!("component App:\n  view:\n    {tag} testId=\"q\" aria-label=\"Catalog\" placeholder={hints}\n")
+    };
+    let choices = r#"["Search by title or author", "Search"]"#;
+    std::fs::write(&path, app("input type=\"search\"", choices)).unwrap();
+    let compile = |host| contract::CompileSession::for_target(Some(host)).compile_path(&path);
+    let plan = compile("ios").unwrap();
+    let (_, scene, nodes) = mount(plan, &["q"]);
+    let (row, words) = scene.row::<exact_scene::FieldHints>(nodes[0]).unwrap();
+    assert_eq!(words, "Search by title or author\nSearch");
+    assert_ne!(row.editor_events & (1 << 17), 0);
+    for host in [
+        "macos", "android", "web", "linux", "windows", "tvos", "watchos",
+    ] {
+        let error = compile(host).err().unwrap();
+        assert!(
+            error.message.contains("one placeholder string"),
+            "{host}: {error:?}"
+        );
+    }
+    for (tag, hints) in [
+        ("textarea", choices),
+        ("input field-sizing=\"content\"", choices),
+        ("input", "[]"),
+        ("input", r#"["ok", ""]"#),
+        ("input", r#"["one\ntwo"]"#),
+        ("input", r#"["one", 2]"#),
+    ] {
+        std::fs::write(&path, app(tag, hints)).unwrap();
+        assert!(compile("ios").is_err(), "{tag} {hints}");
     }
 }

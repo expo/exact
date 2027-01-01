@@ -263,9 +263,13 @@ fn seeded_failed_live_presentation_resends_recovered_background() {
                 commands: false,
                 #[cfg(feature = "commands")]
                 port: None,
+                #[cfg(feature = "app-code")]
+                platform_main: None,
                 input,
                 events,
                 frames,
+                #[cfg(feature = "sounds")]
+                speaker: Default::default(),
             },
             Some(&mut control),
         )

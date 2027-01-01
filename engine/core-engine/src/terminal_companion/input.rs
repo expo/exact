@@ -57,6 +57,30 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         }
     }
 
+    /// Run the `pan` of an element with a distance, or its `panrelease` with a velocity. A
+    /// `pancancel` without an action is a `panrelease` at rest.
+    #[cfg(feature = "pointer-events")]
+    pub fn terminal_pan(
+        &mut self,
+        node: u32,
+        event: EventKind,
+        values: [f32; 2],
+    ) -> Result<(), String> {
+        let Some((session, slot)) = self.mounted_node(node) else {
+            return Ok(());
+        };
+        let (event, values) = match event {
+            EventKind::Pancancel if session.handler(slot, event).is_some() => {
+                return self.companion_dispatch(node, event, None, &[]);
+            }
+            EventKind::Pancancel => (EventKind::Panrelease, [0.; 2]),
+            EventKind::Pan | EventKind::Panrelease => (event, values),
+            _ => return Err("invalid companion pan".into()),
+        };
+        let values = values.map(|v| Value::Number(v.into()));
+        self.companion_dispatch(node, event, None, &values)
+    }
+
     // Text delivery already falls back to change when there is no input
     // handler. Only a field with both handlers needs a separate commit.
     pub fn terminal_needs_commit(&self, node: u32) -> bool {
@@ -174,6 +198,19 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
 
     pub fn terminal_context_menu(&mut self, node: u32) -> Result<(), String> {
         self.companion_event(node, EventKind::Contextmenu, None)
+    }
+
+    /// Run a `contextmenu` action, which can take the record of the request.
+    #[cfg(feature = "pointer-events")]
+    pub fn terminal_menu_request(
+        &mut self,
+        node: u32,
+        request: &exact_engine_api::MenuRequest,
+    ) -> Result<(), String> {
+        let Some(record) = self.menu_record(node, request) else {
+            return Ok(());
+        };
+        self.companion_dispatch(node, EventKind::Contextmenu, None, &[record])
     }
 
     pub fn terminal_hover(

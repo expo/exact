@@ -10,13 +10,13 @@ The Linux host is an alpha. It shows an app in a window on Wayland or X11, for L
 exact check linux
 ```
 
-For example, a sound produces this message.
+For example, `input type="radio"` produces this message.
 
 ```text
-Linux alpha supports static controls without tools, embedded surfaces or sounds
+unsupported Linux control type
 ```
 
-Linux also refuses `input type="radio"`. For one choice among several, use a [`select`](../controls.md#switches-pickers-and-radio-buttons). An [`:active` look](../styles.md#states) can set `background-color`, `opacity` and `scale`. Linux refuses `color` and `cursor` there.
+For one choice among several, use a [`select`](../controls.md#switches-pickers-and-radio-buttons). An [`:active` look](../styles.md#states) can set `background-color`, `opacity` and `scale`. Linux refuses `color` and `cursor` there.
 
 - Linux draws solid borders. The style of a border can change between `solid` and `none`, also in a shorthand such as `border=(on ? "1px solid red" : "2px solid blue")`. Compute the width and the colour freely.
 - The mouse pointer is the desktop's own. `cursor` can be `auto`, `default` or `pointer`, and none of them changes it. A button keeps the arrow.
@@ -44,7 +44,7 @@ The `linux` profile keeps the presenters small, and compiles for speed what a pa
 
 `exact setup` then reports `linux ready`. Until then it reports `linux unavailable` and names the presenter it is missing, such as `exact-linux-desktop`. On a computer other than Linux x86-64, it reports that Linux builds need one. Apps that use optional Linux capabilities such as collections or accounts need the matching Cargo features from [host/linux/Cargo.toml](https://github.com/expo/exact/blob/main/host/linux/Cargo.toml).
 
-An app whose TypeScript [shares state across calls](../typescript.md#keep-a-client-on-linux) with `dataActor` needs a presenter that you install by itself.
+An app whose TypeScript [shares state across calls](../typescript.md#keep-a-client-on-linux) with `dataActor` needs a presenter that you install by itself, and another one if it has a collection.
 
 An app with [`"renderer": "uniform"`](../../../@main/contract/reference/APP-JSON.md#draw-the-app-with-exacts-renderer) uses no presenter. Each build compiles the app's window with the parts that the app needs, so skip the installs of presenters on this page. Install the development files that they name, such as those of GStreamer for a video.
 
@@ -74,6 +74,18 @@ An app that reads [`orientationType` or `orientationAngle`](../../../@main/modul
 
 ```sh
 cargo install --locked --profile linux --path host/linux --features local,sends,commands,script-http,orientation,wayland-desktop --bins
+```
+
+An app with [pull to refresh](../interactions.md#pull-to-refresh) needs presenters with the `gtk-refresh` feature. Install the core presenters again with it:
+
+```sh
+cargo install --locked --profile linux --path host/linux --features local,sends,commands,script-http,gtk-refresh,wayland-desktop --bins
+```
+
+An app that [opens a popover from an action](#open-a-panel-from-an-action), hears `toggle` on one or uses `popovertargetaction="show"` or `"toggle"` needs presenters with the `popover-commands` feature. Install the core presenters again with it:
+
+```sh
+cargo install --locked --profile linux --path host/linux --features local,sends,commands,script-http,popover-commands,wayland-desktop --bins
 ```
 
 An app that [follows a declared stream](../../../@main/web/DATA.md#follow-a-declared-stream) needs presenters with the `event-streams` feature. For a [WebSocket](../../../@main/contract/reference/docs/recipes/socket-ticket.md), write `socket-streams` in its place, which reads both. Install the core presenters again with it:
@@ -108,6 +120,43 @@ To [save a small value](../data.md#save-a-small-value) with `persist`, set `app.
 Collections, canvas drawers, game trials and signed updates use separate runners that start with the declared value on each launch. With a collection, a language chosen with [`setLocale`](../contract.md#translated-text) lasts for the session. Canvas drawers, game trials and signed updates refuse that command.
 
 An app with [a canvas that its own Rust and shaders draw](../../../../contract/reference/docs/recipes/gpu-module.md#build-for-linux) needs presenters with the `surfaces` feature. `exact build linux` then writes `surface.so` beside `app`; keep the two together.
+
+## Play short sounds
+
+An app plays its [declared sounds](../contract-grammar.md#theme-font-sound-and-other-resources) in a window. With `at=`, two sounds keep their distance to the sample:
+
+```contract
+sound "assets/kick.wav"
+sound "assets/snare.wav"
+
+component App:
+  action hit:
+    playSound("assets/kick.wav", group="drums")
+  action bar:
+    playSound("assets/kick.wav", at=performanceNow() + 100)
+    playSound("assets/snare.wav", at=performanceNow() + 600)
+  view:
+    column padding=16 gap=12:
+      button "Kick" press=hit
+      button "One bar" press=bar
+```
+
+The app needs presenters with the `sounds` feature, which need the development files of GStreamer. Install the core presenters again with it:
+
+```sh
+sudo apt install libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev
+cargo install --locked --profile linux --path host/linux --features local,sends,commands,script-http,sounds,wayland-desktop --bins
+```
+
+Every app that you build with these presenters then needs the GStreamer libraries, also one without a sound, and its `.deb` installs them.
+
+If your apps also play videos, name both `sounds` and `videos`. For an app with [a collection](../data.md) or an account, add the features that [a video needs](#play-a-video) there.
+
+- To hear an app from `exact dev linux` or `exact build linux`, install `gstreamer1.0-plugins-base` and `gstreamer1.0-plugins-good`. The `.deb` of an app with a sound installs them too. `exact build linux` copies the sounds beside `app`, so keep them together.
+- The output holds 40 ms of sound, so a press is heard a little more than 40 ms after it. To play on a beat, set `at` further ahead than that.
+- The first sound opens the output, which closes 5 seconds after the last one. Without an output the sound is lost, and the next press looks for one again.
+- In an app with an account, signing in, signing out and locking end every sound.
+- An app with [signed updates](#signed-updates), a game or a drawing of its own Rust plays no declared sounds, and `exact check linux` refuses them there.
 
 ## Play a video
 
@@ -261,6 +310,83 @@ component App:
 The poster shows until the clip plays or moves, and stays if the clip cannot play. A row that leaves the list stops its player. If the row returns, its clip starts again.
 
 For an address on another server, the window shows the poster, runs the action of `error`, and prints the address. If your clips are on a server of their own, such as a CDN, the app also has to read something there with a `resource`. A `source` that nothing reads does not count. The rule covers the address in the data. A redirect or a playlist can lead to other servers.
+
+## Open a panel from a button
+
+A popover without `role="menu"` is a panel. It can hold fields, lists, pictures and buttons. Here **Choose** opens one beside the whole start date row:
+
+```contract
+component App:
+  state date = "none"
+  state note = ""
+  action pick(day: string):
+    date = day
+  view:
+    column padding=16 gap=12 align-items="flex-start":
+      row anchor-name="--field" gap=8 align-items="center":
+        text `Start date: ${date}`
+        button "Choose" popovertarget="calendar" testId="choose"
+      column id="calendar" popover="auto" role="dialog" aria-label="Pick a date" position-anchor="--field" width=240 gap=8 padding=12:
+        input bind=note autofocus=true aria-label="Note" placeholder="Note"
+        scroll height=120:
+          column gap=4:
+            for day in ["1 October", "2 October", "3 October", "4 October"] key=day:
+              button day press=pick(day) popovertarget="calendar" popovertargetaction="hide" flex-shrink=0 testId=day
+        button "Done" popovertarget="calendar" popovertargetaction="hide"
+```
+
+The panel stands below the box that `position-anchor` names, or below the button if you leave that out. Set `position-area`, such as `"right span-bottom"`, for another side. A panel without room on its side flips to the opposite one. It follows its anchor as the page scrolls, and closes once the anchor is out of view.
+
+| `popover` | What closes the panel |
+| --- | --- |
+| `auto` | Escape, a press outside, a button that names it, or another `auto` panel |
+| `manual` | A button that names it |
+
+A panel, a menu or a [context menu](../interactions.md#a-menu-on-selectable-text) can open from inside a panel, and Escape closes the last one that opened. Tab goes from the button into the panel, and then on through the page. A field with `autofocus=true` takes the focus as the panel opens. If the focus is in the panel when it closes, it returns to the button. A panel in a `dialog` closes with the dialog.
+
+Without a background of its own, the panel has the light or dark one of the desktop. Give it a `role` such as `"dialog"` and an `aria-label` for screen readers.
+
+- Give the panel an `id`, and write `popover` and `role` as literals.
+- An app with live activities, server regions or a game has no panels. Neither has one with [signed updates](#signed-updates), unless it also has [compiled app code](../rust.md) such as `app.rs`.
+- An app with [live Rust queries](../rust-data.md#live-queries) needs presenters that you install with the `context-menus` Cargo feature.
+
+### Open a panel from an action
+
+Call `showPopover` with the `id` of the panel. `source` is the `id` of the element to open it beside, which can be a button, a text or a box. Here **Next** opens one panel beside each step in turn, and the page hears when it closes:
+
+```contract
+component App:
+  state place = "inbox"
+  state touring = false
+  action next:
+    let after = place == "inbox" ? "search" : place == "search" ? "archive" : "inbox"
+    let to = touring ? after : place
+    place = to
+    showPopover("tour", source=to)
+  action stop:
+    hidePopover("tour")
+  action told(e: ToggleEvent):
+    touring = e.newState == "open"
+  view:
+    column padding=16 gap=12 align-items="flex-start":
+      button (touring ? "Next" : "Start") press=next testId="next"
+      row gap=16:
+        for name in ["inbox", "search", "archive"] key=name:
+          text name id=name
+      column id="tour" popover="manual" toggle=told padding=12 gap=8 testId="tour":
+        text `This is ${place}` testId="here"
+        button "Stop" press=stop testId="stop"
+```
+
+- `showPopover` on an open panel moves it to the new source. `hidePopover` closes it, and `togglePopover` opens or closes it.
+- Without `source`, the panel stands in the middle of the window. A `position-anchor` on the panel comes before both.
+- The panel closes when its source is out of view. To open one beside something further down, call `scrollIntoView` for the source first, in the same action.
+- `toggle` runs when a panel or a menu opens and when it closes, also after Escape or a press outside. It does not run when the panel moves.
+- If the focus is in the panel when it closes, it returns to what had it before the panel opened.
+- `popovertargetaction="show"` on a button opens the panel and leaves an open one alone. `"toggle"` opens a closed panel and closes an open one, also one that an action or another button opened.
+- An app that shows a [collection](../data.md) opens its popovers from buttons only. `sourceRect` and the text offsets do not work on Linux.
+
+Install [presenters with the `popover-commands` feature](#install-the-tools) for such an app. `exact dev` and `exact build` name the feature if it is missing.
 
 ## Put an icon in the panel
 
@@ -577,9 +703,84 @@ With the default renderer, Linux also reduces a PNG, a WebP or a smaller JPEG fr
 
 When a picture cannot be shown, its `error` action runs once. If the picture exceeds a limit, the action's `string` parameter names that limit. `exact dev linux` prints the same reason, except for the limit that all pictures in a window share. If the file or the reply could not be read, the parameter is `error`.
 
-If a picture needs a token, [declare a source that answers `Image`](../contract.md#show-a-picture-that-needs-a-header). To reuse a thumbnail across launches and token changes, set `host.linux.pictureCache` and install `exact-linux-picture-cache` as in that example. Give the app its own `app.id`.
+Give the address that the picture's server documents, also when it redirects, as many image services do:
 
-The cache works only in a plain window whose declared HTTP sources all use GET. For example, `exact check linux` refuses it in an app that also has a POST source, a `contextmenu`, a `transition`, `openURL` or `exactViewport()`. Without `pictureCache`, the resource asks the server again on each launch.
+```contract
+component App:
+  view:
+    main:
+      image "https://picsum.photos/id/237/600/400" alt="A black puppy" width=300 height=200
+```
+
+Linux follows up to five redirects, to any server but only over HTTPS. With one more, or one that does not lead to HTTPS, the picture fails and `exact dev linux` prints `redirect-admission` with the reason. A [source that answers `Image`](../contract.md#show-a-picture-that-needs-a-header) follows no redirect, so its header reaches no other server.
+
+If a picture needs a token, [declare a source that answers `Image`](../contract.md#show-a-picture-that-needs-a-header).
+
+## Keep pictures between launches
+
+Without `pictureCache`, a [source that answers `Image`](../contract.md#show-a-picture-that-needs-a-header) asks the server again on each launch. With it, the app reads each picture that it has already fetched from a file. A new token does not matter, and signing out deletes the files. This app shows a grid of thumbnails behind a header, and a press on "Like" sends a POST.
+
+```contract
+source thumb(id: string, token: string) -> Image:
+  url "https://photos.example.com/api/{id}/thumb"
+  header "Authorization" "Bearer {token}"
+
+source like(id: string) -> bool:
+  url "https://photos.example.com/api/{id}/like"
+  method "POST"
+
+component App:
+  state userId = "one"
+  state token = "demo"
+  state menu = false
+  derive shown = userId == "" ? [] : ["a1", "a2", "a3", "a4"]
+  resource pictures = thumb(id, token) for id in shown
+  mutation liked as shape bool
+  action likeFirst:
+    send liked = like("a1")
+  action openMenu:
+    menu = true
+  action help:
+    openURL("https://photos.example.com/help")
+  action leave:
+    userId = ""
+    token = ""
+  view:
+    column gap=12:
+      row gap=8 contextmenu=openMenu opacity=(menu ? 0.6 : 1) transition="opacity 200ms":
+        text "Photos"
+        button "Like" press=likeFirst
+        button "Help" press=help
+        button "Sign out" press=leave
+      row gap=8 flex-wrap="wrap":
+        for id, i in shown key=id:
+          image (pictures.at(i)?.src ?? "") alt=id width=120 height=120
+```
+
+```json
+{
+  "app": { "id": "org.example.photos", "name": "Photos" },
+  "host": {
+    "linux": { "pictureCache": { "account": "userId", "sources": ["thumb"] } }
+  }
+}
+```
+
+[The settings](../contract.md#show-a-picture-that-needs-a-header) say which sources can be kept, for how long and for whom. The store needs presenters with the `picture-cache` feature. Install the core presenters again with it. `web-links` runs `openURL`.
+
+```sh
+cargo install --locked --profile linux --path host/linux --features local,sends,commands,script-http,web-links,picture-cache,wayland-desktop --bins
+```
+
+An app whose [answers come from Rust](../rust-data.md#live-queries) needs its own presenter. If it also sends with POST, write `sends` for `reads`.
+
+```sh
+cargo install --locked --profile linux --path host/linux --features query-clock,commands,reads,web-links,picture-cache --bin exact-linux-query-commands
+```
+
+An app that [signs in](../sign-in.md) with an account partition leaves out `account`, and needs `account` among the features. Its sources send `{secret:…}` in `Authorization`.
+
+`exact check linux` refuses `pictureCache` in an app with sample rows, a collection or an `app.ts` without sign-in, compiled app code, native modules, the clipboard, live activities, `exactDelivery()`, signed updates, server regions or a game.
 
 ## Show a picture that a module saved
 
@@ -793,6 +994,8 @@ An app with live activities opens in `exact-linux-activities`, or in `exact-linu
 ```sh
 cargo install --locked --profile linux --path host/linux --bin exact-linux-activities --bin exact-linux-activity-queries --features activity-queries,field-decorations
 ```
+
+For [pull to refresh](../interactions.md#pull-to-refresh) in such an app, add `gtk-refresh` to the features of the same command.
 
 A drawing app builds its own presenter, so it needs no other feature.
 

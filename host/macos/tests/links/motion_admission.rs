@@ -103,6 +103,19 @@ component App:
         assert_eq!(swift.contains("var factors: CGPoint {"), expected);
         assert!(!swift.contains("var planarAngle: CGFloat"));
     }
+    for exits in [false, true] {
+        let src = if exits {
+            source.to_owned()
+        } else {
+            source.replace(r#" -exact-exit-animation="vanish 350ms ease both""#, "")
+        };
+        let plan = contract::compile(&src).unwrap();
+        let selected = select_for_plan(&plan, &config, true);
+        let flags = exact_macos::build::swift_defines(&selected);
+        assert_eq!(flags.iter().any(|flag| flag == "MAC_EXITS"), exits);
+        let (_, swift) = emit_links(&selected);
+        assert!(swift.contains("#if MAC_EXITS\n      var turn: Turn?"));
+    }
     for attr in ["", " -exact-animation-start-time=250"] {
         let timed = source.replace("column animation", &format!("column{attr} animation"));
         let plan = contract::compile(&timed).unwrap();
@@ -110,6 +123,29 @@ component App:
         let (header, swift) = emit_links(&select_for_plan(&plan, &config, true));
         assert_eq!(header.contains("clock_origin("), !attr.is_empty());
         assert_eq!(swift.contains("resumeTimedAnimations"), !attr.is_empty());
+    }
+    for (opacity, play, expected) in [
+        ("", "reverse both", false),
+        (" opacity=0", "reverse both", true),
+        (" opacity=0", "both", false),
+    ] {
+        let plan = contract::compile(&format!(
+            r#"keyframes fadeAway:
+  from visibility="visible"
+  to visibility="hidden"{opacity}
+component App:
+  view:
+    box animation="fadeAway 600ms {play}"
+"#
+        ))
+        .unwrap();
+        let (header, swift) = emit_links(&select_for_plan(&plan, &config, true));
+        assert_eq!(
+            header.contains("clock_origin("),
+            expected,
+            "{opacity} {play}"
+        );
+        assert_eq!(swift.contains("resumeTimedAnimations"), expected);
     }
     let bad = contract::compile(
         &source.replace("from opacity=0", "from opacity=0 background-color=\"blue\""),

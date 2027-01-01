@@ -151,6 +151,8 @@ impl SwiftHooks {
             return;
         }
         sources.swift(true, "tool/tests/fields/Checks");
+        sources.swift(self.window_host, "tool/tests/fields/RouteSelection");
+        sources.swift(true, "tool/tests/navigation/ModalRaceSupport");
         sources.swift(!reader, "selection/SelectionResult");
         sources.swift(!native_input, "tool/tests/fields/NoNativeInput");
     }
@@ -185,7 +187,7 @@ impl SwiftHooks {
         let plain = swift(
             self.field_length || self.keyboard_context,
             "LimitedTextField",
-            "UITextField",
+            "LineTextField",
         );
         let base = swift(self.padded_fields, "InsetTextField", plain);
         if self.paste {
@@ -204,14 +206,14 @@ impl SwiftHooks {
         let editors = [
             (self.textarea, "extension SceneTextArea"),
             (self.padded_fields, "extension InsetTextField"),
-            (!self.padded_fields, "class LimitedTextField: UITextField"),
+            (!self.padded_fields, "class LimitedTextField: LineTextField"),
             (
                 self.search_field && self.padded_fields,
                 "extension InsetSearchTextField",
             ),
             (
                 self.search_field && !self.padded_fields,
-                "class LimitedSearchField: UISearchTextField",
+                "class LimitedSearchField: LineSearchField",
             ),
         ];
         for (_, editor) in editors.into_iter().filter(|(linked, _)| *linked) {
@@ -510,7 +512,7 @@ impl SwiftHooks {
             );
             out.when(
                 search && !subclass,
-                "extension SessionView { typealias PlatformSearchField = UISearchTextField }\n",
+                "extension SessionView { typealias PlatformSearchField = LineSearchField }\n",
             );
             if subclass {
                 self.emit_editor_overrides(out);

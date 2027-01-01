@@ -30,7 +30,7 @@ pub mod event {
     pub const DROPPED: u8 = 3;
     /// request, status, headers (list of [name, value]), place of the body
     pub const REPLY: u8 = 4;
-    /// request, reason
+    /// request, reason, EXACT_NET_ERR_* kind
     pub const REPLY_FAILED: u8 = 5;
     /// handle, whether Exact keeps it
     pub const KEPT: u8 = 6;
@@ -372,6 +372,8 @@ pub mod net_error_kind {
     pub const INVALID_INPUT: u8 = 8;
     /// malformed HTTP/WebSocket framing, invalid UTF-8 from peer, or redirect/size limit
     pub const PROTOCOL: u8 = 9;
+    /// proof that no server has the request, or that the only one refused it with 401
+    pub const UNSENT: u8 = 10;
 }
 
 pub mod transfer_event {

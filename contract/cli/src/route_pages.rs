@@ -139,17 +139,20 @@ pub(crate) fn eval_route_pages(
                 ));
                 continue;
             };
-            if let Err(msg) = validate_segment(raw) {
-                errors.push(pages_err(
-                    "route-pages-invalid-segment",
-                    format!(
-                        "`pages=` on route `{}` item {idx} ({raw:?}): {msg}",
-                        item.route_name
-                    ),
-                    item.span,
-                ));
-                continue;
-            }
+            let encoded = match validate_segment(raw) {
+                Ok(encoded) => encoded,
+                Err(msg) => {
+                    errors.push(pages_err(
+                        "route-pages-invalid-segment",
+                        format!(
+                            "`pages=` on route `{}` item {idx} ({raw:?}): {msg}",
+                            item.route_name
+                        ),
+                        item.span,
+                    ));
+                    continue;
+                }
+            };
             if let Some(kind) = param_kind {
                 if let Err(msg) = contract_types::routes::validate_typed_param(raw, kind, file) {
                     errors.push(pages_err(
@@ -163,17 +166,6 @@ pub(crate) fn eval_route_pages(
                     continue;
                 }
             }
-            let Ok(encoded) = exact_route::encode_route_segment(raw) else {
-                errors.push(pages_err(
-                    "route-pages-invalid-segment",
-                    format!(
-                        "`pages=` on route `{}` item {idx} ({raw:?}) is not a valid URL segment",
-                        item.route_name
-                    ),
-                    item.span,
-                ));
-                continue;
-            };
             let concrete_url = substitute_single_param(&item.pattern, &encoded);
             let canon_url = exact_route::canonical(&concrete_url);
             let folded_url = folded(&canon_url);
@@ -268,29 +260,23 @@ pub(crate) fn eval_route_pages(
     }
 }
 
-/// Apply validated static `pages=` slugs to `plan` directly (or via a cloned `File`
-/// during lowering) — helper for `validate_segment`.
-fn validate_segment(raw: &str) -> Result<(), &'static str> {
-    if raw.is_empty() {
-        return Err("path segment cannot be empty");
-    }
-    if matches!(raw, "." | "..") {
-        return Err("path segment cannot be `.` or `..`");
-    }
-    if raw.contains(['/', '\\', '?', '#', '\0']) {
-        return Err("path segment cannot contain `/`, `\\`, `?`, `#`, or NUL");
+/// Published slugs also exclude query and fragment delimiters and controls.
+fn validate_segment(raw: &str) -> Result<String, String> {
+    let encoded = exact_route::encode_route_segment(raw).map_err(|e| e.message)?;
+    if raw.contains(['?', '#']) {
+        return Err("path segment cannot contain `?` or `#`".into());
     }
     if raw.bytes().any(|b| b < 0x20 || b == 0x7f) {
-        return Err("path segment cannot contain ASCII control characters");
+        return Err("path segment cannot contain ASCII control characters".into());
     }
     // Also reject percent-encoded dot-segments that WHATWG URL normalization collapses.
     if matches!(
         raw.to_ascii_lowercase().as_str(),
         "%2e" | ".%2e" | "%2e." | "%2e%2e"
     ) {
-        return Err("path segment cannot be a dot segment");
+        return Err("path segment cannot be a dot segment".into());
     }
-    Ok(())
+    Ok(encoded)
 }
 
 fn substitute_single_param(pattern: &str, encoded: &str) -> String {

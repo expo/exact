@@ -741,3 +741,63 @@ component Notes:
     assert_eq!(replay.serve(), [Verdict::Accepted, Verdict::Accepted]);
     assert_eq!(replay.window(), [(id1, "First note".into())]);
 }
+
+/// Neither the rows nor the sign-in page show before the guard has its answer.
+#[test]
+fn a_window_behind_a_guard_waits_for_its_answer() {
+    let source = r#"type Session = {
+  signedIn: bool,
+}
+type Note = {
+  id: string,
+  title: string,
+}
+source getSession() -> Session:
+  url "https://notes.example/session"
+collection notes: Note key id origin:
+  order (id)
+routes nav pending=Checking:
+  list "/" List:
+    when session.signedIn else redirect login
+  login "/login" Login
+component App:
+  resource session = getSession() as shape Session else empty()
+  view:
+    main navigationKey=`${top(nav).id}` width="100%" height="100%":
+      outlet
+component Checking:
+  view:
+    text "Checking" testId="checking"
+component Login:
+  view:
+    text "Signed out" testId="login"
+component List:
+  view:
+    list virtualized=true height=384 estimated-item-height=48 testId="notes":
+      for n in notes:
+        row height=48 testId=`row-${n.id}`:
+          text n.title
+"#;
+    const PAGES: [&str; 3] = ["checking", "notes", "login"];
+    for (signed_in, page) in [(true, "notes"), (false, "login")] {
+        let mut world = World::with_rows(source, counting(1), 2);
+        world.open();
+        world.serve();
+        let shown = |world: &mut World| PAGES.map(|id| world.node(id).is_some());
+        assert_eq!(shown(&mut world), PAGES.map(|id| id == "checking"));
+
+        let asked = world.engine.take_work().remove(0).capability;
+        let answer = Reply::Response {
+            status: 200,
+            headers: vec![],
+            body: format!(r#"{{"signedIn":{signed_in}}}"#).into_bytes(),
+        };
+        assert_eq!(world.engine.deliver(&asked, answer), Verdict::Accepted);
+        world.present();
+        world.serve();
+        assert_eq!(shown(&mut world), PAGES.map(|id| id == page));
+        if signed_in {
+            assert_eq!(world.shown_titles(), ["note 0", "note 1"]);
+        }
+    }
+}

@@ -89,3 +89,76 @@ test('menus, cancellations and lost capture have no samples, even on a fallback 
     expect(await result()).toBe('up:1');
   });
 }, 30000);
+
+test('a dialog hears the down through a slot before the card', async () => {
+  await withBrowserApp('capture', async (app, browser) => {
+    await Bun.write(resolve(app, 'app.json'), JSON.stringify({app: {id: 'org.exact.cards', name: 'Cards'}}));
+    await Bun.write(resolve(app, 'app.contract'), `component App:
+  state log = ""
+  action openCards:
+    showModal("cards")
+  action heard(e: PointerEvent):
+    log = e.target
+    if e.target == "stop":
+      stopPropagation()
+    if e.target == "prevent":
+      preventDefault()
+  action card:
+    log = log + " down"
+  view:
+    column:
+      button "Open" press=openCards
+      dialog id="cards" aria-label="Cards" pointerdowncapture=heard:
+        Frame():
+          button "Card" id="card" pointerdown=card
+          button "Stop" id="stop" pointerdown=card
+          button "Prevent" id="prevent" pointerdown=card
+          button "Disabled" id="off" disabled=true pointerdown=card
+        text log testId="log"
+component Frame:
+  slot
+  view:
+    column:
+      children
+`);
+    const page = await publishedPage(app, resolve(app, 'site'), browser);
+    await page.getByText('Open').click();
+    const log = page.getByTestId('log');
+    await page.locator('#card').click();
+    expect(await log.textContent()).toBe('card down');
+    const off = await page.locator('#off').boundingBox();
+    await page.mouse.click(off.x + 5, off.y + 5);
+    expect(await log.textContent()).toBe('off down');
+    for (const id of ['stop', 'prevent']) {
+      const result = await log.evaluate((log, id) => {
+        const event = new PointerEvent('pointerdown', {bubbles: true, cancelable: true, isPrimary: true});
+        document.getElementById(id).dispatchEvent(event);
+        return [log.textContent, event.defaultPrevented];
+      }, id);
+      expect(result).toEqual(id === 'stop' ? ['stop', false] : ['prevent down', true]);
+    }
+  });
+}, 30000);
+
+test('capture alone reads the pointer and only an isPrimary reader hears a second finger', async () => {
+  await withBrowserApp('capture-only', async (app, browser) => {
+    await Bun.write(resolve(app, 'app.json'), JSON.stringify({app: {id: 'org.exact.pad', name: 'Pad'}}));
+    await Bun.write(resolve(app, 'app.contract'), `component App:
+  state log = ""
+  action outer(e: PointerEvent):
+    log = log + e.target
+  action inner(e: PointerEvent):
+    log = log + (e.isPrimary ? " first" : " next")
+  view:
+    column pointerdowncapture=outer:
+      box pointerdowncapture=inner:
+        box id="pad" width=60 height=60
+      text log testId="log"
+`);
+    const page = await publishedPage(app, resolve(app, 'site'), browser);
+    await page.locator('#pad').click();
+    await page.locator('#pad').evaluate(node => node.dispatchEvent(new PointerEvent('pointerdown',
+      {bubbles: true, pointerType: 'touch', isPrimary: false})));
+    expect(await page.getByTestId('log').textContent()).toBe('pad first next');
+  });
+}, 30000);

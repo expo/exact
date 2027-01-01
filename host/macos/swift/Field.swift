@@ -140,6 +140,13 @@ class MacPlaceholderLabel: NSTextField {
   override func accessibilityHitTest(_ point: NSPoint) -> Any? { nil }
 }
 
+@inline(__always) private func alignHint<T>(
+  _ attrs: inout [NSAttributedString.Key: Any], _ field: T, _ hint: NSFont?
+) {}
+@inline(__always) private func hintLineHeight<T>(_ cell: T) -> CGFloat? { nil }
+@inline(__always) func alignSearchHint<T>(_ field: T) -> Bool { false }
+@inline(__always) private func hintOverhang<T>(_ field: T) -> Bool { false }
+
 struct MacPlaceholderCache: Equatable {
   let alignment: NSTextAlignment, lineBreakMode: NSLineBreakMode
   let color: NSColor, font: NSFont
@@ -159,11 +166,12 @@ extension NSTextField {
 
   func applyMacFont(_ face: NSFont) {
     guard font != face else { return }
+    (cell as? MacInsetCell)?.placeholderCache = nil
     font = face
     alignMacEditor()
   }
 
-  func applyPlaceholder(_ text: String, colour: NSColor?, dark: Bool = false) {
+  func applyPlaceholder(_ text: String, colour: NSColor?, dark: Bool = false, hint: NSFont? = nil) {
     let insetCell = cell as? MacInsetCell
     // AppKit draws plain placeholders at nearly full contrast in a bare field.
     let bare = !isBezeled && !isBordered
@@ -177,7 +185,7 @@ extension NSTextField {
       alignMacEditor()
       return
     }
-    let resolvedFont = font ?? NSFont.systemFont(ofSize: NSFont.systemFontSize)
+    let resolvedFont = hint ?? font ?? NSFont.systemFont(ofSize: NSFont.systemFontSize)
     let align = currentEditor()?.alignment ?? alignment
     let key = MacPlaceholderCache(
       alignment: align, lineBreakMode: lineBreakMode, color: resolved, font: resolvedFont,
@@ -190,12 +198,13 @@ extension NSTextField {
       paragraph.lineBreakMode = lineBreakMode
       attrs[.paragraphStyle] = paragraph
     }
+    alignHint(&attrs, self, hint)
     let next = NSAttributedString(string: text, attributes: attrs)
+    insetCell?.placeholderCache = key
     if placeholderAttributedString != next {
       placeholderAttributedString = next
       alignMacEditor()
     }
-    insetCell?.placeholderCache = key
   }
 
   func applyMacAlignment(_ align: NSTextAlignment) {
@@ -219,8 +228,11 @@ extension NSTextField {
   func alignMacEditor(fieldNarrowed: Bool = false) {
     // AppKit retains the clip installed at selection time across padding
     // changes. Resize it in place so marked text and selection stay intact.
-    guard let cell = cell as? MacInsetCell,
-      let clip = currentEditor()?.superview as? NSClipView, clip.superview === self
+    guard let cell = cell as? MacInsetCell else {
+      _ = alignSearchHint(self)
+      return
+    }
+    guard let clip = currentEditor()?.superview as? NSClipView, clip.superview === self
     else { return }
     let rect = cell.drawingRect(forBounds: bounds)
     let narrowed = fieldNarrowed || rect.width < clip.frame.width
@@ -237,9 +249,37 @@ extension NSTextField {
   }
 }
 
+/// The clip can be tall enough while TextKit's backing layer still cuts off stacked marks.
+/// Extend only the drawing surface. The field's baseline and insertion point stay in place.
+private final class FieldFragment: NSTextLayoutFragment {
+  override var renderingSurfaceBounds: CGRect {
+    let bounds = super.renderingSurfaceBounds
+    guard let paragraph = textElement as? NSTextParagraph,
+      !paragraph.attributedString.string.utf8.allSatisfy({ $0 < 128 }),
+      let first = textLineFragments.first
+    else {
+      return bounds
+    }
+    let line = CTLineCreateWithAttributedString(paragraph.attributedString)
+    let ink = CTLineGetImageBounds(line, nil)
+    return bounds.union(
+      CGRect(x: ink.minX, y: first.glyphOrigin.y - ink.maxY, width: ink.width, height: ink.height)
+        .integral)
+  }
+}
+
+extension SceneTextField: NSTextLayoutManagerDelegate {
+  nonisolated func textLayoutManager(
+    _ manager: NSTextLayoutManager, textLayoutFragmentFor location: NSTextLocation,
+    in element: NSTextElement
+  ) -> NSTextLayoutFragment {
+    FieldFragment(textElement: element, range: element.elementRange)
+  }
+}
+
 /// AppKit clips the editor of a field to the line of the field's font. Extend the clip where a glyph
 /// of another font, such as a Thai or Arabic mark, reaches past that line. The line stays in place.
-@MainActor private func showTallGlyphs(_ editor: NSTextView, in clip: NSClipView, _ line: NSRect) {
+@MainActor func showTallGlyphs(_ editor: NSTextView, in clip: NSClipView, _ line: NSRect) {
   let room = tallGlyphRoom(editor)
   let rect = line.insetBy(dx: 0, dy: -room)
   if editor.textContainerInset.height != room {
@@ -260,7 +300,9 @@ extension NSTextField {
       field.placeholderAttributedString
       ?? NSAttributedString(string: field.placeholderString ?? "", attributes: [.font: font])
   }
-  guard let text, !text.string.utf8.allSatisfy({ $0 < 128 }) else { return 0 }
+  guard let text, hintOverhang(field) || !text.string.utf8.allSatisfy({ $0 < 128 }) else {
+    return 0
+  }
   let ink = CTLineGetImageBounds(CTLineCreateWithAttributedString(text), nil)
   return ink.isEmpty
     ? 0 : max(0, ceil(ink.maxY - floor(font.ascender)), ceil(-ink.minY - floor(-font.descender)))
@@ -300,6 +342,9 @@ extension MacInsetCell {
   // AppKit sizes the editor of a bare field without this padding, so the end of a long line
   // and its caret would lie outside the editor.
   func removeLinePadding(of editor: NSText) {
+    if let layout = (editor as? NSTextView)?.textLayoutManager, layout.delegate == nil {
+      layout.delegate = controlView as? SceneTextField
+    }
     guard !isBezeled, !isBordered, let container = (editor as? NSTextView)?.textContainer
     else { return }
     if linePadding == nil { linePadding = container.lineFragmentPadding }
@@ -307,6 +352,9 @@ extension MacInsetCell {
   }
 
   func restoreLinePadding(of editor: NSText) {
+    if let layout = (editor as? NSTextView)?.textLayoutManager, layout.delegate is SceneTextField {
+      layout.delegate = nil
+    }
     if let editor = editor as? NSTextView, editor.textContainerInset.height != 0 {
       editor.textContainerInset.height = 0
     }
@@ -352,9 +400,11 @@ extension MacInsetCell {
     let scale = controlView.map { macRasterScale($0, $0.window?.backingScaleFactor ?? 2.0) } ?? 2.0
     let height = cellSize(forBounds: NSRect(x: 0, y: 0, width: max(1, box.width), height: 1000))
       .height
-    let y = ((box.midY - height / 2) * scale).rounded() / scale
+    let editorHeight = hintLineHeight(self as NSTextFieldCell) ?? height
+    let y = ((box.midY - editorHeight / 2) * scale).rounded() / scale
     return NSRect(
-      x: box.minX, y: max(box.minY, y), width: box.width, height: min(height, box.height))
+      x: box.minX, y: max(box.minY, y), width: box.width,
+      height: min(max(editorHeight, height), box.height))
   }
 }
 
@@ -711,7 +761,7 @@ class SceneTextAreaView: NSTextView {
     autoresizingMask = [.width]
   }
 
-  func applyPlaceholder(_ text: String, colour: NSColor?, dark: Bool) {
+  func applyPlaceholder(_ text: String, colour: NSColor?, dark: Bool, hint: NSFont? = nil) {
     guard !text.isEmpty else {
       if let placeholderField, placeholderCache != nil {
         placeholderCache = nil
@@ -729,7 +779,8 @@ class SceneTextAreaView: NSTextView {
       self.placeholderField = placeholderField
     }
     let resolved = colour ?? (dark ? macAreaDark : macAreaLight)
-    let targetFont = authoredStyle?.font ?? font ?? .systemFont(ofSize: NSFont.systemFontSize)
+    let targetFont =
+      hint ?? authoredStyle?.font ?? font ?? .systemFont(ofSize: NSFont.systemFontSize)
     let key = MacPlaceholderCache(
       alignment: alignment, lineBreakMode: .byWordWrapping, color: resolved, font: targetFont,
       text: MacLabelText(value: text))

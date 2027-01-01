@@ -1230,6 +1230,21 @@ component App:
   view:
     text "home"
 ---
+== route-param-value
+enum Locale = Ja | Fr
+routes nav:
+  home "/"
+  help "/:lang: Locale/help" Help
+component App:
+  view:
+    main:
+      link(href=path("help", "De")):
+        text "Help"
+      outlet
+component Help(lang: string):
+  view:
+    text(lang)
+---
 == route-param-type
 routes nav:
   home "/"
@@ -3016,6 +3031,16 @@ component Row:
   view:
     text name
 ---
+== syntax-refresh-all
+source getName() -> string:
+  url "https://api.example.com/name"
+component App:
+  resource name = getName()
+  action reload:
+    refresh all name
+  view:
+    button name press=reload
+---
 == syntax-collection-authority
 type Note = {
   id: string
@@ -3377,6 +3402,15 @@ component App:
 component Info:
   view:
     text "Info"
+---
+== syntax-skip-invalid
+type Post = { id: string skip invalid }
+source posts() -> Post[]:
+  url "https://a.test/posts"
+component App:
+  resource posts = posts() as shape Post[]
+  view:
+    text posts.length.toString()
 ---
 == syntax-slashdash-placement
 component A:
@@ -4698,6 +4732,11 @@ component App:
   state on = true
   view:
     image glassGroup=4
+---
+== lower-glass-union
+component App:
+  view:
+    row -exact-glass-union="pages"
 ---
 == lower-grid-columns
 component App:

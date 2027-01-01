@@ -116,6 +116,7 @@ impl PresentedApp {
                 .declared_widgets()
                 .is_some_and(|w| w.saves_values()),
         );
+        selected.archive_plan.script_streams = self.map.imports_module_stream();
         selected.rust_streams = self.packages.rust_streams();
         selected.module_launch = self.packages.launches();
         selected.picked_files = self.packages.calls && self.packages.picked_files;
@@ -140,11 +141,11 @@ impl PresentedApp {
             selected.no_std = false;
             selected.styled_measure = true;
             selected.captured = None;
-            selected.archive_plan.account_windows = selected.multi_window;
+            selected.archive_plan.account_windows = selected.shared_app;
             selected.archive_plan.piece = if let Some(account) = &self.account {
                 // The account door owns the carrier and supplies exactTime.
                 let mut account = account.clone();
-                account.windows = selected.multi_window;
+                account.windows = selected.shared_app;
                 selected.account = Some(account);
                 selected.transport = false;
                 "account-origin".into()

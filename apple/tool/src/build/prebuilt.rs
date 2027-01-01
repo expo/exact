@@ -234,6 +234,8 @@ impl Recipe {
             (shared || app.pointer_titles, "exact_pointer_titles"),
             (shared || app.access_options, "exact_access_options"),
             (shared || app.list_rotors, "exact_list_rotors"),
+            (shared || app.combobox, "exact_mac_combobox"),
+            (shared || app.glass_unions, "exact_glass_unions"),
             (shared || app.window_rotors, "exact_window_rotors"),
             (
                 route_motion(canvas, shared, app.route_motion),
@@ -245,11 +247,15 @@ impl Recipe {
             ),
             (shared || app.access_focus, "exact_access_focus"),
             (shared || app.focus_pairs, "exact_focus_pairs"),
+            (shared || app.control_events, "exact_control_events"),
             (shared || app.access_disabled, "exact_access_disabled"),
             (shared || development || app.pinch, "exact_pinch"),
             (shared || development || app.layout_pan, "exact_layout_pan"),
             (shared || app.press_detail, "exact_press_detail"),
+            (shared || app.choice_keys, "exact_choice_keys"),
             (shared || app.apple_backdrop, "exact_apple_backdrop"),
+            (shared || app.backdrop_colour, "exact_backdrop_colour"),
+            (shared || app.platform_paint, "exact_platform_paint"),
             (shared || app.modal_panels, "exact_popovers"),
             (shared || app.popover_side, "exact_popover_side"),
             (shared || app.popover_anchor, "exact_popover_anchor"),
@@ -806,8 +812,8 @@ pub(super) fn stamp_with<'a>(
                     .unwrap_or(output.path)
                     .join("app-code");
                 let build = app_code::Build::for_simulator(data_app, &manifest.json, work);
-                let dylib = build.compile_bundle().map_err(Failure::check)?.library;
-                rust_code = Some((build, dylib));
+                let built = build.compile_bundle().map_err(Failure::check)?;
+                rust_code = Some((build, built));
             }
         }
         // npm packages resolve from the app's own directory, not from the private copy.
@@ -969,8 +975,8 @@ pub(super) fn stamp_with<'a>(
     ));
     let signing_started = Instant::now();
     publication::sign_simulator(&bundle)?;
-    if let Some((build, dylib)) = rust_code {
-        build.copy_bundle(&dylib, &bundle).map_err(Failure::check)?;
+    if let Some((build, built)) = rust_code {
+        build.copy_built(&built, &bundle).map_err(Failure::check)?;
     }
     steps.push(step(
         "signing",

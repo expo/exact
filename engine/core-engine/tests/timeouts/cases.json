@@ -90,13 +90,13 @@
       ["answer", 1, {"title": "second"}],
       ["sees", {"queued": "second", "queued-state": "still"}]
     ],
-    "a queued send leaves in the same way when the one before it is offline": [
+    "a queued send leaves in the same way when the one before it loses its connection": [
       ["press", "queue"],
       ["press", "queue"],
       ["asks", "/write"],
       ["offline", 0],
       ["asks", "/write"],
-      ["sees", {"queued-state": "pending", "note": "offline"}],
+      ["sees", {"queued-state": "pending", "note": "unknown"}],
       ["answer", 1, {"title": "second"}],
       ["sees", {"queued": "second", "queued-state": "still"}]
     ],

@@ -29,10 +29,12 @@ pub use output::{Extended, LayoutOutput, ScrollPort, FIELD_MARGINS};
 use output::{HORIZONTAL_SCROLL, OVERSCROLL_Y};
 mod points;
 use points::{points, GridLines};
-pub use points::{Collapsed, MeasurePoints, OwnedTextRun, PointFrame, TextRequest, TextRunSpan};
+pub use points::{Collapsed, MeasurePoints, OwnedTextRun, PointFrame, TextRequest};
 mod runs;
 #[cfg(exact_markdown_runs)]
 pub use runs::run_decorations;
+#[cfg(exact_run_room)]
+pub use runs::run_room;
 #[cfg(all(exact_markdown_runs, not(exact_inline_atoms)))]
 pub type MarkdownRuns = fn(&str, &ComputedStyle) -> Vec<OwnedTextRun>;
 /// The reader also takes the text's declared atoms and the faces its app supplies.
@@ -407,9 +409,9 @@ pub(crate) struct LayoutRow {
     atoms: Option<alloc::rc::Rc<AtomSource>>,
     formatted_time: bool,
     reads_body: bool,
-    /// Flips when button captions change direction or scroll spacing changes.
-    #[cfg(exact_native)]
-    respaced: bool,
+    /// Republish changes of caption direction, scroll spacing or platform ink at fixed bounds.
+    #[cfg(any(exact_native, exact_platform_paint))]
+    repaint: bool,
     /// Moves on with each change of [`ComputedStyle::line_inks`] or
     /// [`ComputedStyle::underline_offset`].
     #[cfg(exact_decoration_ink)]
@@ -886,8 +888,8 @@ impl LayoutSeam {
             atoms: None,
             formatted_time: false,
             reads_body: false,
-            #[cfg(exact_native)]
-            respaced: false,
+            #[cfg(any(exact_native, exact_platform_paint))]
+            repaint: false,
             #[cfg(exact_decoration_ink)]
             line_inks: 0,
             #[cfg(exact_dials)]
@@ -1146,14 +1148,10 @@ impl LayoutSeam {
                     style
                 }
             };
-            #[cfg(exact_native)]
-            let respaced = new.respaced(&row.style.get(), row.kind);
+            #[cfg(any(exact_native, exact_platform_paint))]
+            let repaint = new.repaint(&row.style.get(), row.kind);
             #[cfg(exact_decoration_ink)]
-            let inked = {
-                let old = row.style.get();
-                new.line_inks() != old.line_inks()
-                    || new.underline_offset() != old.underline_offset()
-            };
+            let inked = new.line_ink_changed(&row.style.get());
             #[cfg(exact_view_that_fits)]
             let refits = new.view_that_fits() != row.style.get().view_that_fits();
             let (changes, was, relayout) = {
@@ -1187,9 +1185,9 @@ impl LayoutSeam {
             let new = shared.map_or_else(|| self.shared(fresh.unwrap(), None, retained, j), Ok)?;
             let row = self.edit(id, j)?;
             row.style = new;
-            #[cfg(exact_native)]
+            #[cfg(any(exact_native, exact_platform_paint))]
             {
-                row.respaced ^= respaced;
+                row.repaint ^= repaint;
             }
             #[cfg(exact_decoration_ink)]
             {

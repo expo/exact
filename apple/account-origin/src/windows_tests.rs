@@ -15,6 +15,10 @@ use support::{acknowledge, post, Backend, Loopback, Signal, World};
 #[path = "../tests/support/mod.rs"]
 mod support;
 
+#[cfg(feature = "account-modules")]
+#[path = "modules_tests.rs"]
+mod modules;
+
 /// A fault of the origin.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub(crate) enum Seed {
@@ -247,7 +251,7 @@ fn a_collection_divider_resizes_the_signed_in_view() {
                 " split width=320 minPane=240 maxPane=400 minWidth=600",
             ),
             ("  action home:", actions),
-            ("      if !signedIn && !pending(signInAttempt):", panes),
+            ("      if !signedIn && !failed(account)", panes),
         ],
     );
     let mut app = App::signed_in(&world, Seed::None);
@@ -691,7 +695,10 @@ pub(crate) mod kept_secrets {
                     "  resource account =",
                     "  resource status = checkKey() as shape string else empty()\n",
                 ),
-                ("      if !signedIn && !pending", "      text status\n"),
+                (
+                    "      if !signedIn && !failed(account)",
+                    "      text status\n",
+                ),
             ],
         );
         let source = r#"import {read} from "exact:secrets";

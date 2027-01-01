@@ -103,6 +103,8 @@ pub enum HostCommand<Id = u32, Target = u32, Element = Id> {
     HideWindow,
     CloseWindow,
     CancelClose,
+    #[cfg(exact_mac_relaunch)]
+    Relaunch,
     SetWindowOpacity(u32, u32),
     SetWindowAlwaysOnTop(bool),
     SetWindowIgnoreMouseEvents(bool),
@@ -463,6 +465,19 @@ pub(crate) fn reveal<const DATA: bool, const SELECT: u32>(
 impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     CoreEngine<DATA, EDITS, ROUTES, SELECT>
 {
+    /// A reload replaces the page before the host can resume its suspended request.
+    #[cfg(all(
+        exact_native,
+        exact_document_commands,
+        any(exact_reader_links, exact_reader_lost)
+    ))]
+    pub(super) fn reloads_page(&self, node: u32) -> bool {
+        self.window.pending_host_commands.iter().any(|command| {
+            matches!(command, Frame(id, FrameCommand::Reload)
+                if self.named(id).is_some_and(|target| target.node == node))
+        })
+    }
+
     /// Deliver reveals, focus and frame commands in action order. URLs still
     /// wait for acknowledgement and the account check.
     #[cfg(any(
@@ -678,7 +693,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             #[cfg(exact_motion_transaction)]
             "motion" => n == 1,
             #[cfg(exact_motion_results)]
-            name if name.starts_with(exact_plan::MOTION_THEN) => true,
+            name if name.starts_with(exact_plan::MOTION_THEN) => !authored,
             "close" => n == 0 && appkit,
             // Keep its place among the commands that show the window.
             "hideWindow" if cfg!(feature = "kept-window") => true,
@@ -842,6 +857,8 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 ("close", []) => CloseWindow,
                 #[cfg(exact_mac_before_unload)]
                 ("cancelClose", []) => CancelClose,
+                #[cfg(exact_mac_relaunch)]
+                (exact_core_plan::MAC_RELAUNCH, []) => Relaunch,
                 ("requestFullscreen", []) => Fullscreen(true),
                 ("exitFullscreen", []) => Fullscreen(false),
                 (exact_core_plan::PAGE_ZOOM_COMMAND, [Value::Number(value)]) => {
@@ -1074,7 +1091,12 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             if !margin && rtl.is_none() {
                 rtl = Some(layout.direction() == exact_core_plan::Direction::Rtl);
             }
-            let edges = exact_core_plan::native_tables::scroll_edges(core, slot, margin);
+            let owner = if margin {
+                session.margin_owner(slot)
+            } else {
+                slot
+            };
+            let edges = exact_core_plan::native_tables::scroll_edges(core, owner, margin);
             if edges != [0; 4] {
                 if let Some(node) = self.view.numbers.held(slot).or_else(|| reader.number(slot)) {
                     self.window
@@ -1364,6 +1386,8 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 HideWindow => Some(HideWindow),
                 CloseWindow => Some(CloseWindow),
                 CancelClose => Some(CancelClose),
+                #[cfg(exact_mac_relaunch)]
+                Relaunch => Some(Relaunch),
                 SetPageZoom(bits) => Some(SetPageZoom(bits)),
                 SetWindowOpacity(bits, ms) => Some(SetWindowOpacity(bits, ms)),
                 SetWindowAlwaysOnTop(on) => Some(SetWindowAlwaysOnTop(on)),

@@ -2,6 +2,7 @@
 //! it, and a query default against its parameter's type (LLP 1212 D2).
 
 use super::diagnostics::App as TempApp;
+use crate::exact_runner::{DataError, DataSource, Kernel, Runner, Value};
 use exact_plan::Opcode;
 use std::path::Path;
 
@@ -518,6 +519,280 @@ component App:
         assert!(
             why.contains(&format!("{url} is reserved for guide")),
             "{why}"
+        );
+    }
+}
+
+struct NoData;
+
+impl DataSource for NoData {
+    fn query(&mut self, source: &str, _: &[Value]) -> Result<Value, DataError> {
+        Err(DataError::UnknownSource(source.into()))
+    }
+}
+
+fn boot(plan: exact_plan::Plan) -> Runner<NoData> {
+    let kernel = Kernel::with_monospace();
+    Runner::boot(plan, NoData, kernel, Default::default(), "/").unwrap()
+}
+
+/// `path()` accepts declared unit enum values, checks string literals against the
+/// enum's variants at compile time, and keeps runtime validation for dynamic strings.
+#[test]
+fn path_checks_enum_literals_and_keeps_dynamic_checks_at_navigation() {
+    use exact_kernel_style::PropId;
+
+    let program = |extra_action: &str| {
+        format!(
+            r#"enum Locale = Ja | Fr
+enum Other = De
+
+routes nav:
+  home "/" Home
+  help "/:lang: Locale/help" ?alt: Locale = Ja Help
+  notfound NotFound
+
+component App:
+  state loc: Locale = Locale.Ja
+  state other: Other = Other.De
+  action goVariant:
+    nav = push(nav, path("help", Locale.Ja, alt=Locale.Fr))
+  action goState:
+    nav = push(nav, path("help", loc, alt="Ja"))
+  action goDynamic(s: string):
+    nav = push(nav, path("help", s))
+  action goDynamicQuery(s: string):
+    nav = push(nav, path("help", Locale.Ja, alt=s))
+  {extra_action}
+  view:
+    column:
+      outlet
+
+component Home:
+  view:
+    text "Home" testId="screen"
+
+component Help(lang: string, alt: string):
+  view:
+    text `${{lang}}:${{alt}}` testId="screen"
+
+component NotFound:
+  view:
+    text "404" testId="screen"
+"#
+        )
+    };
+
+    let unknown = ("route-param-value", "`Locale` (Ja, Fr), given \"De\"");
+    let mistyped = ("type-argument", "given `Other`");
+    for (call, (refusal, expects)) in [
+        (r#"path("help", "De")"#, unknown),
+        (r#"path("help", Locale.Ja, alt="De")"#, unknown),
+        (r#"path("help", `De`)"#, unknown),
+        (r#"path("help", Other.De)"#, mistyped),
+        (r#"path("help", other)"#, mistyped),
+        (r#"path("help", Locale.Ja, alt=Other.De)"#, mistyped),
+    ] {
+        let src = program(&format!("action bad:\n    nav = push(nav, {call})"));
+        let all = refusals(&src);
+        assert!(
+            matches!(all.as_slice(), [(id, msg)] if id == refusal && msg.contains(expects)),
+            "{call}: expected {refusal} containing {expects}, got {all:?}"
+        );
+    }
+
+    let mut r = boot(contract::compile(&program("")).unwrap());
+    let screen_text = |r: &Runner<NoData>| {
+        let k = r.kernel();
+        let keys = k.find_by_test_id("screen");
+        let key = *keys.last().expect("screen node");
+        k.node_by_key(key)
+            .unwrap()
+            .props
+            .str(PropId::Text)
+            .unwrap()
+            .to_string()
+    };
+    assert_eq!(screen_text(&r), "Home");
+
+    r.act("goVariant", vec![]).unwrap();
+    assert_eq!(screen_text(&r), "Ja:Fr");
+
+    r.act("goState", vec![]).unwrap();
+    assert_eq!(screen_text(&r), "Ja:Ja");
+
+    r.act("goDynamic", vec![Value::str("Fr")]).unwrap();
+    assert_eq!(screen_text(&r), "Fr:Ja");
+
+    let err = r.act("goDynamic", vec![Value::str("De")]).unwrap_err();
+    assert!(
+        err.contains("RouterRefused"),
+        "expected runtime enum refusal for path param, got: {err}"
+    );
+    assert_eq!(screen_text(&r), "Fr:Ja");
+
+    r.act("goDynamicQuery", vec![Value::str("Fr")]).unwrap();
+    assert_eq!(screen_text(&r), "Ja:Fr");
+
+    let err = r.act("goDynamicQuery", vec![Value::str("De")]).unwrap_err();
+    assert!(
+        err.contains("RouterRefused"),
+        "expected runtime enum refusal for query param, got: {err}"
+    );
+    assert_eq!(screen_text(&r), "Ja:Fr");
+}
+
+/// A constant or a state of an enum obeys an earlier route that owns its address.
+#[test]
+fn an_enum_value_cannot_open_a_reserved_address() {
+    let compile = |value: &str| {
+        contract::compile(&format!(
+            r#"enum Locale = Ja | Fr
+routes nav:
+  home "/" Screen
+  japanese "/Ja/help" Screen
+  help "/:lang: Locale/help" Screen
+component App:
+  state loc: Locale = Locale.Ja
+  action open:
+    nav = push(nav, path("help", {value}))
+  action french:
+    loc = Locale.Fr
+  view:
+    column:
+      outlet
+component Screen:
+  view:
+    text "Screen"
+"#
+        ))
+    };
+    let why = format!("{:?}", compile("Locale.Ja").unwrap_err());
+    assert!(why.contains("/Ja/help is reserved for japanese"), "{why}");
+    let tests = |value: &str| {
+        let plan = compile(value).unwrap();
+        plan.actions
+            .iter()
+            .flat_map(|a| crate::exact_runner::vm::instructions(plan.code(a.body)))
+            .filter(|op| op.as_ref().unwrap().op == Opcode::JumpIfFalse)
+            .count()
+    };
+    assert_eq!(tests("Locale.Fr"), 0);
+    assert_eq!(tests("loc"), 1);
+    let mut r = boot(compile("loc").unwrap());
+    let refused = r.act("open", vec![]).unwrap_err();
+    assert!(refused.contains("PathParameter"), "{refused}");
+    r.act("french", vec![]).unwrap();
+    r.act("open", vec![]).unwrap();
+}
+
+/// Text written in `path()` is judged in the component that writes it. A prop is not constant
+/// there, so its default or argument can be a value that the component handles without `path()`.
+#[test]
+fn enum_route_text_is_judged_where_it_is_written() {
+    let program = |root: &str, link: &str| {
+        format!(
+            r#"enum Locale = Ja | Fr
+routes nav:
+  home "/" Screen
+  help "/:lang: Locale/help" ?alt: Locale = Ja Screen
+component App:
+  view:
+    column:
+      {root}
+      outlet
+component Go(lang: string = "any"):
+  view:
+    link(href={link}):
+      text "Help"
+component To(href: string):
+  view:
+    link(href=href):
+      text "Help"
+component Screen:
+  view:
+    text "Screen"
+"#
+        )
+    };
+    let guarded = r#"lang == "any" ? path("home") : path("help", lang)"#;
+    let query =
+        r#"lang == "any" ? path("help", Locale.Ja) : path("help", Locale.Ja, alt=`${lang}`)"#;
+    for link in [guarded, query] {
+        for root in ["Go()", r#"Go(lang="any")"#, r#"Go(lang="Fr")"#] {
+            let compiled = contract::compile(&program(root, link));
+            assert!(compiled.is_ok(), "{root}, {link}: {:?}", compiled.err());
+        }
+    }
+    for (root, link) in [
+        ("Go()", r#"path("help", "De")"#),
+        (r#"To(href=path("help", "De"))"#, guarded),
+        (
+            "link(href=path(\"help\", \"De\")):\n        text \"Help\"",
+            guarded,
+        ),
+    ] {
+        let all = refusals(&program(root, link));
+        assert!(
+            matches!(all.as_slice(), [(id, _)] if id == "route-param-value"),
+            "{root}, {link}: {all:?}"
+        );
+    }
+}
+
+#[test]
+fn root_imports_one_ordered_route_table() {
+    let app = TempApp::new();
+    let view = "component App:\n  view:\n    text top(nav).name\n";
+    let routes = r#"routes nav:
+  tab home "/":
+    guide "/guide/:slug" render=build pages=["intro", "faq"]
+  tab help "/help"
+"#;
+    let entry = format!("use nav from \"./routes.contract\"\n{view}");
+    let path = app.write("app.contract", &entry);
+    let table = app.write("routes.contract", routes).canonicalize().unwrap();
+    let mut session = contract::CompileSession::new();
+    let (result, inputs) = session.observe_source_paths(|cx| cx.compile_path(&path));
+    let imported = result.unwrap();
+    assert!(inputs.contains(&table));
+    let inline = contract::compile(&format!("{routes}{view}")).unwrap();
+    let rows = |plan: &exact_plan::Plan| {
+        plan.routes
+            .iter()
+            .map(|row| {
+                (
+                    plan.str(row.name).to_owned(),
+                    plan.str(row.pattern).to_owned(),
+                    row.parent,
+                    row.tab,
+                )
+            })
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(rows(&imported), rows(&inline));
+
+    app.write("routes.contract", &routes.replace("/help", "/about"));
+    let edited = session.compile_path(&path).unwrap();
+    assert_eq!(edited.str(edited.routes[2].pattern), "/about");
+    app.write("routes.contract", &routes.replace("/help", "/"));
+    let error = session.compile_path(&path).err().unwrap();
+    assert_eq!(error.file.as_deref(), Some(table.as_path()));
+    assert_eq!(error.span.line, 4);
+    assert_eq!(error.id, "route-shadowed");
+    assert_eq!(error.related.len(), 1, "{error}");
+    assert_eq!(error.related[0].span.line, 2);
+    assert_eq!(error.related[0].file.as_deref(), Some(table.as_path()));
+
+    app.write("routes.contract", routes);
+    for extra in [routes, "use nav from \"./routes.contract\"\n"] {
+        app.write(
+            "app.contract",
+            &entry.replace(view, &format!("{extra}{view}")),
+        );
+        assert_eq!(
+            session.compile_path(&path).err().unwrap().id,
+            "analyze-routes-not-root"
         );
     }
 }

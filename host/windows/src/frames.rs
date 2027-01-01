@@ -16,6 +16,8 @@ use std::{
     sync::{Arc, Mutex},
 };
 
+pub mod holds;
+
 /// What an app's own program gives its frames.
 #[derive(Default)]
 pub struct Web {
@@ -41,6 +43,17 @@ const LISTENER: &str = r#"<script>(() => {
   document.currentScript.remove();
 })()</script>"#;
 
+// A direct submit skips the submit event. Chromium can announce the GET
+// with its fields before enforcing form-action. Only a dialog stays local.
+const DIRECT_SUBMIT: &str = r#"<script>(() => {
+  const submit = HTMLFormElement.prototype.submit;
+  HTMLFormElement.prototype.submit = function() {
+    if (Element.prototype.getAttribute.call(this, "method")?.toLowerCase() === "dialog")
+      submit.call(this);
+  };
+  document.currentScript.remove();
+})()</script>"#;
+
 /// What an `iframe` shows.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub enum Content {
@@ -63,8 +76,10 @@ pub struct Shown {
     pub scripts: bool,
     /// The app listens to what this page of the web does, or takes the links of this document.
     pub listens: bool,
-    /// The app decides where this page of the web goes.
+    /// The app hears every step of a document or decides where a web page goes.
     pub asks: bool,
+    /// A step of the web page waits for the action of the app.
+    pub waits: bool,
     /// How the keyboard came to it, while it has the focus of the page.
     pub entry: Option<Entry>,
     /// Its box inside the border. It is empty while a dialog or the page hides it.
@@ -134,20 +149,33 @@ pub(crate) struct Reports(Arc<Mutex<Waiting>>);
 
 #[derive(Default)]
 struct Waiting {
-    reports: Vec<(u64, Option<u64>, Told)>,
+    reports: Vec<Report>,
     /// The press of the report whose action runs now.
     press: Option<u64>,
 }
 
+pub(crate) struct Report {
+    pub document: u64,
+    pub press: Option<u64>,
+    pub told: Told,
+    /// The number of the step that waits for the action.
+    pub step: Option<u64>,
+}
+
 impl Reports {
     /// Whether this is the first one that waits.
-    pub fn add(&self, document: u64, press: Option<u64>, told: Told) -> bool {
+    pub fn add(&self, next: Report) -> bool {
         let reports = &mut self.0.lock().unwrap().reports;
         let first = reports.is_empty();
-        let last = reports.iter_mut().rfind(|(of, ..)| *of == document);
+        let last = reports.iter_mut().rfind(|r| r.document == next.document);
         match last {
-            Some((.., last)) if told.replaces(last) => *last = told,
-            _ => reports.push((document, press, told)),
+            // Of the steps that wait, only the last one can still go on.
+            Some(last)
+                if next.told.replaces(&last.told) || next.step.is_some() && last.step.is_some() =>
+            {
+                *last = next;
+            }
+            _ => reports.push(next),
         }
         first
     }
@@ -174,6 +202,8 @@ struct Open {
     page: Page,
     document: u64,
     content: Content,
+    asks: bool,
+    waits: bool,
     loaded: bool,
 }
 
@@ -190,6 +220,8 @@ pub(crate) struct Frames {
     turn: Option<(u64, u64, u64)>,
     documents: u64,
     numbers: RandomState,
+    /// What the actions have said to steps that wait.
+    answers: Vec<(u64, Ask)>,
 }
 
 impl Frames {
@@ -219,8 +251,8 @@ impl Frames {
             let open = match old.filter(|old| old.page.same(&page)) {
                 Some(old) => Open { page, ..old },
                 None => {
-                    let web = host.web_page(&page);
-                    self.open(page, web)
+                    let policy = host.page_policy(&page);
+                    self.open(page, policy)
                 }
             };
             self.open.push((node, open));
@@ -229,7 +261,7 @@ impl Frames {
     }
 
     /// Open the document of a page, also when it is open already.
-    fn open(&mut self, page: Page, web: bool) -> Open {
+    fn open(&mut self, page: Page, (web, asks, waits): (bool, bool, bool)) -> Open {
         self.documents += 1;
         // The scripts of a document cannot guess the number of the next one.
         let document = self.numbers.hash_one(self.documents) >> 33;
@@ -239,7 +271,11 @@ impl Frames {
             let bundled = &self.web.as_ref().unwrap().documents;
             let first = page.scripts.then(|| {
                 let number = document.to_string();
-                LISTENER.replace("DOCUMENT", &number)
+                let mut first = LISTENER.replace("DOCUMENT", &number);
+                if asks {
+                    first.push_str(DIRECT_SUBMIT);
+                }
+                first
             });
             let html = page.html(bundled, &first.unwrap_or_default());
             // WebView2 takes at most 2 MiB, with two bytes for each letter and the end.
@@ -250,6 +286,8 @@ impl Frames {
             page,
             document,
             content,
+            asks,
+            waits,
             loaded: false,
         }
     }
@@ -266,7 +304,8 @@ impl Frames {
                 content: open.content.clone(),
                 scripts: open.scripts(),
                 listens: open.page.listens && open.content != Content::Nothing,
-                asks: open.page.asks,
+                asks: open.asks,
+                waits: open.waits,
                 entry: host.page_entry(*node),
                 area: Rect::default(),
                 clip: Rect::default(),
@@ -287,11 +326,11 @@ impl Frames {
     /// the app again is to open another one.
     pub fn asks<C: Sources>(&mut self, host: &mut Host<C>) -> Vec<(u64, Ask)> {
         self.read(host);
+        let mut sent = std::mem::take(&mut self.answers);
         // Until the engine has projected each `iframe`, an ask can be for a document to come.
         if self.turn.is_none() {
-            return Vec::new();
+            return sent;
         }
-        let mut sent = Vec::new();
         for (node, ask) in host.take_asks() {
             let Some(at) = self.open.iter().position(|(at, _)| *at == node) else {
                 continue;
@@ -303,7 +342,7 @@ impl Frames {
                 Ask::Navigate(_) | Ask::Traverse(_) | Ask::Stop | Ask::Refused if !web => (),
                 Ask::Reload { .. } if !web => {
                     let page = open.page.clone();
-                    self.open[at].1 = self.open(page, false);
+                    self.open[at].1 = self.open(page, (false, open.asks, false));
                 }
                 ask => sent.push((open.document, ask)),
             }
@@ -322,13 +361,17 @@ impl Frames {
             return Ok(false);
         }
         self.read(host);
-        for (document, press, told) in &waiting {
-            if let Some((_, open)) = self.open.iter().find(|(_, o)| o.document == *document) {
-                reports.run(*press);
-                let ran = host.page_told(&open.page, told);
-                reports.run(None);
-                ran?;
-            }
+        for report in &waiting {
+            let mut open = self.open.iter();
+            let Some((_, open)) = open.find(|(_, o)| o.document == report.document) else {
+                continue;
+            };
+            reports.run(report.press);
+            let ran = host.page_told(&open.page, &report.told);
+            reports.run(None);
+            let goes = ran?;
+            let answer = |step| (report.document, Ask::Answer(step, goes));
+            self.answers.extend(report.step.map(answer));
         }
         Ok(true)
     }

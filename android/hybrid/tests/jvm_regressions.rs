@@ -118,6 +118,12 @@ fn android_hybrid_kotlin_compiles_full_and_stub_and_passes_jvm_regressions() {
         &mut shell_java,
     );
     collect_files(
+        &root.join("android/shell/models"),
+        "java",
+        None,
+        &mut shell_java,
+    );
+    collect_files(
         &root.join("android/hybrid/tests/jvm/webkit_stubs"),
         "java",
         None,
@@ -233,12 +239,14 @@ fn android_hybrid_kotlin_compiles_full_and_stub_and_passes_jvm_regressions() {
     full_kt.push(root.join("android/hybrid/tests/jvm/ImageLoadTest.kt"));
     full_kt.push(root.join("android/hybrid/tests/jvm/ImageRedirectTest.kt"));
     full_kt.push(root.join("android/hybrid/tests/jvm/ImageRoomTest.kt"));
+    full_kt.push(root.join("android/hybrid/tests/jvm/ImageStartTest.kt"));
     full_kt.push(root.join("android/hybrid/tests/jvm/SourcePicturesTest.kt"));
     full_kt.push(root.join("android/hybrid/tests/jvm/FontWeightAxisTest.kt"));
     full_kt.push(root.join("android/hybrid/tests/jvm/FrameDocumentTest.kt"));
     full_kt.push(root.join("android/hybrid/tests/jvm/FrameTabsTest.kt"));
     full_kt.push(root.join("android/hybrid/tests/jvm/VideoCanvasTest.kt"));
     full_kt.push(root.join("android/hybrid/tests/jvm/StackedVideoTest.kt"));
+    full_kt.push(root.join("android/hybrid/tests/jvm/VideoCutsTest.kt"));
     full_kt.push(root.join("android/hybrid/tests/jvm/ListPlacementTest.kt"));
     full_kt.push(root.join("android/hybrid/tests/jvm/WallClockTest.kt"));
     full_kt.push(root.join("android/hybrid/tests/jvm/VideoControlsTest.kt"));
@@ -269,6 +277,7 @@ fn android_hybrid_kotlin_compiles_full_and_stub_and_passes_jvm_regressions() {
         .filter(|file| {
             file.starts_with(root.join("android/hybrid/app"))
                 && !file.ends_with("pickers/FileFolders.kt")
+                && !file.ends_with("world/WorldModels.kt")
                 && !file.ends_with("world/ExactWorldHost.kt")
                 && !file.ends_with("ExactWorldPostQueue.kt")
                 && !file.ends_with("atoms/Atoms.kt")
@@ -623,6 +632,7 @@ fn android_hybrid_kotlin_compiles_full_and_stub_and_passes_jvm_regressions() {
                                 | "PlaybackServiceStub.kt"
                                 | "ImageDataStub.kt"
                                 | "SurfaceKeyboardStub.kt"
+                                | "WorldModelsStub.kt"
                                 // These need the page of an iframe.
                                 | "FrameFormsStub.kt"
                                 | "FrameTabsStub.kt"

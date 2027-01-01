@@ -40,3 +40,10 @@ pub use windows::{Account, Asked, Engines, Many, One, Select, WindowOpener, Wind
 #[cfg(feature = "account-actor")]
 pub use work::{ActorBody, ActorFetch};
 pub use work::{DoorWork, Outgoing};
+
+/// Whether the answers of a linked package belong to the device rather than to an account, so
+/// that the page of a signed-out person has them too.
+#[cfg(feature = "account-modules")]
+pub fn answers_for_device(package: &str) -> bool {
+    package == "local/@exact/login-item"
+}

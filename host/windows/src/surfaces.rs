@@ -368,19 +368,26 @@ impl Canvases {
     }
 
     #[cfg(feature = "authored-tests")]
-    pub fn commit<C: Sources>(&self, host: &Host<C>, node: u32, text: String) -> bool {
-        if host.focus() != Some(node) {
-            return false;
-        }
-        let Some(live) = self
-            .live
-            .iter()
-            .find(|l| l.node == node && l.focused && l.shown && !l.ended && l.typing())
-        else {
-            return false;
+    pub fn commit<C: Sources>(
+        &self,
+        host: &Host<C>,
+        node: u32,
+        text: String,
+    ) -> Result<(), &'static str> {
+        let Some(live) = self.live.iter().find(|l| l.node == node) else {
+            return Err("No native editor or canvas was installed for the target.");
         };
+        if live.ended || !live.shown {
+            return Err("The canvas closed or left the screen.");
+        }
+        if host.focus() != Some(node) || !live.focused {
+            return Err("The canvas lost focus.");
+        }
+        if !live.typing() {
+            return Err("Set inputmode=\"text\" on the canvas to receive text.");
+        }
         live.inbox.push(Pass::Commit(text));
-        true
+        Ok(())
     }
 
     /// The canvases whose picture in the window can still change without another input.
@@ -424,10 +431,14 @@ impl Canvases {
     }
 
     pub fn takes_wheel<C: Sources>(&self, host: &Host<C>, x: f32, y: f32) -> bool {
-        let target = Self::hit(host, x, y);
+        Self::hit(host, x, y).is_some_and(|node| self.keeps_turns(node))
+    }
+
+    /// Whether this is a canvas whose `touch-action` keeps vertical travel from the page.
+    pub fn keeps_turns(&self, node: u32) -> bool {
         self.live
             .iter()
-            .any(|l| !l.ended && Some(l.node) == target && l.pans & 2 == 0)
+            .any(|l| !l.ended && l.node == node && l.pans & 2 == 0)
     }
 
     pub fn input<C: Sources>(
@@ -450,11 +461,12 @@ impl Canvases {
                 return false;
             }
             Input::Leave | Input::Cancel | Input::BlurCanvas => {
-                if matches!(input, Input::BlurCanvas) && self.live.iter().any(|l| l.focused) {
-                    host.set_focus(None);
-                }
                 for live in &mut self.live {
                     if matches!(input, Input::BlurCanvas) {
+                        // A reply drained before this message can already have focused a field.
+                        if live.focused && host.focus() == Some(live.node) {
+                            host.set_focus(None);
+                        }
                         live.focus(false);
                     }
                     if live.captured != matches!(input, Input::Leave) {
@@ -552,17 +564,10 @@ fn flags(held: crate::Held) -> u8 {
     held.shift as u8 | (held.control as u8) << 1 | (held.alt as u8) << 2 | (held.meta as u8) << 3
 }
 
-/// The flags of [`Input::Pointing`]. Windows
-/// [signs](https://learn.microsoft.com/windows/win32/tablet/system-events-and-mouse-messages) the
-/// mouse messages that it makes from a pen or a finger in their extra information.
+/// The flags of [`Input::Pointing`].
 #[cfg(any(windows, test))]
 pub(super) fn pointing(extra: u32, held: crate::Held) -> u8 {
-    let kind = match (extra & 0xffff_ff00 == 0xff51_5700, extra & 0x80 != 0) {
-        (false, _) => 0,
-        (true, true) => 1,
-        (true, false) => 2,
-    };
-    flags(held) | kind << 4
+    flags(held) | (crate::turns::pointer(extra) as u8) << 4
 }
 
 #[cfg(all(test, feature = "outside"))]

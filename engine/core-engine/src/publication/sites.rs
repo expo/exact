@@ -59,7 +59,7 @@ pub(crate) struct Sites<const SELECT: u32> {
     pub(super) unsupported_colours: Vec<(u32, &'static str, String)>,
     pub back_guards: bool,
     bars: Bars,
-    /// Whether the plan has a bottom bar that reserves space on a sibling scroller.
+    /// Whether the plan has a bottom bar that reserves space on a named scroller.
     #[cfg(all(exact_native, exact_bottom_bar))]
     pub(crate) bottom_bar: bool,
     pub(crate) uikit: bool,
@@ -134,6 +134,15 @@ pub(crate) struct Sites<const SELECT: u32> {
     /// Seeds in the structural builder.
     #[cfg(test)]
     pub defects: Defects,
+}
+
+pub(crate) fn binds_href(plan: &Plan, declaration: u32) -> bool {
+    // Virtual list spacers and wrappers have no authored node.
+    let Some(node) = plan.nodes.get(declaration as usize) else {
+        return false;
+    };
+    exact_core_plan::node_bindings(plan, &node)
+        .any(|b| exact_core_plan::BindingKey::is_prop(&b, PropId::Href))
 }
 
 impl<const SELECT: u32> Sites<SELECT> {

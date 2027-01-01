@@ -39,12 +39,16 @@ a wake callback at boot. One worker runs calls, timers and iterator pulls.
 The owner changes the reply queue on every navigation reset, before asking
 the engine to retry outstanding reads. A value already in the old queue
 cannot reach the next user. The worker retires the old realm before
-starting the next call. The APK launcher still refuses `dataActor` until
-it can supply the wake callback and the network transports.
+starting the next call. A standalone Android APK binds the source names at build time
+and wakes the window owner through the same callback as a login change.
+The actor dispatches each granted fetch on its own thread through the
+app’s HTTP client. One fetch may serve several callers. A reset or a fault that retires the realm closes
+every outstanding exchange. The runtime checks the instance on each
+completion. An app with signed updates cannot bind this list.
 
 Run the [sign-in and live resource examples](../android/hybrid/tests/data_actor.rs)
 through the Android session and inspect the deltas sent to the view with
-`RUSTFLAGS="--cfg exact_local_calls" cargo test -p exact-android --features data-actor --test all data_actor`.
+`EXACT_ANDROID_ACTOR=other,notes RUSTFLAGS="--cfg exact_android_canvas --cfg exact_native --cfg exact_native_views --cfg exact_local_calls --cfg exact_app_http --cfg exact_android_open_url" cargo test -p exact-android --features data-actor --test all data_actor`.
 
 #### One Apple actor per session between navigation resets
 
@@ -137,10 +141,15 @@ check of `exact:http` with the `net.websocket` grants, and dials only an address
 passed. It needs `wss://`, except for a numeric loopback address under
 `exact dev linux`. `exact:secrets` keeps its values in
 the desktop keyring, in the namespace that the Rust data sources use. The actor has
-a presenter of its own, `exact-linux-script-actor`, so the other presenters link
-none of this. A collection, compiled app code, a Rust query worker, a document
-store, operations and views of packages, reminders, live activities, drags, signed updates and a
-drawing presenter have windows of other kinds, and the build refuses each by name.
+a presenter of its own, `exact-linux-script-actor`, and one for an app with a device
+collection, `exact-linux-origin-script-actor`, so the other presenters link none of
+this. Beside compiled app code or packages the build links the actor into the app's
+program. There the window hands each call to the part that owns its source. The
+packages answer both the actor and the other sources of `app.ts` through one gate,
+and a reset or the end of the window cancels what the actor asked of them. A live
+activity and a drawing presenter have windows that run no `app.ts`. The build refuses
+these by name, and signed updates, an account's collection, a Rust query worker, a
+document store and drags.
 
 `exact test` runs the actor too, on the one thread of the session's
 TypeScript functions. A test step plays the network, so a held request leaves
@@ -255,7 +264,12 @@ a private table of arrows (LLP 1192.001 D3). A symbol returned by
 the unmodified global `Symbol` or `Symbol.for` cannot name a formatter.
 Follow calls through a statically named `call` or `apply`. Parentheses, optional chaining and
 erased TypeScript assertions preserve a direct call such as `n[k]!()`.
-Name the use. For `Intl.Locale` and `Intl.DisplayNames`, point to a direct
+On iOS, macOS, Android, Windows and in a hostless session on macOS or Windows, a bundled app
+may read `Intl.Locale` and `Intl.DisplayNames` by their static names.
+Record the first such use separately so the carrier can admit these two
+constructors and still refuse a subsequent formatter. The development
+cache distinguishes the host capability.
+Name each refused operation. For `Intl.Locale` and `Intl.DisplayNames`, point to a direct
 function imported from `exact:app` (LLP 1279 D4). For formatting, point
 to Contract's `formatNumber` and `formatDate`.
 Apply the same rule to standalone test entries. A local binding
