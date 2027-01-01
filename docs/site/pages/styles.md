@@ -168,18 +168,6 @@ component App:
 
 ### Change a style with the width of the window
 
-Use `vw` for a length that grows with the window. At 400 pixels wide, the card below has an 8-pixel corner radius. At 600 pixels it has a 12-pixel radius. Its border follows the root font size (`rem`). Use `em` to follow the card’s own font size.
-
-```contract
-component App:
-  view:
-    scroll height=240 scroll-padding="max(8px, 2vw)":
-      column border-style="solid" border-width="0.125rem" border-radius="max(8px, 2vw)" padding=16 scroll-margin="calc(1vw + 2px)":
-        text "Gallery" font-size="min(6vw, 24px)" letter-spacing="0.25vw"
-```
-
-On native hosts, calculate a corner radius with pixels, percentages and viewport lengths. A radius such as `1rem` also works on its own. Use at most two decimal places for a grid track’s percentage, as in `grid-template-columns="33.33% 1fr"`. To divide the width into three equal parts, write `grid-template-columns="repeat(3, 1fr)"`.
-
 Give a style other values in a narrow or a wide window with `@media (max-width: …)` and `@media (min-width: …)`. The width is in pixels, and a window of exactly that width matches.
 
 ```contract
@@ -198,6 +186,20 @@ component App:
 ```
 
 This app passes `exact check` on the web, iOS, Android, macOS, Linux and Windows. In a window that does not match, a row in `@media` changes nothing: a `column` with `flex-direction="row"` for wide windows is a column in a narrow one. An element's own attributes win over the rows in `@media`, as they win over the rest of the style. An element also takes `@media` directly, among its attributes. iOS, Android, macOS, Linux and Windows refuse a `grid-template-columns` or `grid-template-rows` in `@media` (`style-binding.computed`). Write one list that fits its columns to the width, such as `repeat(auto-fill, minmax(160px, 1fr))`, or put a grid for each width under an `if`, as below. To show other elements in a narrow window, read `width` from [`exactViewport()`](../../@main/modules/BUILTINS.md#viewport-fields) and branch on it with `if`.
+
+Use `vw` for a length that grows with the window. The card below has an 8-pixel corner radius in a 400-pixel window and a 12-pixel radius in a 600-pixel window. Its border follows the root font size (`rem`). Use `em` to follow the card’s own font size.
+
+```contract
+component App:
+  view:
+    scroll height=240 scroll-padding="max(8px, 2vw)":
+      column border-style="solid" border-width="0.125rem" border-radius="max(8px, 2vw)" padding=16 scroll-margin="calc(1vw + 2px)":
+        text "Gallery" font-size="min(6vw, 24px)" letter-spacing="0.25vw"
+```
+
+On native hosts, calculate a corner radius with pixels, percentages and viewport lengths. A radius such as `1rem` also works on its own.
+
+Use at most two decimal places for a native grid track’s percentage, as in `grid-template-columns="33.33% 1fr"`. To divide the width into three equal parts, write `grid-template-columns="repeat(3, 1fr)"`.
 
 ### Choose a style from state
 
