@@ -2585,6 +2585,13 @@ cancellation through the issuing window’s module inbox (LLP 1172.008.003 D3).
 Closing a window leaves the other windows’ readers live. On reset, each
 window requests its resources again when it hears the reset (LLP 1212.000 D4).
 
+The installed `local/files` provider uses the same app data and cache paths
+as `exact:http`. Read a pick through its session and mutate only the app's
+own files through directory descriptors that refuse links. Limit each byte
+array to 1 MiB and stream copies so a large file stays outside the actor.
+The `collection_files` window test checks a 250 MB upload in 10 MiB parts,
+including progress within a part and a retry of one failed part.
+
 When the manifest names actor sources, give each local collection window
 its own session actor. A row commit preserves the actor and its sockets.
 Retire its requests and subscriptions on navigation reset or window close.
