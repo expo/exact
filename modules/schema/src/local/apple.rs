@@ -1014,7 +1014,11 @@ pub fn apple_provider(
             vec![folder.join("PushOnly.swift")]
         };
         if actions {
-            sources.push(folder.join("NotificationActions.swift"));
+            sources.push(folder.join(if notification_clicks(plan) {
+                "NotificationActions.swift"
+            } else {
+                "RefuseActions.swift"
+            }));
         }
         if hears_reminders(plan).is_some() {
             sources.push(folder.join("ReminderShows.swift"));

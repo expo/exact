@@ -51,7 +51,7 @@ impl Delivery {
             }
             _ => export.arguments(args)?,
         };
-        validate(&fields, self.destinations.as_deref())?;
+        validate(&fields, self.destinations.as_deref(), self.clicks)?;
         Ok(fields)
     }
 }
@@ -236,7 +236,25 @@ pub(crate) fn run(
     }
 }
 
-pub(super) fn validate(args: &Fields, destinations: Option<&Plan>) -> Result<(), String> {
+pub(super) fn validate(
+    args: &Fields,
+    destinations: Option<&Plan>,
+    clicks: bool,
+) -> Result<(), String> {
+    if let Some(actions) = args.get("actions").and_then(Json::as_array) {
+        if actions
+            .iter()
+            .any(|action| action["placeholder"].is_string())
+        {
+            return Err("Linux reminder buttons cannot collect text. Omit placeholder.".into());
+        }
+        if !actions.is_empty() && !clicks && !args.get("tapUrl").is_some_and(Json::is_string) {
+            return Err(
+                "Give the reminder a tapUrl or bind notificationclick to handle its buttons."
+                    .into(),
+            );
+        }
+    }
     if let Some(path) = args.get("tapUrl").and_then(Json::as_str) {
         if !exact_linux_api::origin::reminder_path(path)
             || !destinations.is_some_and(|plan| crate::navigation::check_path(plan, path).is_ok())
@@ -282,4 +300,20 @@ impl Opener {
             mailbox.put(crate::answer::Mail::ReminderClick(Box::new(event)));
         }
     }
+}
+
+#[test]
+fn buttons_need_a_destination_and_cannot_prompt_for_text() {
+    let mut args = Fields::from([(
+        "actions".into(),
+        serde_json::json!([{"action":"open","title":"Open"}]),
+    )]);
+    assert!(validate(&args, None, false)
+        .unwrap_err()
+        .contains("notificationclick"));
+    validate(&args, None, true).unwrap();
+    args.get_mut("actions").unwrap()[0]["placeholder"] = "Reply".into();
+    assert!(validate(&args, None, true)
+        .unwrap_err()
+        .contains("placeholder"));
 }
