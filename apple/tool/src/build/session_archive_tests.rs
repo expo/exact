@@ -247,10 +247,11 @@ fn selected_archive_keeps_other_session_features_and_isolates_the_cache() {
         }
     }
     let mut directories = std::collections::BTreeSet::new();
-    // Pair each of the last three bits with the first 12 to bound the loop.
+    // Pair each of the last four bits with the first 12 to bound the loop.
     for mask in (1..528384)
         .chain(1_048_576..1_052_672)
         .chain(2_097_152..2_101_248)
+        .chain(4_194_304..4_198_400)
     {
         let selected = SessionArchive {
             functions: mask & 4096 != 0,
@@ -310,6 +311,7 @@ fn selected_archive_keeps_other_session_features_and_isolates_the_cache() {
             pointer_titles: false,
             access_options: false,
             list_rotors: false,
+            combobox: false,
             glass_unions: false,
             window_rotors: false,
             route_motion: false,
@@ -317,6 +319,7 @@ fn selected_archive_keeps_other_session_features_and_isolates_the_cache() {
             access_focus: false,
             focus_pairs: false,
             access_disabled: false,
+            choice_keys: mask & 4_194_304 != 0,
             press_detail: mask & 2048 != 0,
             pinch: false,
             layout_pan: mask & 4096 != 0,
@@ -466,6 +469,7 @@ fn selected_archive_keeps_other_session_features_and_isolates_the_cache() {
             flags.contains("exact_context_events"),
             selected.context_events
         );
+        assert_eq!(flags.contains("exact_choice_keys"), selected.choice_keys);
         assert_eq!(flags.contains("exact_press_detail"), selected.press_detail);
         assert_eq!(
             flags.contains("exact_layout_pan"),
@@ -1272,4 +1276,59 @@ fn only_a_hover_pointer_reader_links_the_sample() {
             "{suffix}"
         );
     }
+}
+
+#[test]
+fn combobox_reader_is_only_for_a_text_field_with_suggestions() {
+    for (field, needs) in [
+        ("input", false),
+        ("input role=\"combobox\"", true),
+        ("input role=(open ? \"combobox\" : \"textbox\")", true),
+    ] {
+        let plan = contract::compile(&format!("component App:\n  state open = false\n  view:\n    column:\n      {field} aria-label=\"Fruit\"\n      select aria-label=\"Sort\":\n        option \"A\" value=\"a\"\n")).unwrap();
+        let archive = SessionArchive::for_plan(&plan, false, None).unwrap_or_default();
+        let (_, _, flags) = archive.recipe("out", "aarch64-apple-ios", "rust-native", "session");
+        assert_eq!(
+            flags.iter().any(|s| s.contains("exact_mac_combobox")),
+            needs
+        );
+        let mut product = crate::build::core_product::Selected::default();
+        product
+            .select_app_providers(&plan, &serde_json::Value::Null, true)
+            .unwrap();
+        assert_eq!(
+            product
+                .config
+                .product_rustflags()
+                .contains(&"exact_mac_combobox"),
+            needs
+        );
+        assert_eq!(
+            crate::selection::element_access(&plan, false).contains(&"accessibility/Combobox"),
+            needs
+        );
+    }
+}
+
+#[test]
+fn embedded_combobox_links_the_option_reader() {
+    let plan = contract::compile(
+        "component App:\n  view:\n    input role=\"combobox\" aria-label=\"Command\"\n",
+    )
+    .unwrap();
+    assert!(crate::selection::native_hints(&plan));
+    let app = crate::build::native_session::Host::default()
+        .heading()
+        .field()
+        .accessibility()
+        .native_hints()
+        .command_drain()
+        .emit(&plan)
+        .unwrap();
+    assert!(app.required_cfgs.contains(&"exact_mac_combobox"));
+    assert!(app.header.contains("exact_snapshot_combo_reference"));
+    assert!(app
+        .required_sources
+        .iter()
+        .any(|p| p.ends_with("accessibility/Combobox.swift")));
 }

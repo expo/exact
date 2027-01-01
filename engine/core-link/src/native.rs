@@ -405,6 +405,7 @@ pub fn enable_plan_updates(links: &mut String) {
         LEAF_REFRESH,
         NATIVE_SLOTS,
         TEXT_FIT,
+        TEXT_TRANSFORM,
         HYPHENS,
         NUMERALS,
         VIEW_TIMELINES,
@@ -428,6 +429,7 @@ pub fn enable_plan_updates(links: &mut String) {
         ACCENT_ROLES,
         THEME_MODES,
         VISIT_VISIBLE,
+        VISIT_STATUS,
         CODE_SHAPES,
     ] {
         if !links.contains(marker) {

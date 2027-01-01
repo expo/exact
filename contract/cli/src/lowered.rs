@@ -6,7 +6,7 @@
 use super::*;
 use crate::cx::CompileCx;
 use contract_lower::{ComponentTier, DeclaredView, LowerOptions, LoweredPlan};
-use contract_syntax::ModuleKind;
+use contract_syntax::{progress, ModuleKind};
 use exact_module_schema::local::{bind_provider, clipboard};
 use exact_plan::collection::{Admission, CollectionPlan, SERVED_PAGED_DIGEST};
 use std::collections::BTreeMap;
@@ -321,10 +321,18 @@ pub(crate) fn compile_publication_in(
     }
     let mut published = refused.join(compiled)?;
     // A web build turns the bodies into script, where this storage saves nothing.
-    if let LoweredPlan::Ordinary(plan) = &mut published.0 {
-        if target.is_some_and(|target| target != "web") {
-            plan.share_code_shapes();
-        }
+    if target.is_some_and(|target| target != "web") {
+        published.0 = match published.0 {
+            LoweredPlan::Ordinary(mut plan) => {
+                plan.share_code_shapes();
+                LoweredPlan::Ordinary(plan)
+            }
+            LoweredPlan::Collection(plan, envelope) => {
+                let shared = plan.share_code_shapes(envelope);
+                let (plan, envelope) = shared.map_err(|e| vec![loaded::envelope_error(path, e)])?;
+                LoweredPlan::Collection(plan, envelope)
+            }
+        };
     }
     Ok(published)
 }
@@ -673,7 +681,8 @@ fn compile_file_as_shared<'a>(
             .as_mut()
             .and_then(|ret| ret.reuse(file, &held, mapped))
     };
-    let checked = match reused {
+    let paged;
+    let mut checked = match reused {
         Some((types, expanded)) if !retained::verifying() => contract_types::Checked {
             file,
             types,
@@ -723,14 +732,18 @@ fn compile_file_as_shared<'a>(
     if let Some(selected) = &mut cx.selected {
         declare_inferred_types(selected, &checked);
         if let Some(ready) = cx.selected_ready.take() {
-            // Nothing receives it when no thread could start.
-            let _ = ready.send(selected.clone());
+            // Dropping the sender ends that thread's wait. Nothing receives when it could not start.
+            if selected::fits_beside(&checked.expanded) {
+                let _ = ready.send(selected.clone());
+            }
         }
     }
     if !port {
         contract_lower::check_collection_port(file).map_err(CompileError::from)?;
     }
+    let phase = progress::phase("analyze", || []);
     let analysis = contract_analyze::check_all(&checked);
+    drop(phase);
     let mut lower_warnings = Vec::new();
     let known = |host: Option<&str>| {
         let mut platforms = exact_plan::page::PLATFORMS.into_iter();
@@ -759,26 +772,19 @@ fn compile_file_as_shared<'a>(
     let mut captured = contract_lower::LowerCapture::default();
     let result = match analysis {
         Ok(_) => {
+            let phase = progress::phase("evaluate", || []);
             vnext::eval_asserts(&checked)?;
             crate::assert_scenarios::eval_scenarios(&checked)?;
             let evaluated_pages = crate::route_pages::eval_route_pages(&checked)?;
-            let cloned_file;
-            let lower_checked;
-            let lower_ref = if let Some(map) = evaluated_pages {
-                let mut cloned = file.clone();
-                cloned.names.vnext_mut().route_static_pages = map;
-                cloned_file = cloned;
-                lower_checked = contract_types::Checked {
-                    file: &cloned_file,
-                    types: checked.types.clone(),
-                    expanded: checked.expanded.clone(),
-                };
-                &lower_checked
-            } else {
-                &checked
-            };
+            if let Some(map) = evaluated_pages {
+                let mut with_pages = file.clone();
+                with_pages.names.vnext_mut().route_static_pages = map;
+                paged = with_pages;
+                checked.file = &paged;
+            }
+            drop(phase);
             use contract_types::routes;
-            let listed = lower_ref.file;
+            let listed = checked.file;
             lower_options.reserved_routes = routes::listed_table(listed).filter(|table| {
                 routes::shares_pages(table, |route, capture, value| {
                     routes::capture_admits(listed, route, capture, value)
@@ -788,8 +794,14 @@ fn compile_file_as_shared<'a>(
                 routes::check_reserved_paths(file, table, &checked.expanded.root)
                     .map_err(CompileError::from)?;
             }
+            // The design server keeps the checked view for its next compile.
+            let program: contract_lower::Program<'_, '_> = if cx.retention.is_some() {
+                (&checked).into()
+            } else {
+                (&mut checked).into()
+            };
             contract_lower::lower_admitted_with_options(
-                lower_ref,
+                program,
                 (asset_root, manifest),
                 capture,
                 profile,

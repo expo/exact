@@ -215,6 +215,9 @@ impl<T> Chunked<T> {
             false => self.top.last_mut(),
         }
     }
+    fn iter(&self) -> impl Iterator<Item = &T> {
+        self.full.iter().flatten().chain(&self.top)
+    }
     pub(crate) fn len(&self) -> usize {
         self.full.len() * CHUNK + self.top.len()
     }
@@ -387,6 +390,24 @@ impl TxnState {
     }
     fn inserted(&self, key: NodeKey) -> bool {
         key.index as usize >= self.initial_slots || self.recycled.contains(&key)
+    }
+    /// Whether the turn has edited nothing but one text that breaks its own lines, and that once.
+    #[cfg(debug_assertions)]
+    fn edits_one_text(&self) -> bool {
+        use TxnUndo::{Fields, Insert, Leaf, Remove, Reparent, TextField};
+        let undo = self.undo.full.iter().flatten().chain(&self.undo.top);
+        let mut edits = undo.filter(|undo| {
+            matches!(
+                undo,
+                Fields { .. }
+                    | Insert { .. }
+                    | Leaf { .. }
+                    | Remove(_)
+                    | Reparent(_)
+                    | TextField { .. }
+            )
+        });
+        matches!(edits.next(), Some(TextField { .. })) && edits.next().is_none()
     }
     /// The cache of `key` gets an answer that the turn may not record. A rollback has to empty the
     /// cache: an edit that leaves a text's size changes no epoch above the text, so the answer
@@ -696,8 +717,20 @@ impl LayoutJob {
         }
     }
 
+    /// Before an edit: the records of a root that waits to settle tell it where to stop. Once the
+    /// turn has resized a root it is too late for them, and the turn lays the root out whole.
+    fn settle_before_edit(&mut self) {
+        let txn = &mut self.state.txn;
+        if txn.active && !txn.turn_begun && !self.state.deferred.roots.is_empty() {
+            txn.active = false;
+            self.settle();
+            self.open_txn();
+        }
+    }
+
     /// Before the turn's edit of a box below a root.
     fn begin_edit(&mut self) {
+        self.settle_before_edit();
         self.state.placed.get_mut().clear();
         self.asking().apply_waiting();
         self.ensure_txn_turn();
@@ -705,6 +738,7 @@ impl LayoutJob {
 
     /// The same, where the edit changes what `node` holds and no other box.
     fn begin_edit_in(&mut self, node: NodeKey) {
+        self.settle_before_edit();
         self.state.placed.get_mut().clear();
         self.asking().write_around(node);
         self.ensure_txn_turn();
@@ -715,7 +749,14 @@ impl LayoutJob {
     pub fn begin_txn(&mut self) {
         finished!(self, "begin_txn", "layout");
         self.cancel();
-        self.settle();
+        // The caches hold answers of the undone turn or of the other environment.
+        if self.state.deferred.disturbed() {
+            self.settle();
+        }
+        self.open_txn();
+    }
+
+    fn open_txn(&mut self) {
         #[cfg(debug_assertions)]
         {
             self.assert_no_undone_layout();
@@ -920,9 +961,11 @@ impl LayoutJob {
         self.state.placed.get_mut().clear();
         // The next layout of the box replaces what waits to be recorded in it, but not for a text
         // that the edit marks.
-        if self.state.deferred.waiting.iter().all(|r| r.root != key)
+        let deferred = &self.state.deferred;
+        if !deferred.roots.contains(&key) && deferred.waiting.iter().all(|r| r.root != key)
             || self.tree.reads_otherwise(key, &style)
         {
+            self.settle_before_edit();
             self.asking().apply_waiting();
         }
         let observed = self.state.caches.observation(&key);
@@ -1139,6 +1182,12 @@ impl LayoutJob {
         }
     }
 
+    /// The boxes that the turn has edited since the last layout and that are still in the tree.
+    pub fn txn_edited(&self) -> impl Iterator<Item = NodeKey> + '_ {
+        let edited = self.state.txn.dirty.iter().copied();
+        edited.filter(|&key| self.tree.contains(key))
+    }
+
     pub fn txn_reparent(&mut self, key: NodeKey, parent: NodeKey, index: usize) {
         in_turn!(self, "txn_reparent");
         self.begin_edit();
@@ -1323,6 +1372,7 @@ impl LayoutJob {
 
     pub fn mark_dirty(&mut self, key: NodeKey) {
         finished!(self, "mark_dirty", "turn");
+        self.settle_before_edit();
         self.mark_dirty_unchecked(key);
     }
 

@@ -382,6 +382,10 @@ pub(super) fn boot_question<const SELECT: u32>(
         if let Some(index) = state.failure_cell(resource) {
             state.graph.slots[index].value = Failure::option(data.cause(resource, &question));
         }
+        #[cfg(exact_visit_status)]
+        for (slot, visits) in state.visit_status(resource, &question) {
+            state.graph.slots[slot.0 as usize].value = visits;
+        }
         if !state.route_guards.is_empty()
             && matches!(
                 question,
@@ -593,6 +597,10 @@ impl Staging<'_> {
         if let Some(index) = self.state.failure_cell(resource) {
             let cause = Failure::option(data.cause(resource, &question));
             self.stage(turn, index, cause)?;
+        }
+        #[cfg(exact_visit_status)]
+        for (slot, visits) in self.state.visit_status(resource, &question) {
+            self.stage(turn, slot.0 as usize, visits)?;
         }
         let value = match &question {
             Question::Sample(v) | Question::Baked { value: v, .. } | Question::Unmount(v) => {
@@ -1011,7 +1019,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
     ) -> Result<Vec<SlotsId>, ActionError> {
         self.settle_with_reply(
             &Context::default(),
-            |_, _| Ok(ActionIntents::default()),
+            |_, _, _| Ok(ActionIntents::default()),
             |_, _| Ok(()),
             None,
             false,
@@ -1093,7 +1101,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         let writes = self.sampled(now, ActionError::MissingRouter, |s| {
             s.settle_with_reply(
                 &Context::default(),
-                |_, _| Ok(ActionIntents::default()),
+                |_, _, _| Ok(ActionIntents::default()),
                 |_, _| Ok(()),
                 None,
                 false,
@@ -1121,7 +1129,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         let (before, landed) = self.show(cap, &mut value);
         let result = self.settle_with_reply(
             &Context::default(),
-            |_, _| Ok(ActionIntents::default()),
+            |_, _, _| Ok(ActionIntents::default()),
             before_settlement,
             Some((cap, value)),
             landed,
@@ -1144,7 +1152,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                 // A second refusal leaves the spent ticket's failure pending for a later turn.
                 let Ok(writes) = self.settle(
                     &Context::default(),
-                    |_, _| Ok(ActionIntents::default()),
+                    |_, _, _| Ok(ActionIntents::default()),
                     |_, _| Ok(()),
                 ) else {
                     return Err(error);

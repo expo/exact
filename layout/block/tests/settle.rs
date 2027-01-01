@@ -7,12 +7,16 @@ mod added_columns;
 mod cells;
 #[path = "settle/declined.rs"]
 mod declined;
+#[path = "settle/early.rs"]
+mod early;
 #[path = "settle/framed.rs"]
 mod framed;
 #[path = "settle/into_flow.rs"]
 mod into_flow;
 #[path = "settle/kept.rs"]
 mod kept;
+#[path = "settle/own_lines.rs"]
+mod own_lines;
 use crate::common::{block, px, registry, sized, space};
 use exact_layout::*;
 

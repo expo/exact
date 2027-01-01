@@ -9,8 +9,10 @@ impl SwiftHooks {
         self.focus_pairs = reloadable || plan.reads_focus_pairs();
         self.custom_controls = reloadable || selection::custom_controls(plan);
         self.control_focus = reloadable || selection::keyboard_controls(plan, false);
+        self.choice_keys = reloadable || selection::choice_keys(plan);
+        self.toolbar_keys = self.control_focus && (reloadable || selection::page_toolbars(plan));
         self.grid_keys =
-            self.control_focus && (reloadable || selection::may_have_role(plan, &["grid"]));
+            self.choice_keys || self.control_focus && selection::may_have_role(plan, &["grid"]);
         self.press_activation =
             self.press_detail || selection::has_role(plan, &["option", "treeitem", "gridcell"]);
         self.key_target = reads("KeyboardEvent", "target");
@@ -31,7 +33,42 @@ impl SwiftHooks {
         *header += selection::FOCUS_HEADER;
         files.swift(true, "scene/FocusGroup");
         files.swift(true, "keyboard/ControlFocus");
-        files.swift(self.grid_keys, "keyboard/GridKeys");
+        files.swift(self.grid_keys || self.toolbar_keys, "keyboard/GridKeys");
+        files.swift(self.toolbar_keys, "keyboard/ToolbarKeys");
+        if self.toolbar_keys && self.visual_effects {
+            files.swift(true, "keyboard/ToolbarGates");
+        } else if self.grid_keys || self.toolbar_keys {
+            swift.push_str("func changedToolbarEntries(_ scene: Snapshot, _ revision: Revision) -> [UInt32] { [] }\n");
+        }
+        if self.grid_keys && !self.toolbar_keys {
+            swift.push_str(
+                r#"extension SceneRole { var pageToolbar: Bool { false } }
+extension UIControl {
+  var canActivateToolbarItem: Bool { false }
+  func activateToolbarItem() {}
+}
+extension FocusGroup {
+  func toolbarArrow(_ scene: Snapshot, _ key: String?, _ at: Around, _ runsLeft: () -> Bool) -> FocusStop? { nil }
+}
+"#,
+            );
+        }
+        if self.choice_keys {
+            if self.image_companion {
+                *header += &selection::CHOICE_HEADER.replace("exact_apple_", "exact_images_apple_");
+                for suffix in ["key", "controlled", "references_changed"] {
+                    writeln!(
+                        swift,
+                        "let exact_apple_choice_{suffix} = exact_images_apple_choice_{suffix}"
+                    )
+                    .unwrap();
+                }
+            } else {
+                *header += selection::CHOICE_HEADER;
+            }
+            files.swift(true, "scene/ChoiceKeys");
+            files.swift(true, "keyboard/ChoiceCommands");
+        }
         if !(self.shortcuts || self.accessibility_actions || self.paragraph_selection) {
             files.swift(true, "keyboard/CommandTarget");
         }
@@ -53,7 +90,18 @@ impl SwiftHooks {
 }
 "#,
             );
-            if self.grid_keys {
+            if self.choice_keys {
+                swift.push_str(
+                    r#"extension SceneContent {
+  override func pressesBegan(_ presses: Set<UIPress>, with event: UIPressesEvent?) {
+    let rest = host?.choicePresses(presses) ?? presses
+    if !rest.isEmpty { super.pressesBegan(rest, with: event) }
+  }
+}
+"#,
+                );
+            }
+            if self.grid_keys || self.toolbar_keys {
                 swift.push_str(
                     r#"extension SceneContent {
   override var keyCommands: [UIKeyCommand]? { host?.gridCommands ?? super.keyCommands }
@@ -149,9 +197,6 @@ impl SwiftHooks {
                 exact_scene::state::DISPLAYNONE
             );
         }
-        // A fullscreen route takes the host out of the window. These still work above it.
-        let covered = self.window_host
-            && (self.menu_commands || self.find_button || self.undo_button || self.pad_buttons);
         let collection = self.local_collection || self.account_view;
         let quick_actions = self.icon_rows || self.icon_items;
         swift_sources! { out;
@@ -198,9 +243,10 @@ impl SwiftHooks {
                     (false, false) => "false",
                 },
                 " }\nextension ScreenController { fileprivate var shortcutWindow: UIWindow? { viewIfLoaded?.window",
-                swift(covered, " ?? soleSession?.modals.presentedWindow", ""),
+                // A full-screen route detaches the presenter. Keep the window ID used to register the chord.
+                swift(self.window_host, " ?? soleSession?.modals.presentedWindow", ""),
                 " } }\n@MainActor private func shortcutEditor(_ host: SessionView) -> UITextInput? { ",
-                swift(self.field, swift(covered,
+                swift(self.field, swift(self.window_host,
                     "KeyboardHost.firstResponder(in: host.window ?? host.modals.presentedWindow ?? host) as? UITextInput",
                     "KeyboardHost.firstResponder(in: host.window ?? host) as? UITextInput"), "nil"),
                 " }\n"

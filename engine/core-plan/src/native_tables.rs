@@ -5,6 +5,15 @@ use exact_plan::RoutesRow;
 use exact_plan::{BindingKind, BindingsRow, EventKind, NodesId, NodesRow, Opcode, Plan, StrId};
 use exact_schema::{NodeType, PropId};
 
+/// Whether a field's input handler takes a record after its bound arguments and value.
+pub fn takes_input_record(plan: &Plan, node: &NodesRow) -> bool {
+    node.handlers.iter().any(|id| {
+        let handler = plan.handler(id);
+        handler.event == EventKind::Input
+            && plan.takes_record(core::iter::once(handler), 1, |_| true)
+    })
+}
+
 /// Visit-owned lookups marked by the route declaration (LLP 1212.000 D4).
 pub fn restoration_resources(plan: &Plan) -> impl Iterator<Item = usize> + '_ {
     plan.resources
@@ -703,6 +712,7 @@ native_readers! {
         "intersections" => [intersections],
         "frame-moves" => [frame_moves],
         "gtk-video" => [gtk_video],
+        "window-sounds" => [window_sounds],
         "before-unload" => [before_unload],
         "gtk-live" => [live_delivery],
     }
@@ -738,6 +748,8 @@ impl NativeTables {
             "command.fastSeek" if self.gtk_video => true,
             #[cfg(feature = "gtk-video")]
             _ if self.gtk_video && PLAYER_EVENTS.iter().any(|row| row.1 == key) => true,
+            #[cfg(feature = "window-sounds")]
+            _ if self.window_sounds && crate::support::sound(key) => true,
             #[cfg(feature = "desktop-audio")]
             "handlers.event.ended" | "handlers.event.error" => self.desktop_audio,
             #[cfg(feature = "desktop-audio")]
@@ -942,6 +954,13 @@ impl NativeTables {
     #[cfg(feature = "gtk-video")]
     pub const fn with_gtk_video(mut self) -> Self {
         self.gtk_video = true;
+        self
+    }
+
+    /// A presenter that plays the declared sounds.
+    #[cfg(feature = "window-sounds")]
+    pub const fn with_sounds(mut self) -> Self {
+        self.window_sounds = true;
         self
     }
 

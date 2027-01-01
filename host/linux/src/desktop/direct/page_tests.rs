@@ -52,6 +52,8 @@ impl Window {
             frames,
             input: input.clone(),
             events,
+            #[cfg(feature = "sounds")]
+            speaker: Default::default(),
         };
         // A page with other pictures shows none of them here.
         let symbols = api::Images::symbols(&plan).unwrap_or_default();
@@ -1464,3 +1466,6 @@ fn a_pinned_control_leaves_its_place_in_the_tree_to_tab_on_wayland() {
     window.key("Tab");
     assert_eq!(window.host.focused, window.find("Inside"));
 }
+
+#[path = "pressed_tests.rs"]
+mod pressed_boxes;
