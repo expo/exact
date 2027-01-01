@@ -159,6 +159,25 @@ An answer that does not have the declared type fails the call too. The code is `
 
 An `async` function works on every host. An `async` function can `await` an operation imported from an app-owned `local/<slug>` module (see [Build an app-owned module](../../@main/modules/AUTHORING.md)). On Windows, an `app.ts` that does so cannot import `exact:http`.
 
+Some module operations need the press that sent the mutation, for example to ask for a permission on Android. Call them before the function's first `await`, as in this example for Android, iOS and the web:
+
+```ts
+import { getCurrentPosition } from "@exact/location";
+import { setItem } from "local/kv-storage";
+
+export async function checkIn(): Promise<string> {
+  const place = await getCurrentPosition();
+  await setItem({ key: "last-check-in", value: place.status, persistent: true });
+  return place.status;
+}
+```
+
+- **Android, Linux and Windows:** a call has the press only if the function makes it before its first `await`. A call after any `await` has none, and neither has code that runs when the module loads. Outside `dataActor`, calling `fetch` from `exact:http` ends the press too, even if the request fails or the function does not await it. On Android and Linux, the sources that `dataActor` names follow the same rule as the others.
+- **iOS and macOS:** a call from `app.ts` never has the press.
+- **Web:** the browser decides. A press counts [for a short time](https://developer.mozilla.org/en-US/docs/Web/Security/User_activation), also after an `await`.
+
+On every host, call an operation that presents a screen, such as `pickMedia`, [from a Contract action](../../@main/modules/PACKAGES.md#call-a-package-from-typescript).
+
 On iOS, macOS, Android, Linux, Windows and the web, `app.ts` can also read a module’s stream with `for await`, including one that carries `bytes` (see [Read a stream in `app.ts`](../../@main/modules/AUTHORING.md#read-a-stream-in-appts)). On macOS you can read the stream alongside a device collection. On iOS use an app without collections. Apple account collections cannot read module streams in `app.ts`. On Android use an app without `dataActor`. An async generator can [show each value while the loop runs](../../@main/modules/AUTHORING.md#show-each-value-while-the-loop-runs), also [for each row of a list](../../@main/modules/AUTHORING.md#follow-a-stream-in-each-row) and in each open screen. In a macOS app or iOS development app, you can name the generator in `dataActor.sources` to share TypeScript state. Each reader owns its subscription. Reset navigation on sign-out to close them all.
 
 Listing one source in `dataActor` leaves the other sources independent. This `app.json` puts only the preview in the actor.
@@ -240,7 +259,7 @@ For Android, run `exact build android` from a source checkout on macOS or Linux.
 
 An Android actor can keep a client and await `exact:http` for a resource. It can also await the `async` operations that app-owned modules and [standard packages expose to TypeScript on Android](../../@main/modules/PACKAGES.md#call-a-package-from-typescript). For example, with the `storage.files` grant, a source can read a persistent preference with `getItem` from [`local/kv-storage`](../../@main/modules/AUTHORING.md#keep-drafts-and-preferences).
 
-To let `getCurrentPosition()` ask for location permission, call it from a mutation started by a press, before the first `await`. Module initialization and later continuations receive no press. For `@exact/clipboard`, call `readText()` directly from a press in a Contract action. Use `writeText(text=value)` as a Contract statement. Neither clipboard operation is available to TypeScript on Android.
+To let `getCurrentPosition()` ask for location permission, call it from a mutation started by a press, [before the first `await`](#wait-for-a-promise). For `@exact/clipboard`, call `readText()` directly from a press in a Contract action. Use `writeText(text=value)` as a Contract statement. Neither clipboard operation is available to TypeScript on Android.
 
 When you declare `dataActor` on Android, keep WebSockets, secret storage and module streams out of `app.ts` and its imports, even in exports outside the actor. You cannot import `exact:app` or `exact:table` there either.
 
@@ -444,7 +463,9 @@ To avoid asking for the list while signed out, give the resource a `when` condit
 
 In a standalone iOS or macOS window, use [`restartSession(path("login"))`](platforms/macos.md#check-the-window-lifetimes) after revoking the account to discard pending replies and replace the Swift providers. Clear any private values already displayed by your app. Closing the session or reloading code also discards the client. A thrown error fails one call. A timeout or memory limit ends the actor and fails all its pending calls.
 
-Run `exact check android`, `exact check linux`, `exact check ios` or `exact check macos` first. For the unsigned device build, run `exact check ios --sdk device --unsigned`. Add `--release` to check release eligibility. [Test the client](testing.md#test-a-session-actor) with `exact test`, then exercise it in the built app. `exact open`, `exact verify`, shared development hosts, Canvas products, Windows and `render=build` refuse this declaration.
+Run `exact check android`, `exact check linux`, `exact check ios` or `exact check macos` first. For the unsigned device build, run `exact check ios --sdk device --unsigned`. Add `--release` to check release eligibility. [Test the client](testing.md#test-a-session-actor) with `exact test`, then exercise it in the built app. `exact open`, `exact verify`, shared development hosts, Canvas products and Windows refuse this declaration.
+
+A public `render=build` route can share an app with a `render=client` feed that uses the actor. Keep the feed request in the client screen. The build checks the app root, parent screens, layouts and their children, including providers and `else` sources. When you open a top-level page outside the tabs or a `notfound` page, the first tab (or the first route if there are no tabs) also sits on its stack. Keep all app source calls out of these prerendered screens. Even a call to compiled app code can load the shared `app.ts` module and run actor code.
 
 ### Keep a client on Linux
 
@@ -1483,7 +1504,7 @@ Run `exact check web` and `exact dev web`. The page shows a hash beginning with 
 
 - The web build looks for the nearest installation in `node_modules`, starting in the app folder and continuing up through its parents. It resolves the package with the `browser` condition. The browser loads it only when a source needs it, even if a compiled source runs first. Each call that uses a package starts a fresh worker and has 30 seconds to load and run. If the app also uses account operations, its other TypeScript sources run in fresh workers too, so a new login cannot see the previous one’s state. Keep state between calls in Contract.
 - The package can compute property names. It cannot use Node built-ins, load remote code or call `eval`. Run `exact check web` to check the installed version and see which import failed.
-- Keep these sources separate from `dataActor`, direct calls to compiled code and imports of device operations. Without [`app-sources`](#keep-a-client-on-the-web), use named imports in app files. The web build refuses default exports, re-exports and `import()` in those files. Native builds accept default exports and re-exports inside imported files.
+- On the web, the build refuses a package import if the app uses `dataActor` without [`app-sources`](#keep-a-client-on-the-web), or if its TypeScript imports a device or local module operation or calls compiled code directly. Without `app-sources`, also use named imports in app files: the web build refuses default exports, re-exports and `import()` in those files. Native builds accept default exports and re-exports inside imported files.
 - If a package's default entry point cannot be bundled for a native host, `exact open`, `exact test` or `exact verify`, for example because it imports `node:path`, the build tries again with the `browser` condition in the `exports` of every package. If that fails too, the error describes the default entry point. A package that bundles but uses a refused global, such as `window`, gets no second try.
 - With [`app-sources`](#keep-a-client-on-the-web), the web build bundles packages for the browser, with or without `dataActor`. It uses the `browser` condition and accepts a package that writes a key it computes, as `table[key] = value` does. `exact test web` runs this build.
 - In a workspace, an import through a link in `node_modules` can reach a package listed in an ancestor’s `workspaces` or a folder declared in `app.json` under `typescript.sources`. For example, with `"typescript": {"sources": {"tables": "../../common/env/.generated"}}`, a link to `common/env` can supply `@workspace/env/.generated/pricing.generated`. The package’s `exports` still apply.
