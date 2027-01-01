@@ -426,10 +426,11 @@ fn a_document_store_and_the_client_each_answer_their_own_sources() {
         assert!(why.contains(repair), "{source:?} {code}: {why}");
     }
     let asks = "import { fetch } from \"exact:http\";\nexport const grants = \"net.fetch https://a.test\";\n";
-    let sends = format!("{asks}{script}\nexport const ask = (): number => fetch(\"https://a.test/\", {{}}).status;\n");
+    let ask = "= (...text) => { fetch(\"https://a.test/\", {}); return analyze(...text); };";
+    let sends = format!("{asks}{}", script.replace("= analyze;", ask));
     let why = build_with(&sends, None, false, false).err().unwrap();
     let repair =
-        "Beside a document store or a native module, name the functions of app.ts in `dataActor`";
+        "Beside a document store or native modules, name the functions of app.ts in `dataActor`";
     assert!(why.contains(repair), "{why}");
     build_with(&sends, Some("writingStats"), false, false).unwrap();
 }

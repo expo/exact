@@ -44,7 +44,7 @@ pub(super) fn sends(module: &[u8]) -> bool {
 /// Check app.ts in a window whose program links no HTTP client.
 pub(super) fn verify(p: &Plan, module: &[u8], native: &[String]) -> Result<(), String> {
     if sends(module) {
-        return Err("On Linux, app.ts can use `exact:http` only in an app without an account or `rust.module`. Beside a document store or a native module, name the functions of app.ts in `dataActor` in app.json. Or use a Contract HTTP source instead.".into());
+        return Err("On Linux, app.ts can use `exact:http` only in an app without an account or `rust.module`. Beside a document store or native modules, name the functions of app.ts in `dataActor` in app.json. Or use a Contract HTTP source instead.".into());
     }
     IbexAppCarrier::verify_partition(p, module, native)
 }
