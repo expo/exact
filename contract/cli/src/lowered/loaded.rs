@@ -167,6 +167,22 @@ pub(super) fn compile_loaded_once(
             &app_root.join("app.json"),
         ));
     }
+    let rows = manifest.json.get("event_streams");
+    if let (Some(rows), Some(root)) = (rows, file.components.first()) {
+        let split = |name: &str| {
+            let first = format!("{name}@first");
+            root.resources.iter().find(|r| r.name == first)
+        };
+        let mut names = rows.as_object().into_iter().flatten().map(|(name, _)| name);
+        if let Some((name, r)) = names.find_map(|name| Some((name, split(name)?))) {
+            let error = contract_lower::LowerError {
+                id: "source-line",
+                message: format!("Event stream `{name}` has a second source after `else`, which a stream cannot use. Write `else empty()`, and read the second source in a resource of its own."),
+                span: r.span,
+            };
+            return Err(vec![sources.resolve(error.into())]);
+        }
+    }
     if streams && native {
         manifest
             .event_streams(file.components.first())
@@ -658,6 +674,18 @@ pub(super) fn compile_loaded_once(
     ))
 }
 
+/// A plan that a compile changed and its collection envelope no longer holds.
+pub(super) fn envelope_error(path: &Path, e: exact_plan::collection::Error) -> CompileError {
+    CompileError {
+        pass: "lower",
+        id: "lower-collection-envelope".into(),
+        message: format!("{e:?}"),
+        span: Span::default(),
+        file: Some(path.into()),
+        related: Box::new([]),
+    }
+}
+
 /// The collection envelope of `plan`, which the checks after lowering changed.
 fn enveloped(
     path: &Path,
@@ -665,14 +693,7 @@ fn enveloped(
     collection: &CollectionPlan,
     original: Vec<u8>,
 ) -> Result<LoweredPlan, Vec<CompileError>> {
-    let refused = |e: exact_plan::collection::Error| CompileError {
-        pass: "lower",
-        id: "lower-collection-envelope".into(),
-        message: format!("{e:?}"),
-        span: Span::default(),
-        file: Some(path.into()),
-        related: Box::new([]),
-    };
+    let refused = |e| envelope_error(path, e);
     let declaration = collection.declaration();
     if original.get(4..12) == Some(&SERVED_PAGED_DIGEST.to_le_bytes()) {
         let (_, paging) =
